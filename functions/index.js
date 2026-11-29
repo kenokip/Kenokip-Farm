@@ -64,6 +64,8 @@ Object.assign(exports, require('./privacyGuard')(admin, db).triggers);
 const platform = require('./platform')(admin, db);
 Object.assign(exports, platform.triggers);
 Object.assign(exports, require('./sensors')(admin, db, platform.helpers).triggers);
+// Salaries & Payroll (stage 2).
+Object.assign(exports, require('./payroll')(admin, db, platform.helpers).triggers);
 
 // Team recognition ("Kudos") — congratulations + an optional reward note,
 // to one team member or everyone at once — see kudos.js.

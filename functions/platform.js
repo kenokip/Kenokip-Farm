@@ -203,11 +203,16 @@ module.exports = function (admin, db) {
     const clean = function (arr) { return Array.from(new Set((Array.isArray(arr) ? arr : []).filter(function (j) { return JOB_TITLES.indexOf(j) !== -1; }))); };
     const next = { sensorManage: clean(d.sensorManage), sensorView: clean(d.sensorView) };
     next.sensorManage.forEach(function (j) { if (next.sensorView.indexOf(j) === -1) next.sensorView.push(j); });
+    // Payroll: only Co-Administrator and/or Financial Staff can ever be
+    // allowed, and team members' view of their own payslips is on/off.
+    if (d.payrollManage !== undefined) next.payrollManage = (Array.isArray(d.payrollManage) ? d.payrollManage : []).filter(function (x) { return x === 'coadmin' || x === 'financial'; });
+    if (d.payslipSelfView !== undefined) next.payslipSelfView = d.payslipSelfView === true;
     const before = await getPerms();
     await db.collection('meta').doc('permissions').set(Object.assign({}, next, { updatedAtMs: Date.now(), updatedBy: auth.uid }), { merge: true });
     const lbl = function (a) { return a.length ? a.map(function (j) { return ROLE_LABELS[j] || j; }).join(', ') : 'nobody'; };
     await audit(auth, 'permissions-changed',
-      'Manage sensors: ' + lbl(before.sensorManage) + ' → ' + lbl(next.sensorManage) + ' · View sensors: ' + lbl(before.sensorView) + ' → ' + lbl(next.sensorView));
+      'Manage sensors: ' + lbl(before.sensorManage) + ' → ' + lbl(next.sensorManage) + ' · View sensors: ' + lbl(before.sensorView) + ' → ' + lbl(next.sensorView) +
+      (next.payrollManage ? ' · Payroll: ' + lbl(next.payrollManage) : '') + (next.payslipSelfView !== undefined ? ' · Own payslips visible: ' + (next.payslipSelfView ? 'yes' : 'no') : ''));
     return { ok: true, permissions: next };
   });
 

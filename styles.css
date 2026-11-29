@@ -1477,3 +1477,17 @@
 /* ---- Permissions ---- */
 .perm-check{ display:inline-flex; align-items:center; gap:8px; font-size:13.5px; cursor:pointer; }
 .perm-check input{ width:18px; height:18px; accent-color:var(--forest, #1B4332); }
+
+/* ---- Salaries & Payroll ---- */
+.pay-preview{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:16px; }
+.pay-preview > div{ padding:10px 12px; border-radius:10px; background:var(--surface-2); display:flex; flex-direction:column; gap:2px; }
+.pay-preview span{ font-size:11.5px; color:var(--ink-2); text-transform:uppercase; letter-spacing:.04em; }
+.pay-preview strong{ font-size:16px; }
+.pay-preview .net{ background:color-mix(in srgb, #3F8F4E 14%, var(--surface-2)); border:1px solid color-mix(in srgb, #3F8F4E 35%, transparent); }
+.pay-preview .net strong{ color:var(--forest, #1B4332); }
+:root[data-theme="dark"] .pay-preview .net strong{ color:#95D5B2; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .pay-preview .net strong{ color:#95D5B2; } }
+.muted-row td{ opacity:.6; }
+@media (max-width:520px){ .pay-preview{ grid-template-columns:minmax(0,1fr); } }
+.pay-sub-head{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+.pay-sub-head strong{ font-size:15px; }

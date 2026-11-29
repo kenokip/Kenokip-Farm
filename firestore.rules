@@ -326,6 +326,33 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---- Salaries & Payroll (functions/payroll.js) -----------------------
+    // Confidential. Readable only by the owner and the roles the owner has
+    // allowed (meta/permissions.payrollManage: 'coadmin' / 'financial').
+    // A team member may read ONLY their own payslips, and only when the
+    // owner has turned on "team members can see their own payslips".
+    // Nothing is ever written from the app — only the payroll functions.
+    function payrollManager() {
+      return request.auth != null && (request.auth.token.role == 'administrator' ||
+        (exists(/databases/$(database)/documents/meta/permissions) && (
+          (request.auth.token.role == 'coadmin' && 'coadmin' in get(/databases/$(database)/documents/meta/permissions).data.get('payrollManage', [])) ||
+          (request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial' &&
+            'financial' in get(/databases/$(database)/documents/meta/permissions).data.get('payrollManage', [])))));
+    }
+    function payslipSelfView() {
+      return exists(/databases/$(database)/documents/meta/permissions) &&
+        get(/databases/$(database)/documents/meta/permissions).data.get('payslipSelfView', false) == true;
+    }
+    match /payrollEmployees/{id} {
+      allow read: if payrollManager();
+      allow write: if false;
+    }
+    match /payslips/{id} {
+      allow read: if payrollManager() ||
+        (isTeam() && resource.data.uid == request.auth.uid && payslipSelfView());
+      allow write: if false;
+    }
+
     // Deny everything else by default.
     match /{document=**} {
       allow read, write: if false;
