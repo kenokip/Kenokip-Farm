@@ -92,7 +92,7 @@ function currentValueText(k, r) {
 }
 function fmtC(v) { return v === null || v === undefined ? '—' : (Math.round(v * 10) / 10) + '°C'; }
 
-module.exports = function (admin, db) {
+module.exports = function (admin, db, platform) {
   const FieldValue = admin.firestore.FieldValue;
   let settingsCache = null, settingsCacheAt = 0;
   async function getSettings() {
@@ -247,31 +247,36 @@ module.exports = function (admin, db) {
     res.json({ ok: true, serverTime: Math.floor(nowMs / 1000), config: { intervalSec: settings.intervalSec, lights: settings.lights } });
   });
 
-  function requireAdminLevel(request) {
+  // Owner, co-administrator, or a job title the owner has allowed to manage
+  // sensors (Team → Permissions; Technician by default).
+  async function requireSensorManager(request) {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
-    const role = request.auth.token.role;
-    if (role !== 'administrator' && role !== 'coadmin') throw new HttpsError('permission-denied', 'Only the administrator or co-administrator can do this.');
+    const ok = platform ? await platform.canManageSensors(request.auth)
+      : (request.auth.token.role === 'administrator' || request.auth.token.role === 'coadmin');
+    if (!ok) throw new HttpsError('permission-denied', 'You do not have permission to manage sensor boxes.');
   }
 
   // Makes a new sensor box identity. The key is returned ONCE — only its
   // hash is stored, so it can't be shown again (make a new box to replace it).
   const createSensorDevice = onCall({ region: 'us-central1' }, async (request) => {
-    requireAdminLevel(request);
+    await requireSensorManager(request);
     const name = String((request.data && request.data.name) || 'Poultry house').trim().slice(0, 40) || 'Poultry house';
     const deviceId = 'box-' + crypto.randomBytes(4).toString('hex');
     const key = crypto.randomBytes(16).toString('hex'); // 32 characters
     await db.collection('sensorDevices').doc(deviceId).set({
       name, keyHash: sha256(key), createdAtMs: Date.now(), createdBy: request.auth.uid, revoked: false,
     });
+    if (platform) await platform.audit(request.auth, 'sensor-added', name + ' (' + deviceId + ')');
     return { deviceId, key, name };
   });
 
   const revokeSensorDevice = onCall({ region: 'us-central1' }, async (request) => {
-    requireAdminLevel(request);
+    await requireSensorManager(request);
     const deviceId = String((request.data && request.data.deviceId) || '');
     if (!deviceId) throw new HttpsError('invalid-argument', 'Which box?');
     await db.collection('sensorDevices').doc(deviceId).set({ revoked: true, revokedAtMs: Date.now() }, { merge: true });
     await db.collection('sensorLatest').doc(deviceId).delete().catch(function () {});
+    if (platform) await platform.audit(request.auth, 'sensor-removed', deviceId);
     return { ok: true };
   });
 

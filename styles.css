@@ -1473,3 +1473,7 @@
 .rebrood-sit{ display:block; margin-top:12px; font-weight:500; line-height:1.45; }
 .rebrood-tag{ margin-top:3px; font-size:12px; color:var(--ink-2); }
 .row-actions .btn{ white-space:nowrap; }
+
+/* ---- Permissions ---- */
+.perm-check{ display:inline-flex; align-items:center; gap:8px; font-size:13.5px; cursor:pointer; }
+.perm-check input{ width:18px; height:18px; accent-color:var(--forest, #1B4332); }

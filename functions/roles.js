@@ -20,7 +20,7 @@ const logger = require('firebase-functions/logger');
 const { describeDevice } = require('./deviceInfo');
 const { sendUrgentPush } = require('./push');
 
-const JOB_TITLES = ['supervisor', 'vet', 'financial', 'farmhand'];
+const JOB_TITLES = ['supervisor', 'vet', 'financial', 'farmhand', 'technician'];
 const JOB_TITLE_LABELS = { supervisor: 'Supervisor', vet: 'Vet / Doctor', financial: 'Financial Staff', farmhand: 'Farmhand' };
 // Purely cosmetic — picks which default illustrated avatar shows before
 // someone uploads a real photo (see avatarHTML in index.html). Defaults to
@@ -73,6 +73,13 @@ function roleLabelFor(role, jobTitle) {
 
 
 module.exports = function (admin, db) {
+  // Audit log (see functions/platform.js) — who changed what in the team.
+  async function auditTeam(auth, action, detail) {
+    try {
+      await db.collection('auditLog').add({ atMs: Date.now(), uid: auth.uid, email: auth.token.email || null, role: auth.token.role || null,
+        jobTitle: auth.token.jobTitle || null, action, detail: String(detail || '').slice(0, 300), source: 'server' });
+    } catch (e) { logger.error('auditTeam failed', e); }
+  }
   const FINANCE_REF = db.collection('finance').doc('kenokip');
   const FARM_REF = db.collection('farms').doc('kenokip');
   const META_REF = db.collection('meta').doc('roles');
@@ -199,6 +206,7 @@ module.exports = function (admin, db) {
     };
     if (about) newUserDoc.about = about;
     await db.collection('users').doc(userRecord.uid).set(newUserDoc);
+    await auditTeam(auth, 'team-member-added', (name || email) + ' as ' + (role === 'coadmin' ? 'Co-Administrator' : jobTitle));
     return { ok: true, uid: userRecord.uid };
   });
 
@@ -336,6 +344,13 @@ module.exports = function (admin, db) {
       await admin.auth().updateUser(uid, { password: newPassword });
     }
     if (Object.keys(patch).length) await db.collection('users').doc(uid).set(patch, { merge: true });
+    const changed = [];
+    if (patch.role !== undefined || patch.jobTitle !== undefined) changed.push('role → ' + (patch.role === 'coadmin' ? 'Co-Administrator' : (patch.jobTitle || '')));
+    if (patch.disabled !== undefined) changed.push(patch.disabled ? 'access disabled' : 'access enabled');
+    if (request.data && typeof request.data.password === 'string') changed.push('password set by admin');
+    if (patch.name !== undefined) changed.push('name changed');
+    if (changed.length) await auditTeam(auth, changed.some(function (c) { return c.indexOf('role') === 0 || c.indexOf('access') === 0; }) ? 'permissions-changed' : 'team-member-updated',
+      ((targetRecord && targetRecord.email) || uid) + ': ' + changed.join(', '));
     return { ok: true };
   });
 
@@ -360,6 +375,7 @@ module.exports = function (admin, db) {
     }
     try { await admin.auth().deleteUser(uid); } catch (err) { logger.error('deleteStaffAccount auth error', err); }
     await db.collection('users').doc(uid).delete();
+    await auditTeam(auth, 'team-member-removed', uid);
     return { ok: true };
   });
 

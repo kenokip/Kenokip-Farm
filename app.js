@@ -5352,13 +5352,7 @@
       snap.forEach(function(doc){ sensorAlertsList.push(Object.assign({id:doc.id}, doc.data())); });
       if(ui.section==='sensors') render();
     }, function(){});
-    if(isAdminLevel()){
-      db.collection('sensorDevices').onSnapshot(function(snap){
-        sensorDevicesList = [];
-        snap.forEach(function(doc){ var d = doc.data(); if(!d.revoked) sensorDevicesList.push(Object.assign({id:doc.id}, d)); });
-        if(ui.section==='sensors') render();
-      }, function(){});
-    }
+    ensureSensorDevicesSync();
   }
   // Today's doc for the selected box is live; earlier days are fetched once.
   function sensorDayKey(dev, iso){ return dev+'_'+iso; }
@@ -5560,7 +5554,7 @@
     initSensorsSync(); initSensorPageSync();
     var s = sensorSettings();
     var dev = sensorSelectedDevice();
-    var admin = isAdminLevel();
+    var admin = canManageSensorsUI();
     if(!sensorLatestLoaded) return '<div class="card"><div class="hint">Loading sensor readings…</div></div>';
     if(!dev){
       return '<div class="card sensor-setup"><div class="card-title"><h3>🌡️ Connect your sensor box</h3></div>'+
@@ -5716,7 +5710,7 @@
   }
   var pendingSensorSnippet = null;
   function sensorOverviewTileHTML(){
-    if(!currentUser) return '';
+    if(!currentUser || !canViewSensorsUI()) return '';
     var ids = Object.keys(sensorLatestMap); if(!ids.length) return '';
     var l = sensorLatestMap[ids.sort()[0]], s = sensorSettings();
     var st = sensorStatus('houseTemp', l.ht, s);
@@ -7697,7 +7691,7 @@
   // the roles.js Cloud Functions — the claims are the actual source of
   // truth (and what Firestore security rules check), this is just a local
   // copy for rendering.
-  var JOB_TITLE_LABELS = { supervisor:'Supervisor', vet:'Vet / Doctor', financial:'Financial Staff', farmhand:'Farmhand' };
+  var JOB_TITLE_LABELS = { supervisor:'Supervisor', vet:'Vet / Doctor', financial:'Financial Staff', farmhand:'Farmhand', technician:'Technician' };
   function jobTitleLabel(jt){ return JOB_TITLE_LABELS[jt] || jt || '—'; }
   function roleLabel(u){
     if(!u) return 'Guest';
@@ -7716,7 +7710,8 @@
     supervisor: 'Oversees daily farm operations — keeping the flock, feed, and records on track.',
     vet: 'Looks after the health of the flock — vaccinations, treatments, and checkups.',
     financial: "Manages the farm's money — recording expenses, income, and receipts.",
-    farmhand: 'Handles the day-to-day farm work — feeding, egg collection, and general upkeep.'
+    farmhand: 'Handles the day-to-day farm work — feeding, egg collection, and general upkeep.',
+    technician: 'Looks after the farm\'s technology — the poultry-house sensor box, lights and equipment.'
   };
   function defaultAboutForRole(u){
     if(!u) return '';
@@ -7737,6 +7732,16 @@
   function isSupervisorUser(){ return !!currentUser && currentUser.role==='employee' && currentUser.jobTitle==='supervisor'; }
   function isVetUser(){ return !!currentUser && currentUser.role==='employee' && currentUser.jobTitle==='vet'; }
   function isFarmhandUser(){ return !!currentUser && currentUser.role==='employee' && currentUser.jobTitle==='farmhand'; }
+  function isTechnicianUser(){ return !!currentUser && currentUser.role==='employee' && currentUser.jobTitle==='technician'; }
+  // ---- Owner-configurable permissions (meta/permissions) ----------------
+  // Set from Team → Permissions by the administrator (owner) only; the same
+  // lists are enforced by firestore.rules and the sensor functions, so
+  // hiding a button here is never the only protection.
+  var FARM_PERM_DEFAULTS = { sensorManage:['technician'], sensorView:['supervisor','farmhand','vet','technician'] };
+  var farmPerms = null, farmPermsSyncStarted = false;
+  function permList(key){ var p = farmPerms && Array.isArray(farmPerms[key]) ? farmPerms[key] : FARM_PERM_DEFAULTS[key]; return p || []; }
+  function canManageSensorsUI(){ return isAdminLevel() || (!!currentUser && currentUser.role==='employee' && permList('sensorManage').indexOf(currentUser.jobTitle)!==-1); }
+  function canViewSensorsUI(){ return canManageSensorsUI() || (!!currentUser && currentUser.role==='employee' && permList('sensorView').indexOf(currentUser.jobTitle)!==-1); }
   function canSeeFinance(){ return isAdmin() || isCoAdmin() || isFinancialStaffUser(); }
   function canProposeFinance(){ return canSeeFinance(); }
   // Each employee only sees the pages that match their job — matches what
@@ -7801,7 +7806,7 @@
       case 'inventory':
         return isSupervisorUser() || isFarmhandUser() || isVetUser();
       case 'sensors':
-        return isSupervisorUser() || isFarmhandUser() || isVetUser();
+        return canViewSensorsUI();
       case 'customers':
         return isSupervisorUser();
       case 'team':
@@ -7818,6 +7823,9 @@
   // by), and as the fallback for sections switch() above doesn't mention
   // (overview, about, settings, messages).
   function sectionAllowedUngated(key){
+    // Guests only ever get the public copy of the farm record — no money,
+    // buyers or customers — so those pages are hidden for them entirely.
+    if(!currentUser && (key==='expenses' || key==='income' || key==='customers')) return false;
     if(key==='finance') return canSeeFinance();
     if(key==='reports') return canSeeFinance();
     if(key==='team') return isAdminLevel();
@@ -8000,6 +8008,7 @@
   }
   /* ---- sign-in gate (shown before the app is usable) ---- */
   var authGateMode = 'welcome'; // 'welcome' | 'signin' | 'forgot'
+  var forgotLastEmail = '', forgotLastAt = 0;
   var authGateError = '';
   var authGateNotice = '';
   function updateAuthGate(){
@@ -8032,9 +8041,10 @@
         (authGateNotice ? '<div class="banner" style="text-align:left; margin-bottom:14px">'+esc(authGateNotice)+'</div>' : '')+
         (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
         '<form data-form="forgot-password" style="text-align:left">'+
-          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" required autofocus></div>'+
-          '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">Send reset link</button>'+
+          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" value="'+esc(forgotLastEmail)+'" required autofocus></div>'+
+          '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">'+(authGateNotice ? 'Send again' : 'Send reset link')+'</button>'+
         '</form>'+
+        (authGateNotice ? '<p class="hint" style="text-align:left; margin-top:12px">The email comes from <strong>Kenokip Farm</strong> (or from <em>noreply@…firebaseapp.com</em>). Look in <strong>Spam</strong> and <strong>Promotions</strong> too. Nothing after 5 minutes? Tap <strong>Send again</strong>, or ask the administrator to send you a reset link from the Team page.</p>' : '')+
         '<button class="btn ghost" data-action="auth-gate-back">Back</button>'+
       '</div>';
     } else if(authGateMode==='signin'){
@@ -8333,6 +8343,7 @@
     initOwnProfileSync();
     if(isAdminLevel()){ initAdminLogsSync(); initSecurityEventsSync(); initPendingSignoffsAdminSync(); initC2BLogSync(); }
     if(isAdminLevel() && mpesaEnabled) initMpesaQueriesSync();
+    initFarmPermsSync();
     initSensorsSync();
     if(canSeeFinance()){ financeGuardStatus = null; refreshFinanceGuardStatus(); }
     if(isAdmin()){ birthdayGuardStatus = null; refreshBirthdayGuardStatus(); }
@@ -8379,6 +8390,7 @@
   function initAdminLogsSync(){
     if(logsSyncStarted || !db || !isAdminLevel()) return;
     logsSyncStarted = true;
+    initPlatformAdminSync();
     db.collection('accessLogs').orderBy('at','desc').limit(200).onSnapshot(function(snap){
       accessLogs = [];
       snap.forEach(function(doc){ accessLogs.push(Object.assign({id:doc.id}, doc.data())); });
@@ -8489,8 +8501,10 @@
         '<option value="vet">Vet / Doctor</option>'+
         '<option value="financial">Financial Staff</option>'+
         '<option value="farmhand">Farmhand</option>'+
+        '<option value="technician">Technician (sensors &amp; equipment)</option>'+
         '<option value="coadmin">Co-Administrator</option>'+
       '</select><span class="hint">Co-Administrator gets the same access as you everywhere except Finance — there, they can add entries, but final approval stays with you.</span></div>'+
+      '<label class="field-row" style="margin-top:12px; flex-direction:row; align-items:center; gap:8px"><input type="checkbox" name="sendWelcome" value="1" checked style="width:auto"><span>Email them a welcome link to set their own password</span></label>'+
       '<div class="field-row" style="margin-top:12px"><label>Gender</label><select class="field" name="gender">'+
         '<option value="unspecified" selected>Unspecified</option>'+
         '<option value="female">Female</option>'+
@@ -8519,6 +8533,7 @@
         '<option value="vet" '+(cur==='vet'?'selected':'')+'>Vet / Doctor</option>'+
         '<option value="financial" '+(cur==='financial'?'selected':'')+'>Financial Staff</option>'+
         '<option value="farmhand" '+(cur==='farmhand'?'selected':'')+'>Farmhand</option>'+
+        '<option value="technician" '+(cur==='technician'?'selected':'')+'>Technician</option>'+
         '<option value="coadmin" '+(cur==='coadmin'?'selected':'')+'>Co-Administrator</option>'+
       '</select></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
@@ -8649,6 +8664,146 @@
       toast('Could not push the update — check your connection and try again.');
     });
   }
+  /* ============== PLATFORM STAGE 1: permissions, email, activity ============== */
+  function initFarmPermsSync(){
+    if(farmPermsSyncStarted || !db || !currentUser) return;
+    farmPermsSyncStarted = true;
+    db.collection('meta').doc('permissions').onSnapshot(function(snap){
+      farmPerms = snap.exists ? snap.data() : null;
+      ensureSensorDevicesSync();
+      render();
+    }, function(){});
+  }
+  var sensorDevicesSyncStarted = false;
+  function ensureSensorDevicesSync(){
+    if(sensorDevicesSyncStarted || !db || !currentUser || !canManageSensorsUI()) return;
+    sensorDevicesSyncStarted = true;
+    db.collection('sensorDevices').onSnapshot(function(snap){
+      sensorDevicesList = [];
+      snap.forEach(function(doc){ var d = doc.data(); if(!d.revoked) sensorDevicesList.push(Object.assign({id:doc.id}, d)); });
+      if(ui.section==='sensors') render();
+    }, function(){ sensorDevicesSyncStarted = false; });
+  }
+  var emailLogList = [], auditLogList = [], platformAdminSyncStarted = false;
+  function initPlatformAdminSync(){
+    if(platformAdminSyncStarted || !db || !isAdminLevel()) return;
+    platformAdminSyncStarted = true;
+    db.collection('emailLog').orderBy('atMs','desc').limit(30).onSnapshot(function(snap){
+      emailLogList = []; snap.forEach(function(d){ emailLogList.push(Object.assign({id:d.id}, d.data())); });
+      if(ui.section==='team') render();
+    }, function(){});
+    db.collection('auditLog').orderBy('atMs','desc').limit(300).onSnapshot(function(snap){
+      auditLogList = []; snap.forEach(function(d){ auditLogList.push(Object.assign({id:d.id}, d.data())); });
+      if(ui.section==='team') render();
+    }, function(){});
+  }
+  function emailStatusMessage(status, error, who){
+    if(status==='sent') return 'Email sent to '+who+'. Ask them to check Spam too.';
+    if(status==='skipped' && error==='not-configured') return 'Email is not set up yet — add the Gmail app password (see SETUP-EMAIL.md). Nothing was sent.';
+    return 'The email could not be sent: '+(error||'unknown error')+'. See Team → Email delivery.';
+  }
+  function sendTeamEmail(uid, kind, who){
+    if(!(window.firebase && firebase.functions)){ toast('Not available offline.'); return; }
+    toast('Sending…');
+    firebase.functions().httpsCallable('sendTeamInvite')({ uid:uid, kind:kind, continueUrl: location.origin + location.pathname }).then(function(r){
+      toast(emailStatusMessage(r.data && r.data.status, r.data && r.data.error, who), {duration:6000});
+    }).catch(function(err){ toast((err&&err.message)||'Could not send the email.'); });
+  }
+  function sendTestEmailNow(){
+    if(!(window.firebase && firebase.functions)){ toast('Not available offline.'); return; }
+    toast('Sending a test email…');
+    firebase.functions().httpsCallable('sendTestEmail')({}).then(function(r){
+      toast(emailStatusMessage(r.data && r.data.status, r.data && r.data.error, (currentUser && currentUser.email) || 'you'), {duration:7000});
+    }).catch(function(err){
+      var c = err && err.code;
+      toast(c==='functions/not-found' || c==='not-found' ? 'The email functions are not deployed yet — run the firebase deploy commands first.' : ((err&&err.message)||'Could not send the test email.'));
+    });
+  }
+  function permissionsCardHTML(){
+    if(!isAdmin()) return '';
+    var titles = [['supervisor','Supervisor'],['farmhand','Farmhand'],['vet','Vet / Doctor'],['financial','Financial Staff'],['technician','Technician']];
+    var row = function(t){
+      var view = permList('sensorView').indexOf(t[0])!==-1, man = permList('sensorManage').indexOf(t[0])!==-1;
+      return '<tr><td><strong>'+t[1]+'</strong></td>'+
+        '<td><label class="perm-check"><input type="checkbox" name="sensorView" value="'+t[0]+'" '+(view||man?'checked':'')+'> View readings &amp; alerts</label></td>'+
+        '<td><label class="perm-check"><input type="checkbox" name="sensorManage" value="'+t[0]+'" '+(man?'checked':'')+'> Add / remove boxes, change limits &amp; lights</label></td></tr>';
+    };
+    return '<div class="card"><div class="card-title"><h3>Permissions</h3><span class="hint">Only you (the owner) can change these</span></div>'+
+      '<p class="hint" style="margin-top:-6px">The administrator and co-administrator always have full access. Changes apply straight away, are checked on the server too, and are written to the activity log.</p>'+
+      '<form data-form="permissions"><div class="table-wrap"><table><thead><tr><th>Role</th><th>Poultry-house sensors</th><th></th></tr></thead><tbody>'+titles.map(row).join('')+'</tbody></table></div>'+
+      '<div style="margin-top:12px"><button class="btn primary" type="submit">Save permissions</button></div></form></div>';
+  }
+  function emailDeliveryCardHTML(){
+    if(!isAdminLevel()) return '';
+    var when = function(ms){ return ms ? fmtDate(new Date(ms),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—'; };
+    var TYPE = { 'password-reset':'Password reset', 'password-reset-by-admin':'Reset link (sent by admin)', 'team-welcome':'Welcome email', 'test':'Test email' };
+    var rows = emailLogList.slice(0,15).map(function(e){
+      var pill = e.status==='sent' ? '<span class="pill" style="background:var(--good-tint); color:var(--good)">Sent</span>'
+        : e.status==='failed' ? '<span class="pill" style="background:var(--bad-tint); color:var(--bad)">Failed</span>'
+        : '<span class="pill">Not sent</span>';
+      return '<tr><td>'+when(e.atMs)+'</td><td>'+esc(TYPE[e.type]||e.type||'—')+'</td><td>'+esc(e.to||'—')+'</td><td>'+pill+'</td><td class="hint">'+esc(e.error||'')+'</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Email delivery</h3><button class="btn sm" data-action="send-test-email">Send me a test email</button></div>'+
+      '<p class="hint" style="margin-top:-6px">Every password-reset, welcome and test email, and whether it really went out. "Failed" shows the exact error from Gmail; "Not sent" usually means no account has that email, or email is not set up yet.</p>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>When</th><th>Email</th><th>To</th><th>Result</th><th>Details</th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No emails yet. Tap "Send me a test email" to check the setup.</div></div>')+'</div></div>';
+  }
+  var ACTIVITY_GROUPS = {
+    team: /^(team-|permissions-|reset-link|password-reset)/,
+    sensors: /^sensor/,
+    animals: /^(flock|removal|brooding|rebrood|resolve-brooding|edit-brooding|cattle|livestock|health|breeding|egg|eggloss|feed|delete-(flock|brooding|egg|health|feed|livestock|cattle))/,
+    money: /^(expense|income|finance|customer|delete-(expense|income|customer)|feed-plan)/
+  };
+  function activityGroupOf(a){ for(var k in ACTIVITY_GROUPS){ if(ACTIVITY_GROUPS[k].test(a||'')) return k; } return 'other'; }
+  function activityLogCardHTML(){
+    if(!isAdminLevel()) return '';
+    var f = ui.activityFilter || 'all';
+    var list = auditLogList.filter(function(e){ return f==='all' || activityGroupOf(e.action)===f; });
+    var pg = paginate('activity-log', list);
+    var rows = pg.items.map(function(e){
+      var who = e.name || (e.email ? e.email.split('@')[0] : '—');
+      return '<tr><td>'+(e.atMs ? fmtDate(new Date(e.atMs),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—')+'</td>'+
+        '<td>'+esc(who)+'<div class="hint">'+esc(roleLabel({role:e.role, jobTitle:e.jobTitle}))+'</div></td>'+
+        '<td><strong>'+esc((e.action||'').replace(/-/g,' '))+'</strong>'+(e.source==='server' ? ' <span class="pill" title="Recorded by the server">server</span>' : '')+'</td>'+
+        '<td class="hint">'+esc(e.detail||'')+'</td></tr>';
+    }).join('');
+    var chips = [['all','All'],['team','Team & access'],['animals','Animals & records'],['money','Money'],['sensors','Sensors'],['other','Other']].map(function(c){
+      return '<button type="button" class="chip'+(f===c[0]?' active':'')+'" data-action="activity-filter:'+c[0]+'">'+c[1]+'</button>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Activity log</h3><span class="hint">Who did what, and when — last '+auditLogList.length+'</span></div>'+
+      '<div class="chip-row" style="margin:-4px 0 12px">'+chips+'</div>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded yet.</div></div>')+'</div>'+
+      pagerHtml('activity-log', pg.pageCount, pg.page)+'</div>';
+  }
+  // ---- Writing activity from this device ---------------------------------
+  // A form or delete action marks what is about to happen; the next real
+  // change (mutate) writes one line to auditLog as the signed-in person.
+  // Field values that could be secrets or personal contact details are
+  // never included.
+  var pendingActivity = null;
+  var ACTIVITY_SKIP_FORMS = { 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
+  function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
+  function markFormActivity(name, form){
+    if(!currentUser || ACTIVITY_SKIP_FORMS[name]) return;
+    var parts = [];
+    try{
+      Array.prototype.forEach.call(form.elements, function(el){
+        if(!el.name || ACTIVITY_SECRET_FIELD.test(el.name) || el.type==='hidden' || el.type==='file') return;
+        if((el.type==='checkbox' || el.type==='radio') && !el.checked) return;
+        var v = String(el.value||'').trim(); if(!v) return;
+        parts.push(el.name+'='+v.slice(0,40));
+      });
+    }catch(e){}
+    var idEl = form.elements && form.elements['id'];
+    markActivity(name + (idEl && idEl.value ? '-edit' : ''), parts.slice(0,8).join(', '));
+  }
+  function flushActivity(){
+    if(!pendingActivity || !currentUser || !db) { pendingActivity = null; return; }
+    var a = pendingActivity; pendingActivity = null;
+    if(Date.now() - a.at > 60000) return;
+    db.collection('auditLog').add({ atMs:Date.now(), uid:currentUser.uid, email:currentUser.email||null, role:currentUser.role||null, jobTitle:currentUser.jobTitle||null,
+      name:currentUser.name||null, action:a.action, detail:a.detail, source:'app' }).catch(function(){});
+  }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
     var teamSorted = teamUsers.slice().sort(function(a,b){ return (a.email||'').localeCompare(b.email||''); });
@@ -8664,6 +8819,7 @@
             '<button class="btn sm" data-action="open-edit-name:'+u.uid+'">Edit name &amp; gender</button>'+
             '<button class="btn sm" data-action="open-change-role:'+u.uid+'">Change role</button>'+
             '<button class="btn sm" data-action="open-reset-password:'+u.uid+'">Reset password</button>'+
+            '<button class="btn sm" data-action="send-reset-link:'+u.uid+'" title="Email them a link to choose a new password">Email reset link</button>'+
             '<button class="btn sm" data-action="toggle-staff:'+u.uid+'">'+(u.disabled?'Enable':'Disable')+'</button>'+
             '<button class="icon-btn" data-action="delete-staff:'+u.uid+'">'+ICONS.trash+'</button>')+
         '</div></td></tr>';
@@ -8752,6 +8908,9 @@
         '</form>'+
       '</div>' : '')+
       financeSecurityCardHTML()+
+      permissionsCardHTML()+
+      emailDeliveryCardHTML()+
+      activityLogCardHTML()+
       '<div class="card"><div class="card-title"><h3>Access log</h3><span class="hint">'+accessLogs.length+' sign-ins, '+PAGE_SIZE+' per page — visible only to you</span></div>'+
         '<p class="hint" style="margin-top:-6px">Location needs the person to allow it when their browser asks, and — on iPhone/Android — Location Services turned on for that browser at the device level. "Location denied" means one of those was off, not a fault in the app.</p>'+
         '<div class="table-wrap">'+(accessRows ? '<table><thead><tr><th>Email</th><th>Role</th><th>When</th><th>Location</th><th>Device</th></tr></thead><tbody>'+accessRows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No sign-ins recorded yet.</div></div>')+'</div>'+
@@ -11085,15 +11244,15 @@
     var btn = document.getElementById('confirm-yes-btn');
     if(btn) btn.addEventListener('click', function(){ closeModal(); onYes(); });
   }
-  function toast(msg){
+  function toast(msg, opts){
     var root = document.getElementById('toast-root');
     var el = document.createElement('div'); el.className='toast'; el.textContent=msg;
     root.appendChild(el);
-    setTimeout(function(){ el.remove(); }, 2600);
+    setTimeout(function(){ el.remove(); }, (opts && opts.duration) || 2600);
   }
 
   /* ============================= MUTATE + SYNC ============================= */
-  function mutate(fn){ fn(state); render(); scheduleSave(); }
+  function mutate(fn){ fn(state); render(); scheduleSave(); flushActivity(); }
   // Best-effort FYI to the administrator when a team member (never the
   // administrator themself — nothing to tell yourself) logs or loses eggs.
   // Fire-and-forget: the egg entry itself already saved via mutate() above,
@@ -11120,11 +11279,52 @@
     }catch(e){}
   }
   function persistLocalFallback(){ try{ localStorage.setItem('coop-ledger-state', JSON.stringify(state)); }catch(e){ toast('Could not save — your browser storage may be full or blocked.'); } }
+  // ---- Which copy of the farm record this device follows ----------------
+  // 'private' = farms/<id>, the full record (team accounts only, see
+  // firestore.rules). 'public' = farmsPublic/<id>, the copy for Guest mode
+  // with money, buyers, customers and prices removed (built by the
+  // publishPublicFarm function). Saving is only ever allowed once the full
+  // record has actually loaded, so a guest/public copy can never be written
+  // back over the real one.
+  var farmUnsub = null, farmSource = null, farmPrivateLoaded = false;
+  function subscribeFarm(source){
+    if(!db) return;
+    if(farmSource===source && farmUnsub) return;
+    if(farmUnsub){ try{ farmUnsub(); }catch(e){} farmUnsub = null; }
+    farmSource = source; farmPrivateLoaded = false;
+    var isPrivate = source==='private' || source==='legacy';
+    var ref = db.collection(isPrivate ? FARM_COLLECTION : 'farmsPublic').doc(FARM_DOC);
+    farmUnsub = ref.onSnapshot(function(snap){
+      if(snap.exists){
+        state = migrateState(snap.data());
+        if(source==='private'){ farmPrivateLoaded = true; persistLocalFallback(); }
+        render();
+        setSyncStatus(snap.metadata.fromCache ? 'offline' : 'synced');
+      } else if(source==='private'){
+        // Nobody has saved the shared farm record yet — seed it with what
+        // this device has (administrator only).
+        if(isAdminLevel()){ farmPrivateLoaded = true; db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){}); }
+      } else if(source==='public'){
+        // The public copy hasn't been built yet (functions not deployed, or
+        // nothing saved since). Fall back to the old public record while
+        // the old rules still allow it.
+        subscribeFarm('legacy');
+      }
+    }, function(){
+      if(source==='private' && !currentUser){ subscribeFarm('public'); return; }
+      setSyncStatus('err');
+    });
+  }
   function scheduleSave(){
     // Always keep an instant local copy — works offline, and is the only
     // copy at all if the cloud database can't be reached.
-    persistLocalFallback();
+    if(farmSource==='private' || !farmSource) persistLocalFallback();
     if(!cloudMode || !db){ setSyncStatus('local'); return; }
+    if(farmSource!=='private' || !farmPrivateLoaded){
+      setSyncStatus('connecting');
+      if(currentUser) toast('Still loading the farm records — try that again in a moment.');
+      return;
+    }
     setSyncStatus('saving');
     db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){
       // Firestore already queued this write locally and will retry once
@@ -11153,24 +11353,9 @@
       try{ db.enablePersistence({synchronizeTabs:true}).catch(function(){}); }catch(e){}
       cloudMode = true;
       setSyncStatus('connecting');
-      db.collection(FARM_COLLECTION).doc(FARM_DOC).onSnapshot(function(snap){
-        if(snap.exists){
-          state = migrateState(snap.data());
-          persistLocalFallback();
-          render();
-          setSyncStatus(snap.metadata.fromCache ? 'offline' : 'synced');
-        } else {
-          // Nobody has saved to the shared farm document yet — seed it with
-          // whatever this device currently has (the backup that was baked
-          // into this build, or an existing local copy), so every other
-          // device that opens the app afterward starts from the same data.
-          db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){});
-        }
-      }, function(){
-        cloudMode = false;
-        localMode = true;
-        setSyncStatus('err');
-      });
+      // The farm record is subscribed once we know who is signed in (see
+      // subscribeFarm): team accounts get the full record, guests the
+      // public copy with money and customer details removed.
       // Admin "push update to everyone" — see meta/appUpdate in
       // firestore.rules and the Team page's button (pushAppUpdateToEveryone
       // below). Every device, signed in or guest, watches this doc; the
@@ -11210,8 +11395,14 @@
           firebase.auth().onAuthStateChanged(function(user){
             stopIdleTimer();
             if(!user){
-              if(currentUser){ try{ localStorage.removeItem(lastActivityKey(currentUser.uid)); }catch(e){} }
+              if(currentUser){
+                try{ localStorage.removeItem(lastActivityKey(currentUser.uid)); }catch(e){}
+                // Don't leave the full farm record (money, customers) on a
+                // device after its team member signs out.
+                try{ localStorage.removeItem('coop-ledger-state'); }catch(e){}
+              }
               currentUser = null;
+              subscribeFarm('public');
               financePortalUnlocked = false;
               stopFinancePortalTimer();
               readOnly = guestMode;
@@ -11223,6 +11414,7 @@
               cacheClaimsForOffline(user.uid, res.claims || {});
               offlineSessionActive = false;
               handleSignedInUser(user, res.claims || {});
+              subscribeFarm((res.claims||{}).role ? 'private' : 'public');
             }).catch(function(err){
               // A cached (already-signed-in) session hitting this on a
               // network hiccup used to get silently signed out — genuinely
@@ -11240,6 +11432,7 @@
               if(cached){
                 offlineSessionActive = true;
                 handleSignedInUser(user, cached);
+                subscribeFarm('private');
               } else {
                 firebase.auth().signOut();
               }
@@ -11247,6 +11440,7 @@
           });
         });
       } else {
+        subscribeFarm('public');
         updateAuthGate();
       }
     }catch(e){
@@ -11302,6 +11496,7 @@
   function handleAction(action){
     var parts = action.split(':');
     var verb = parts[0], a1 = parts[1], a2 = parts[2], a3 = parts[3];
+    if(/^(delete-|restore-|empty-trash|cattle-calf-weaned)/.test(verb)) markActivity(verb, a1 ? 'record '+a1 : '');
     switch(verb){
       case 'nav': closeNavDrawer(); goToSection(a1); break;
       case 'open-nav-drawer': openNavDrawer(); break;
@@ -11661,6 +11856,9 @@
       case 'open-resolve-brooding': openModal(resolveBroodingFormHtml(a1)); break;
       case 'open-edit-brooding': openModal(editBroodingFormHtml(a1)); break;
       case 'open-rebrood': openModal(rebroodFormHtml(a1)); break;
+      case 'send-reset-link': (function(){ var u = teamUsers.find(function(x){ return x.uid===a1; }); sendTeamEmail(a1, 'reset', u ? (u.name||u.email) : 'them'); })(); break;
+      case 'send-test-email': sendTestEmailNow(); break;
+      case 'activity-filter': ui.activityFilter = a1 || 'all'; render(); break;
       case 'delete-brooding': {
         var delBrood = (state.broodings||[]).find(function(x){return x.id===a1;});
         var delMsg = (delBrood && delBrood.chickBatchId) ? 'Delete this brooding record? This will also remove the chicks batch it added to the flock.' : 'Delete this brooding record?';
@@ -12406,6 +12604,7 @@
   }
   function handleForm(name, form){
     var fd = new FormData(form);
+    markFormActivity(name, form);
     function val(k){ return fd.get(k); }
 
     if(name==='egg'){
@@ -12974,6 +13173,16 @@
       closeModal(); toast('🐔 Brooding started — expected to hatch in '+incubationDaysFor(bgSpecies)+' days.');
       return;
     }
+    if(name==='permissions'){
+      if(!isAdmin()){ toast('Only the farm owner can change permissions.'); return; }
+      var pick = function(k){ return Array.prototype.slice.call(form.querySelectorAll('input[name="'+k+'"]:checked')).map(function(x){ return x.value; }); };
+      var permBtn = form.querySelector('button[type="submit"]'); if(permBtn){ permBtn.disabled = true; permBtn.textContent = 'Saving…'; }
+      firebase.functions().httpsCallable('setPermissions')({ sensorManage:pick('sensorManage'), sensorView:pick('sensorView') }).then(function(r){
+        farmPerms = Object.assign({}, farmPerms||{}, r.data && r.data.permissions);
+        toast('Permissions saved.'); render();
+      }).catch(function(err){ toast((err&&err.message)||'Could not save permissions.'); if(permBtn){ permBtn.disabled = false; permBtn.textContent = 'Save permissions'; } });
+      return;
+    }
     if(name==='rebrood'){
       var rbOldId = val('id'), rbReason = val('reason') || 'other', rbReasonNote = (val('reasonNote')||'').trim().slice(0,120);
       var rbSpecies = val('species') || 'hen', rbNewEggs = Math.round(Number(val('eggsGiven')||0));
@@ -13452,18 +13661,41 @@
     if(name==='forgot-password'){
       var fpEmail = (val('email')||'').trim();
       if(!(window.firebase && firebase.auth)){ authGateError = 'Not available right now — check your connection.'; updateAuthGate(); return; }
+      if(fpEmail.toLowerCase()===forgotLastEmail.toLowerCase() && Date.now()-forgotLastAt < 60000){
+        authGateError = 'Please wait a minute before sending another link.'; updateAuthGate(); return;
+      }
       var fpBtn = form.querySelector('button[type="submit"]');
       if(fpBtn){ fpBtn.disabled = true; fpBtn.textContent = 'Sending…'; }
-      firebase.auth().sendPasswordResetEmail(fpEmail).then(function(){
-        authGateNotice = 'If an account exists for that email, a reset link is on its way.';
+      var fpDone = function(){
+        forgotLastEmail = fpEmail; forgotLastAt = Date.now();
+        // Same message either way — never reveal whether the email has an account.
+        authGateNotice = 'If an account exists for '+fpEmail+', a reset link is on its way.';
         authGateError = '';
         updateAuthGate();
-      }).catch(function(){
-        // Same message either way — don't reveal whether the email has an account.
-        authGateNotice = 'If an account exists for that email, a reset link is on its way.';
-        authGateError = '';
-        updateAuthGate();
-      });
+      };
+      // Firebase's own built-in reset email — the backup when the farm's
+      // email isn't set up yet or the send failed.
+      var fpBuiltIn = function(){
+        firebase.auth().sendPasswordResetEmail(fpEmail).then(fpDone).catch(function(err){
+          var code = err && err.code;
+          if(code==='auth/invalid-email'){ authGateError = 'That email address doesn\'t look right.'; authGateNotice = ''; updateAuthGate(); return; }
+          if(code==='auth/too-many-requests'){ authGateError = 'Too many requests from this device. Wait a few minutes and try again.'; authGateNotice = ''; updateAuthGate(); return; }
+          if(code==='auth/network-request-failed'){ authGateError = 'No internet connection — check it and try again.'; authGateNotice = ''; updateAuthGate(); return; }
+          try{ console.warn('Password reset (built-in) failed:', code, err && err.message); }catch(e){}
+          fpDone();
+        });
+      };
+      if(firebase.functions){
+        firebase.functions().httpsCallable('requestPasswordReset')({ email:fpEmail, continueUrl: location.origin + location.pathname }).then(function(r){
+          if(r && r.data && r.data.mode==='fallback') fpBuiltIn(); else fpDone();
+        }).catch(function(err){
+          var code = err && err.code;
+          if(code==='functions/resource-exhausted' || code==='resource-exhausted'){ authGateError = err.message || 'Too many reset requests. Wait 15 minutes and try again.'; authGateNotice = ''; updateAuthGate(); return; }
+          if(code==='functions/invalid-argument' || code==='invalid-argument'){ authGateError = 'That email address doesn\'t look right.'; authGateNotice = ''; updateAuthGate(); return; }
+          // Function not deployed yet, or unreachable — use Firebase's own email.
+          fpBuiltIn();
+        });
+      } else fpBuiltIn();
       return;
     }
     if(name==='add-staff'){
@@ -13478,8 +13710,12 @@
       var sAbout = defaultAboutForRole(sIsCoAdmin ? {role:'coadmin'} : {role:'employee', jobTitle:sJobTitle});
       var sPayload = {name:sName, email:sEmail, password:sPassword, gender:sGender, about:sAbout, role: sIsCoAdmin ? 'coadmin' : 'employee'};
       if(!sIsCoAdmin) sPayload.jobTitle = sJobTitle;
+      var sSendWelcome = val('sendWelcome')==='1';
       firebase.functions().httpsCallable('createStaffAccount')(sPayload).then(function(res){
-        closeModal(); toast('Account created — share the email and password with them.');
+        closeModal(); toast(sSendWelcome ? 'Account created — sending the welcome email…' : 'Account created — share the email and password with them.');
+        if(sSendWelcome && res.data && res.data.uid){
+          sendTeamEmail(res.data.uid, 'welcome', sName||sEmail);
+        }
         // Date of birth goes through setStaffDob (privateProfiles/{uid}),
         // never createStaffAccount itself — that call only ever touches
         // users/{uid}, which every signed-in account can read.

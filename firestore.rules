@@ -48,6 +48,26 @@ service cloud.firestore {
              jobTitle == 'farmhand' ? ['flock', 'broodings', 'eggs', 'eggLosses', 'feedLogs', 'feedStock', 'expenses', 'incomes', 'customers', 'livestock', 'crops', 'inventory'] :
              [];
     }
+    // A real team account (created by the administrator) — not just anyone
+    // who manages to make a Firebase login.
+    function isTeam() {
+      return request.auth != null && request.auth.token.role in ['administrator', 'coadmin', 'employee'];
+    }
+    function isAdminLevel() {
+      return request.auth != null && request.auth.token.role in ['administrator', 'coadmin'];
+    }
+    // Job titles the owner allowed to manage sensors (meta/permissions,
+    // written only by the setPermissions function). Technician by default.
+    function sensorManager() {
+      return isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' &&
+        request.auth.token.jobTitle in (exists(/databases/$(database)/documents/meta/permissions)
+          ? get(/databases/$(database)/documents/meta/permissions).data.sensorManage : ['technician']));
+    }
+    function sensorViewer() {
+      return sensorManager() || (request.auth != null && request.auth.token.role == 'employee' &&
+        request.auth.token.jobTitle in (exists(/databases/$(database)/documents/meta/permissions)
+          ? get(/databases/$(database)/documents/meta/permissions).data.sensorView : ['supervisor', 'farmhand', 'vet', 'technician']));
+    }
     // 'settings' (currencies/categories/the About text) and 'version' (a
     // schema-migration counter) aren't restricted by job — every signed-in
     // account could already change these before roles existed, and nothing
@@ -69,8 +89,12 @@ service cloud.firestore {
     // `allow write: if request.auth != null` — any signed-in account could
     // change any field. That's still exactly what happens for the
     // administrator, and for the 'settings'/'version' fields for everyone.
+    // The full farm record — team accounts only. Signed-out visitors (Guest
+    // mode) read farmsPublic/kenokip instead: the same record with money,
+    // buyers, customers and prices removed (rebuilt by publishPublicFarm in
+    // functions/platform.js on every save).
     match /farms/kenokip {
-      allow read: if true;
+      allow read: if isTeam();
       allow write: if request.auth != null && farmWriteAllowed();
     }
 
@@ -235,26 +259,24 @@ service cloud.firestore {
     // Alert limits + the lighting schedule (sensorSettings/main) are edited
     // from the app by the administrator / co-administrator.
     match /sensorLatest/{id} {
-      allow read: if request.auth != null;
+      allow read: if sensorViewer();
       allow write: if false;
     }
     match /sensorDays/{id} {
-      allow read: if request.auth != null;
+      allow read: if sensorViewer();
       allow write: if false;
     }
     match /sensorAlerts/{id} {
-      allow read: if request.auth != null;
+      allow read: if sensorViewer();
       allow write: if false;
     }
     match /sensorDevices/{id} {
-      allow read: if request.auth != null &&
-        (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
+      allow read: if sensorManager();
       allow write: if false;
     }
     match /sensorSettings/{id} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null &&
-        (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
+      allow read: if sensorViewer();
+      allow write: if sensorManager();
     }
 
     // Admin "push update to everyone" signal — the Team page's "Push update
@@ -269,6 +291,39 @@ service cloud.firestore {
       allow read: if true;
       allow write: if request.auth != null &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
+    }
+
+    match /farmsPublic/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Owner-configurable permissions (Team → Permissions). Written only by
+    // the setPermissions function.
+    match /meta/permissions {
+      allow read: if isTeam();
+      allow write: if false;
+    }
+
+    // Email delivery log — every reset / invite / test email and whether it
+    // was sent, skipped or failed (with the error). Administrator-level only.
+    match /emailLog/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+
+    // Activity / audit log. The server writes sensitive entries (permissions,
+    // sensors, team changes, password resets). Team members' own app writes
+    // record changes they make — only as themselves, never editable after.
+    match /auditLog/{id} {
+      allow read: if isAdminLevel();
+      allow create: if isTeam() &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.source == 'app' &&
+        request.resource.data.keys().hasOnly(['atMs', 'uid', 'email', 'role', 'jobTitle', 'name', 'action', 'detail', 'source']) &&
+        request.resource.data.action is string && request.resource.data.action.size() <= 60 &&
+        request.resource.data.detail is string && request.resource.data.detail.size() <= 300;
+      allow update, delete: if false;
     }
 
     // Deny everything else by default.

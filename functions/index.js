@@ -59,7 +59,11 @@ Object.assign(exports, require('./privacyGuard')(admin, db).triggers);
 
 // Poultry-house sensor box (ESP32) — readings in, alerts out, lighting
 // schedule back to the box — see sensors.js and SETUP-SENSORS.md.
-Object.assign(exports, require('./sensors')(admin, db).triggers);
+// Platform stage 1: password reset + email log, team invites, permissions
+// (Technician / sensor access), audit log, public farm snapshot.
+const platform = require('./platform')(admin, db);
+Object.assign(exports, platform.triggers);
+Object.assign(exports, require('./sensors')(admin, db, platform.helpers).triggers);
 
 // Team recognition ("Kudos") — congratulations + an optional reward note,
 // to one team member or everyone at once — see kudos.js.
