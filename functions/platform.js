@@ -89,20 +89,42 @@ module.exports = function (admin, db) {
     });
   }
 
+  // Addresses the app itself runs on. A reset link that opens the app
+  // directly is only ever built for one of these — never for an address
+  // the request merely claims, or a stranger could ask for a reset with
+  // their own site as the "app" and catch the one-time code.
+  const APP_HOSTS = ['kenokipfarm.netlify.app', 'kenokip-farm.netlify.app', 'kenokip-farm.web.app', 'kenokip-farm.firebaseapp.com', 'localhost', '127.0.0.1'];
+  function appBase(continueUrl) {
+    try {
+      const u = new URL(continueUrl);
+      if (APP_HOSTS.indexOf(u.hostname) === -1) return null;
+      if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') return null;
+      return u.origin + u.pathname;
+    } catch (e) { return null; }
+  }
+  // Firebase makes the secure one-time code. When the request came from the
+  // app, the email link opens the app itself (it shows its own "choose a
+  // new password" screen and then the sign-in form), instead of Firebase's
+  // plain page that leaves people stranded.
   async function resetLink(email, continueUrl) {
-    if (continueUrl) {
-      try { return await admin.auth().generatePasswordResetLink(email, { url: continueUrl }); }
-      catch (e) {
-        // The app's address is not in Firebase Auth's authorized domains —
-        // still send a working link, just without the "continue" button.
-        logger.warn('reset link without continue URL', { code: e.code, continueUrl });
-      }
+    let link = null;
+    if (continueUrl && /^https:/.test(continueUrl)) {
+      try { link = await admin.auth().generatePasswordResetLink(email, { url: continueUrl }); }
+      catch (e) { logger.warn('reset link without continue URL', { code: e.code, continueUrl }); }
     }
-    return admin.auth().generatePasswordResetLink(email);
+    if (!link) link = await admin.auth().generatePasswordResetLink(email);
+    const base = continueUrl ? appBase(continueUrl) : null;
+    if (base) {
+      try {
+        const code = new URL(link).searchParams.get('oobCode');
+        if (code) return base + '?mode=resetPassword&oobCode=' + encodeURIComponent(code);
+      } catch (e) {}
+    }
+    return link;
   }
   function cleanContinueUrl(u) {
     const s = String(u || '');
-    return /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[^\s]*)?$/i.test(s) ? s.slice(0, 200) : null;
+    return /^https?:\/\/[a-z0-9.-]+(:\d+)?(\/[^\s]*)?$/i.test(s) ? s.slice(0, 200) : null;
   }
 
   // Forgot-password: the app calls this instead of Firebase's built-in
@@ -208,6 +230,8 @@ module.exports = function (admin, db) {
     });
     return out;
   }
+  // Deployed in us-central1 like every other function here (the database is
+  // in eur3, so this trigger crosses regions — harmless at this size).
   const publishPublicFarm = onDocumentWritten({ document: 'farms/{farmId}', region: 'us-central1' }, async (event) => {
     const after = event.data && event.data.after;
     const ref = db.collection('farmsPublic').doc(event.params.farmId);

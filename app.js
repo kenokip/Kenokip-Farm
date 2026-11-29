@@ -8007,8 +8007,28 @@
     if(box) box.hidden = true;
   }
   /* ---- sign-in gate (shown before the app is usable) ---- */
-  var authGateMode = 'welcome'; // 'welcome' | 'signin' | 'forgot'
+  var authGateMode = 'welcome'; // 'welcome' | 'signin' | 'forgot' | 'reset'
   var forgotLastEmail = '', forgotLastAt = 0;
+  // Password-reset links from the farm's emails open the app itself
+  // (?mode=resetPassword&oobCode=…). The code is read once, removed from the
+  // address bar straight away, checked with Firebase, and then the person
+  // chooses a new password here and lands on the sign-in form.
+  var resetCode = null, resetEmail = '', resetState = null; // 'checking' | 'ready' | 'invalid'
+  (function(){
+    try{
+      var q = new URLSearchParams(location.search);
+      if(q.get('mode')==='resetPassword' && q.get('oobCode')){
+        resetCode = q.get('oobCode'); resetState = 'checking'; authGateMode = 'reset';
+        history.replaceState(null, '', location.pathname + location.hash);
+      }
+    }catch(e){}
+  })();
+  function checkResetCode(){
+    if(!resetCode || !(window.firebase && firebase.auth)) return;
+    firebase.auth().verifyPasswordResetCode(resetCode).then(function(email){
+      resetEmail = email || ''; resetState = 'ready'; updateAuthGate();
+    }).catch(function(){ resetState = 'invalid'; updateAuthGate(); });
+  }
   var authGateError = '';
   var authGateNotice = '';
   function updateAuthGate(){
@@ -8035,7 +8055,27 @@
   function authGateHtml(){
     var brandMark = '<img class="brand-mark" src="icons/logo-mark.png" alt="Kenokip Farm">';
     var formHtml;
-    if(authGateMode==='forgot'){
+    if(authGateMode==='reset'){
+      var rBody;
+      if(resetState==='invalid'){
+        rBody = '<div class="banner bad" style="text-align:left; margin-bottom:14px">This reset link has expired or was already used. Links work once, for about an hour.</div>'+
+          '<button class="btn primary" style="width:100%" data-action="auth-gate-forgot">Send me a new link</button>';
+      } else if(resetState==='ready'){
+        rBody = (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
+          '<form data-form="reset-password" style="text-align:left">'+
+            '<div class="field-row"><label>New password</label><input class="field" type="password" name="new1" minlength="8" autocomplete="new-password" required autofocus placeholder="At least 8 characters"></div>'+
+            '<div class="field-row" style="margin-top:12px"><label>Type it again</label><input class="field" type="password" name="new2" minlength="8" autocomplete="new-password" required></div>'+
+            '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">Save new password</button>'+
+          '</form>';
+      } else {
+        rBody = '<p class="hint">Checking your link…</p>';
+      }
+      formHtml = '<div class="auth-card">'+brandMark+
+        '<h1>Choose a new password</h1>'+(resetEmail ? '<p class="hint">For <strong>'+esc(resetEmail)+'</strong></p>' : '')+
+        rBody+
+        '<button class="btn ghost" data-action="auth-gate-back">Back</button>'+
+      '</div>';
+    } else if(authGateMode==='forgot'){
       formHtml = '<div class="auth-card">'+brandMark+
         '<h1>Reset your password</h1><p class="hint">Enter your account email — if it has an account, we\'ll send a link to set a new password.</p>'+
         (authGateNotice ? '<div class="banner" style="text-align:left; margin-bottom:14px">'+esc(authGateNotice)+'</div>' : '')+
@@ -8050,10 +8090,11 @@
     } else if(authGateMode==='signin'){
       formHtml = '<div class="auth-card">'+brandMark+
         '<h1>Sign in</h1><p class="hint">Administrator and employee accounts only — guests don\'t need a password.</p>'+
+        (authGateNotice ? '<div class="banner good" style="text-align:left; margin-bottom:14px">'+esc(authGateNotice)+'</div>' : '')+
         (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
         '<form data-form="signin" style="text-align:left">'+
-          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" required autofocus></div>'+
-          '<div class="field-row" style="margin-top:12px"><label>Password</label><input class="field" type="password" name="password" autocomplete="current-password" required></div>'+
+          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" value="'+esc(resetEmail||'')+'" required '+(resetEmail?'':'autofocus')+'></div>'+
+          '<div class="field-row" style="margin-top:12px"><label>Password</label><input class="field" type="password" name="password" autocomplete="current-password" required '+(resetEmail?'autofocus':'')+'></div>'+
           '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">Sign in</button>'+
         '</form>'+
         '<button class="btn ghost" data-action="auth-gate-forgot">Forgot password?</button>'+
@@ -11392,8 +11433,12 @@
         // role has no such timeout at all and stays signed in indefinitely,
         // foreground or background.
         firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(function(){}).then(function(){
+          checkResetCode();
           firebase.auth().onAuthStateChanged(function(user){
             stopIdleTimer();
+            // A password-reset link was opened on a device that is still
+            // signed in — sign out first so the reset screen shows.
+            if(user && resetCode){ firebase.auth().signOut(); return; }
             if(!user){
               if(currentUser){
                 try{ localStorage.removeItem(lastActivityKey(currentUser.uid)); }catch(e){}
@@ -13658,6 +13703,26 @@
       });
       return;
     }
+    if(name==='reset-password'){
+      var rp1 = val('new1')||'', rp2 = val('new2')||'';
+      if(rp1.length < 8){ authGateError = 'Use at least 8 characters.'; updateAuthGate(); return; }
+      if(rp1 !== rp2){ authGateError = 'The two passwords don\'t match.'; updateAuthGate(); return; }
+      var rpBtn = form.querySelector('button[type="submit"]'); if(rpBtn){ rpBtn.disabled = true; rpBtn.textContent = 'Saving…'; }
+      firebase.auth().confirmPasswordReset(resetCode, rp1).then(function(){
+        resetCode = null; resetState = null;
+        authGateMode = 'signin'; authGateError = '';
+        authGateNotice = 'Password changed. Sign in with your new password.';
+        updateAuthGate();
+      }).catch(function(err){
+        var c = err && err.code;
+        if(c==='auth/expired-action-code' || c==='auth/invalid-action-code'){ resetState = 'invalid'; authGateError = ''; }
+        else if(c==='auth/weak-password'){ authGateError = 'That password is too weak — use a longer one.'; }
+        else if(c==='auth/network-request-failed'){ authGateError = 'No internet connection — check it and try again.'; }
+        else authGateError = 'Could not change the password. Try again, or request a new link.';
+        updateAuthGate();
+      });
+      return;
+    }
     if(name==='forgot-password'){
       var fpEmail = (val('email')||'').trim();
       if(!(window.firebase && firebase.auth)){ authGateError = 'Not available right now — check your connection.'; updateAuthGate(); return; }
@@ -13676,7 +13741,8 @@
       // Firebase's own built-in reset email — the backup when the farm's
       // email isn't set up yet or the send failed.
       var fpBuiltIn = function(){
-        firebase.auth().sendPasswordResetEmail(fpEmail).then(fpDone).catch(function(err){
+        var fpSettings = /^https:/.test(location.origin) ? { url: location.origin + location.pathname } : undefined;
+        firebase.auth().sendPasswordResetEmail(fpEmail, fpSettings).then(fpDone).catch(function(err){
           var code = err && err.code;
           if(code==='auth/invalid-email'){ authGateError = 'That email address doesn\'t look right.'; authGateNotice = ''; updateAuthGate(); return; }
           if(code==='auth/too-many-requests'){ authGateError = 'Too many requests from this device. Wait a few minutes and try again.'; authGateNotice = ''; updateAuthGate(); return; }
