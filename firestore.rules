@@ -401,6 +401,16 @@ service cloud.firestore {
       allow read: if isAdminLevel();
       allow write: if false;
     }
+    // Notifications centre: announcements history and summary-email
+    // settings — owner / co-admin read; only Cloud Functions write.
+    match /announcements/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /meta/summarySettings {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
     match /meta/contactInfo {
       allow read: if true;
       allow write: if false;

@@ -1306,7 +1306,7 @@
       '<button class="btn primary" data-action="guest-signin">'+t('btn.signin','Sign in')+'</button></div>';
   }
   function topbarHTML(title,sub,right,icon){
-    return '<div style="display:flex; align-items:center; gap:14px">'+(icon?'<div class="pic-badge lg">'+icon+'</div>':'')+'<div><h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+(right||'')+'</div>';
+    return '<div style="display:flex; align-items:center; gap:14px">'+(icon?'<div class="pic-badge lg">'+icon+'</div>':'')+'<div><h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+bellHtml()+(right||'')+'</div>';
   }
   function periodSegment(sectionKey){
     var cur = ui.periods[sectionKey];
@@ -6366,7 +6366,7 @@
           '<button class="btn primary" data-action="open-activity-statement">'+ICONS.statement+' Generate Activity Statement</button>'+
           '<button class="btn" data-action="open-verify-receipt">'+ICONS.verify+' Verify a receipt</button>'+
         '</div>'+
-      '</div>';
+      '</div>'+reportsExtraCardsHtml();
   }
   function activityStatementFormHtml(){
     var r = getRange('month');
@@ -8909,7 +8909,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'announce':1, 'summary-settings':1, 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -9020,10 +9020,10 @@
     }
     if(!myNotifSyncStarted){
       myNotifSyncStarted = true;
-      db.collection('notifications').where('uid','==',currentUser.uid).limit(100).onSnapshot(function(snap){
+      db.collection('notifications').where('uid','==',currentUser.uid).limit(300).onSnapshot(function(snap){
         myNotifications = []; snap.forEach(function(d){ myNotifications.push(Object.assign({id:d.id}, d.data())); });
         myNotifications.sort(function(a,b){ return (b.atMs||0)-(a.atMs||0); });
-        payRerender();
+        payRerender(); refreshBell(); maybeShowImportant();
       }, function(){ myNotifSyncStarted = false; });
     }
   }
@@ -9591,13 +9591,13 @@
     (rightLines||[]).forEach(function(l, i){ doc.text(pdfTxt(l), 198, 22+i*5, {align:'right'}); });
     return 46;
   }
-  function pdfFooter(doc, note){
+  function pdfFooter(doc, note, tagline){
     var c = PDF_C, n = doc.getNumberOfPages();
     for(var i=1;i<=n;i++){
       doc.setPage(i);
       doc.setDrawColor.apply(doc, c.gold); doc.setLineWidth(0.5); doc.line(14, 281, 196, 281);
       doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.forest);
-      doc.text('Thank you for being part of Kenokip Farm. Your dedication and contribution help us grow.', 105, 286, {align:'center'});
+      doc.text(pdfTxt(tagline || 'Thank you for being part of Kenokip Farm. Your dedication and contribution help us grow.'), 105, 286, {align:'center'});
       doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, c.grey);
       doc.text(pdfTxt((note||'Confidential')+' · Generated '+fmtDate(new Date())+(n>1?' · Page '+i+' of '+n:'')), 105, 291, {align:'center'});
     }
@@ -10207,6 +10207,390 @@
         '<div class="field-row" style="grid-column:1/-1"><label>Directions (optional)</label><input class="field" name="directions" maxlength="400" value="'+esc(ci.directions||'')+'" placeholder="e.g. 2 km from Marumbasi shopping centre, after the tea collection centre"></div>'+
         '<div class="field-row" style="grid-column:1/-1"><label>Careers page introduction</label><textarea class="field" name="careersIntro" rows="3" maxlength="600">'+esc(ci.careersIntro||'')+'</textarea></div>'+
       '</div><div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save details</button></div></form></div>';
+  }
+  /* ============================= NOTIFICATIONS CENTRE ============================= */
+  // The 🔔 bell (top right of every page, for signed-in people) lists the
+  // person's own notifications (payslips, approvals, applications,
+  // messages, announcements…). The owner / co-admin can send an
+  // announcement to the whole team or chosen people (functions/notices.js).
+  var NOTICE_ICON = { announcement:'📣', 'salary-paid':'🎉', 'salary-partial':'💵', 'payslip-ready':'📄', 'salary-change':'💼', 'payroll-approval':'🧾', careers:'📨', contact:'✉️', 'app-update':'🔄' };
+  var importantShown = {};
+  function noticeTitle(t){ try{ return String(t||'').replace(/^(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\s)+/u, ''); }catch(e){ return String(t||''); } }
+  function unreadNoticeCount(){ return myNotifications.filter(function(n){ return !n.read; }).length; }
+  function relTime(ms){
+    if(!ms) return '';
+    var d = (Date.now()-ms)/1000;
+    if(d < 60) return 'just now';
+    if(d < 3600) return Math.floor(d/60)+' min ago';
+    if(d < 86400) return Math.floor(d/3600)+' h ago';
+    if(d < 7*86400) return Math.floor(d/86400)+' day'+(Math.floor(d/86400)===1?'':'s')+' ago';
+    return fmtDate(new Date(ms), {day:'numeric', month:'short'});
+  }
+  function bellHtml(){
+    if(!currentUser) return '';
+    var n = unreadNoticeCount();
+    return '<button class="icon-btn notif-bell" data-action="open-notices" title="Notifications" aria-label="Notifications'+(n?' — '+n+' unread':'')+'">'+ICONS.bell+(n?'<span class="notif-count">'+(n>99?'99+':n)+'</span>':'')+'</button>';
+  }
+  function refreshBell(){
+    var b = document.querySelector('.topbar-actions .notif-bell');
+    if(b) b.outerHTML = bellHtml();
+    var list = document.getElementById('notices-list'); if(list) list.outerHTML = noticesListHtml();
+    var mar = document.getElementById('notices-markall'); if(mar) mar.hidden = !unreadNoticeCount();
+  }
+  function noticesListHtml(){
+    var list = myNotifications.slice(0, 80);
+    if(!list.length) return '<div id="notices-list" class="empty" style="padding:24px 8px">'+ICONS.empty+'<div>No notifications yet. Payslips, approvals, new applications, messages and announcements show up here.</div></div>';
+    var today = todayISO(), groups = {}, order = [];
+    list.forEach(function(n){ var g = n.atMs && toISO(new Date(n.atMs))===today ? 'Today' : (n.atMs && Date.now()-n.atMs < 7*86400000 ? 'This week' : 'Earlier'); if(!groups[g]){ groups[g] = []; order.push(g); } groups[g].push(n); });
+    return '<div id="notices-list">'+order.map(function(g){
+      return '<div class="notices-group">'+g+'</div><ul class="notices">'+groups[g].map(function(n){
+        return '<li><button type="button" class="notice'+(n.read?'':' unread')+(n.important?' important':'')+'" data-action="notice-open:'+n.id+'">'+
+          '<span class="notice-ico">'+(NOTICE_ICON[n.kind]||'🔔')+'</span>'+
+          '<span class="notice-text"><strong>'+esc(noticeTitle(n.title))+'</strong><em>'+esc(n.body||'')+'</em>'+(n.from?'<em class="notice-from">— '+esc(n.from)+'</em>':'')+'</span>'+
+          '<span class="notice-time">'+relTime(n.atMs)+(n.read?'':'<i class="notice-dot"></i>')+'</span></button></li>';
+      }).join('')+'</ul>';
+    }).join('')+'</div>';
+  }
+  function noticesModalHtml(){
+    return '<div class="modal-head"><h3>Notifications</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="notices-tools">'+(isAdminLevel() && !readOnly ? '<button class="btn sm primary" data-action="open-announce">📣 Send announcement</button>' : '<span></span>')+
+        '<button class="btn sm ghost" id="notices-markall" data-action="notices-read-all"'+(unreadNoticeCount()?'':' hidden')+'>Mark all read</button></div>'+
+      noticesListHtml();
+  }
+  function announcementViewHtml(n){
+    return '<div class="announce-view">'+(n.important?'<div class="announce-flag">Important</div>':'')+'<div class="announce-ico">📣</div><h3>'+esc(noticeTitle(n.title))+'</h3>'+
+      '<p class="announce-body">'+esc(n.body||'')+'</p><div class="hint">'+(n.from?'From '+esc(n.from)+' · ':'')+(n.atMs?fmtDate(new Date(n.atMs),{weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}):'')+'</div>'+
+      '<div class="modal-foot" style="justify-content:center"><button class="btn primary" data-action="close-modal">Got it</button></div></div>';
+  }
+  function maybeShowImportant(){
+    if(!currentUser) return;
+    var root = document.getElementById('modal-root');
+    if(root && root.innerHTML.trim()) return;
+    var n = myNotifications.find(function(x){ return x.kind==='announcement' && x.important && !x.read && !importantShown[x.id] && Date.now()-(x.atMs||0) < 14*86400000; });
+    if(!n) return;
+    importantShown[n.id] = 1;
+    openModal(announcementViewHtml(n));
+    markNoticesRead(function(x){ return x.id===n.id; }); refreshBell();
+  }
+  function announceFormHtml(){
+    var others = teamUsers.filter(function(u){ return u.uid!==(currentUser&&currentUser.uid) && !u.disabled; }).sort(function(a,b){ return (a.name||a.email||'').localeCompare(b.name||b.email||''); });
+    return '<div class="modal-head"><h3>Send announcement</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="announce">'+
+        '<div class="pay-mode">'+
+          '<label><input type="radio" name="target" value="all" data-change="announce-target" checked><span><strong>Whole team</strong><em>Everyone with an account ('+others.length+')</em></span></label>'+
+          '<label><input type="radio" name="target" value="some" data-change="announce-target"><span><strong>Choose people</strong><em>Only the team members you tick</em></span></label>'+
+        '</div>'+
+        '<div class="push-people" id="announce-people" hidden>'+
+          '<div class="push-people-tools"><button type="button" class="btn sm ghost" data-action="announce-select:all">Select all</button><button type="button" class="btn sm ghost" data-action="announce-select:none">Clear</button></div>'+
+          others.map(function(u){ return '<label class="push-person"><input type="checkbox" name="uids" value="'+esc(u.uid)+'"><span><strong>'+esc(u.name||u.email||'Team member')+'</strong><em>'+esc(roleLabel(u))+(Array.isArray(u.fcmTokens)&&u.fcmTokens.length?' · 🔔 phone alerts on':'')+'</em></span></label>'; }).join('')+
+        '</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Title</label><input class="field" name="title" maxlength="90" required placeholder="e.g. Vaccination day on Friday"></div>'+
+        '<div class="field-row"><label>Message</label><textarea class="field" name="body" rows="4" maxlength="1500" required placeholder="e.g. Everyone please be at the poultry house by 7 am on Friday for Newcastle vaccination."></textarea></div>'+
+        '<label class="perm-check"><input type="checkbox" name="important" value="1"> <strong>Important</strong> — pops up on their screen until they tap "Got it"</label>'+
+        '<label class="perm-check" style="margin-top:6px"><input type="checkbox" name="email" value="1"> Also send it by email</label>'+
+        '<p class="hint">Everyone gets it in their 🔔 notifications, and people with phone alerts on also get a phone notification.</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">📣 Send</button></div>'+
+      '</form><div id="announce-history" class="hint">Loading recent announcements…</div>';
+  }
+  function loadAnnounceHistory(){
+    if(!db) return;
+    db.collection('announcements').orderBy('atMs','desc').limit(8).get().then(function(snap){
+      var el = document.getElementById('announce-history'); if(!el) return;
+      var rows = []; snap.forEach(function(d){ rows.push(d.data()); });
+      el.outerHTML = rows.length ? '<div id="announce-history"><h4 class="fp-sub">Recent announcements</h4><ul class="app-history">'+rows.map(function(a){
+        return '<li><strong>'+esc(a.title)+'</strong>'+(a.important?' '+cattlePill('red','Important'):'')+'<div class="hint">'+esc(a.byName||'')+' · '+relTime(a.atMs)+' · '+(a.everyone?'whole team':a.count+' '+(a.count===1?'person':'people'))+(a.emailed?' · '+a.emailed+' emailed':'')+'</div></li>'; }).join('')+'</ul></div>' : '<div id="announce-history"></div>';
+    }).catch(function(){ var el = document.getElementById('announce-history'); if(el) el.textContent = ''; });
+  }
+
+  /* ============================= REPORTS (stage 3) ============================= */
+  // Monthly farm report (PDF), profit by enterprise, flock & egg
+  // performance, Excel exports and the summary-email settings. All figures
+  // come from the same farm record and helpers the rest of the app uses.
+  var INCOME_ENT = { 'Egg Sales':'poultry', 'Bird Sales':'poultry', 'Milk Sales':'cattle', 'Cattle Sales':'cattle', 'Goat & Sheep Sales':'goatsheep', 'Pig Sales':'pigs', 'Rabbit Sales':'rabbits', 'Horse Sales':'horses', 'Crop Sales':'crops' };
+  var EXPENSE_ENT = { 'Chicks / Restocking':'poultry', 'Breeding / AI':'cattle', 'Seeds & Planting':'crops' };
+  var summarySettings = null, summarySettingsStarted = false;
+  function enterpriseLabel(k){
+    if(k==='poultry') return 'Poultry';
+    if(k==='crops') return 'Crops';
+    if(k==='shared') return 'Shared costs';
+    var sp = LIVESTOCK_SPECIES.find(function(x){ return x.key===k; });
+    return sp ? sp.label : k;
+  }
+  function enterpriseKeys(){
+    var keys = [];
+    if(sectionEnabledByFarmSetup('flock') || (state.flock||[]).length) keys.push('poultry');
+    (typeof enabledLivestockSpecies==='function' ? enabledLivestockSpecies() : []).forEach(function(sp){ keys.push(sp.key); });
+    if(sectionEnabledByFarmSetup('crops')) keys.push('crops');
+    if(!keys.length) keys.push('poultry');
+    return keys;
+  }
+  function enterpriseLinkMap(){
+    var map = {};
+    function walk(o, ent, d){
+      if(!o || typeof o!=='object' || d>6) return;
+      if(Array.isArray(o)){ o.forEach(function(x){ walk(x, ent, d+1); }); return; }
+      ['linkedExpenseId','linkedAcqExpenseId','linkedIncomeId'].forEach(function(k){ if(o[k]) map[o[k]] = ent; });
+      Object.keys(o).forEach(function(k){ if(o[k] && typeof o[k]==='object') walk(o[k], ent, d+1); });
+    }
+    ['flock','eggs','eggLosses','broodings'].forEach(function(k){ walk(state[k], 'poultry', 0); });
+    (state.feedLogs||[]).forEach(function(f){ walk(f, f.species && f.species!=='poultry' ? f.species : 'poultry', 0); });
+    (state.healthRecords||[]).forEach(function(h){ var sp = h.species || (h.target && h.target.species); walk(h, sp && sp!=='poultry' ? sp : 'poultry', 0); });
+    Object.keys(state.livestock||{}).forEach(function(k){ walk(state.livestock[k], k, 0); });
+    walk(state.crops, 'crops', 0);
+    return map;
+  }
+  function entOf(rec, type, map){
+    return rec.enterprise || map[rec.id] || (type==='income' ? INCOME_ENT : EXPENSE_ENT)[rec.category] || 'shared';
+  }
+  function enterpriseProfit(s, e, split){
+    var map = enterpriseLinkMap(), rows = {}, shared = 0, sharedIncome = 0, sharedItems = [];
+    var row = function(k){ return rows[k] = rows[k] || {key:k, income:0, direct:0, share:0}; };
+    enterpriseKeys().forEach(row);
+    (state.incomes||[]).forEach(function(x){ if(!inRange(x.date, s, e)) return; var k = entOf(x, 'income', map); if(k==='shared'){ sharedIncome += x.amount||0; sharedItems.push({type:'income', rec:x}); } else row(k).income += x.amount||0; });
+    (state.expenses||[]).forEach(function(x){ if(!inRange(x.date, s, e)) return; var k = entOf(x, 'expense', map); if(k==='shared'){ shared += x.amount||0; sharedItems.push({type:'expense', rec:x}); } else row(k).direct += x.amount||0; });
+    var list = Object.keys(rows).map(function(k){ return rows[k]; }).filter(function(r){ return r.income || r.direct; });
+    if(!list.length) list = [row(enterpriseKeys()[0])];
+    var totInc = list.reduce(function(a,r){ return a+r.income; }, 0);
+    if(split && shared){ list.forEach(function(r){ r.share = totInc ? shared*r.income/totInc : shared/list.length; }); }
+    list.forEach(function(r){ r.profit = r.income - r.direct - r.share; r.margin = r.income ? Math.round(r.profit*100/r.income) : null; });
+    list.sort(function(a,b){ return b.income-a.income || a.key.localeCompare(b.key); });
+    return { rows:list, shared:shared, sharedIncome:sharedIncome, sharedItems:sharedItems.sort(function(a,b){ return (b.rec.amount||0)-(a.rec.amount||0); }), split:split };
+  }
+  function weeklyPerformance(weeks){
+    var tray = state.settings.traySize || 30, hens = (buildInventory().layer || {}).female || 0, out = [];
+    var t = parseISO(todayISO()), monday = addDays(t, -((t.getDay()+6)%7));
+    for(var i=weeks-1;i>=0;i--){
+      var sD = addDays(monday, -7*i), s = toISO(sD), e = toISO(addDays(sD, 6)); if(e > todayISO()) e = todayISO();
+      var days = daysBetween(parseISO(s), parseISO(e)) + 1;
+      var eggs = sumEggs(s, e, 'hen'), kg = poultryFeedKg(s, e);
+      var cost = (state.feedLogs||[]).filter(function(x){ return inRange(x.date, s, e) && (!x.species || x.species==='poultry'); }).reduce(function(a,x){ return a+(x.cost||0); }, 0);
+      var died = 0; state.flock.forEach(function(b){ (b.removals||[]).forEach(function(r){ if(inRange(r.date, s, e) && (r.reason==='died' || r.reason==='predator')) died += r.count; }); });
+      out.push({ s:s, e:e, days:days, eggs:eggs, trays:eggs/tray, lay: hens ? eggs*100/(hens*days) : null, kg:kg, cost:cost, fpe: eggs && kg ? kg*1000/eggs : null, cpt: eggs && cost ? cost/(eggs/tray) : null, died:died, birds:birdsAsOf(s) });
+    }
+    return { weeks:out, hens:hens, tray:tray };
+  }
+  function ensureSummarySettingsSync(){
+    if(summarySettingsStarted || !db || !isAdminLevel()) return;
+    summarySettingsStarted = true;
+    db.collection('meta').doc('summarySettings').onSnapshot(function(d){ summarySettings = d.exists ? d.data() : {}; if(ui.section==='reports') render(); }, function(){ summarySettingsStarted = false; });
+  }
+  function monthOptions(sel){
+    var out = [], d = parseISO(todayISO().slice(0,7)+'-01');
+    for(var i=0;i<18;i++){ var k = toISO(new Date(d.getFullYear(), d.getMonth()-i, 1)).slice(0,7); out.push('<option value="'+k+'" '+(k===sel?'selected':'')+'>'+fmtDate(parseISO(k+'-01'),{month:'long', year:'numeric'})+'</option>'); }
+    return out.join('');
+  }
+  function monthlyReportData(ym){
+    var s = ym+'-01', end = toISO(new Date(parseISO(s).getFullYear(), parseISO(s).getMonth()+1, 0)), e = end > todayISO() ? todayISO() : end;
+    var days = daysBetween(parseISO(s), parseISO(e)) + 1, tray = state.settings.traySize || 30;
+    var hens = (buildInventory().layer || {}).female || 0;
+    var eggsHen = sumEggs(s, e, 'hen'), eggsGf = sumEggs(s, e, 'guineafowl');
+    var nc = netChange(s, e), died = 0, sold = 0;
+    state.flock.forEach(function(b){ (b.removals||[]).forEach(function(r){ if(!inRange(r.date, s, e)) return; if(r.reason==='died' || r.reason==='predator') died += r.count; else if(r.reason==='sold') sold += r.count; }); });
+    var milk = (lsRO('cattle').journal||[]).filter(function(x){ return inRange(x.date, s, e); }).reduce(function(a,x){ return a+(Number(x.quantity)||0); }, 0);
+    var income = sumMoney(state.incomes, s, e), expense = sumMoney(state.expenses, s, e);
+    var losses = (state.eggLosses||[]).filter(function(x){ return inRange(x.date, s, e) && x.reason!=='sold'; }).reduce(function(a,x){ return a+(x.count||0); }, 0);
+    var salaries = canManagePayrollUI() ? payrollPaymentsIn(s, e).reduce(function(a,x){ return a+(x.amount||0); }, 0) : null;
+    return { ym:ym, s:s, e:e, label:fmtDate(parseISO(s),{month:'long', year:'numeric'}), days:days, eggs:eggsHen, eggsGf:eggsGf, trays:Math.floor((eggsHen+eggsGf)/tray), lay: hens ? eggsHen*100/(hens*days) : null, hens:hens,
+      losses:losses, feedKg:totalFeedKg(s, e), feedCost:totalFeedCost(s, e), added:nc.added, died:died, sold:sold, birdsNow:birdsAsOf(e), milk:milk,
+      health:(state.healthRecords||[]).filter(function(x){ return inRange(x.date, s, e); }).length,
+      income:income, expense:expense, profit:income-expense, incBreak:breakdownByCategory(state.incomes, s, e), expBreak:breakdownByCategory(state.expenses, s, e),
+      ent:enterpriseProfit(s, e, ui.entSplit!==false), salaries:salaries, partial: end > todayISO() };
+  }
+  function reportsExtraCardsHtml(){
+    ensureSummarySettingsSync();
+    var r = getRange(ui.periods.reports || 'month');
+    // Monthly report
+    var ym = ui.monthRep || todayISO().slice(0,7), md = monthlyReportData(ym);
+    var mTiles = '<div class="fp-tiles">'+
+      statTile('Eggs', md.eggs.toLocaleString(), '<div class="hint">'+md.trays.toLocaleString()+' trays'+(md.eggsGf?' · '+md.eggsGf+' guinea fowl':'')+'</div>', 'orange')+
+      statTile('Laying rate', md.lay!=null ? Math.round(md.lay)+'%' : '—', '<div class="hint">'+md.hens+' laying hens</div>', 'green')+
+      statTile('Income', fmtMoney(md.income), '<div class="hint">Expenses '+fmtMoney(md.expense)+'</div>', 'blue')+
+      statTile(md.profit<0?'Loss':'Profit', fmtMoney(Math.abs(md.profit)), '<div class="hint">'+(md.partial?'Month so far':'Whole month')+'</div>', md.profit<0?'red':'teal')+
+    '</div>';
+    var monthCard = '<div class="card"><div class="card-title"><h3>Monthly report</h3><span class="hint">One PDF to print or share</span></div>'+
+      '<div class="pay-filters"><select class="field" data-change="month-rep">'+monthOptions(ym)+'</select><button class="btn primary" data-action="monthly-report-pdf">'+ICONS.download+'Download PDF</button></div>'+
+      mTiles+'<p class="hint" style="margin-top:10px">Includes production, feed, flock changes'+(md.milk?', milk':'')+', money, profit by enterprise'+(md.salaries!=null?', salaries paid':'')+' and health records for '+esc(md.label)+'.</p></div>';
+    // Profit by enterprise
+    var split = ui.entSplit!==false, ep = enterpriseProfit(r.startISO, r.endISO, split);
+    var tot = ep.rows.reduce(function(a,x){ return {income:a.income+x.income, direct:a.direct+x.direct, share:a.share+x.share, profit:a.profit+x.profit}; }, {income:0, direct:0, share:0, profit:0});
+    var entRows = ep.rows.map(function(x){
+      return '<tr><td><strong>'+esc(enterpriseLabel(x.key))+'</strong></td><td class="num">'+fmtMoney(x.income)+'</td><td class="num">'+fmtMoney(x.direct)+'</td>'+(split?'<td class="num">'+fmtMoney(x.share)+'</td>':'')+
+        '<td class="num" style="color:'+(x.profit<0?'var(--bad)':'var(--good)')+'"><strong>'+(x.profit<0?'− ':'')+fmtMoney(Math.abs(x.profit))+'</strong></td><td class="num">'+(x.margin==null?'—':x.margin+'%')+'</td></tr>';
+    }).join('');
+    var bestEnt = ep.rows.filter(function(x){ return x.income || x.direct; }).sort(function(a,b){ return b.profit-a.profit; })[0];
+    var entOpts = function(cur){ return '<option value="">Shared (split)</option>'+enterpriseKeys().concat(['shared']).filter(function(k){ return k!=='shared'; }).map(function(k){ return '<option value="'+k+'" '+(cur===k?'selected':'')+'>'+esc(enterpriseLabel(k))+'</option>'; }).join(''); };
+    var unassigned = ep.sharedItems.slice(0, 25).map(function(it){
+      return '<tr><td>'+dShort(it.rec.date)+'</td><td>'+(it.type==='income'?'Income':'Expense')+' · '+esc(it.rec.category||'')+'<div class="hint">'+esc(String(it.rec.note||'').slice(0,60))+'</div></td><td class="num">'+fmtMoney(it.rec.amount||0)+'</td>'+
+        '<td>'+(readOnly ? '' : '<select class="field" data-change="ent-assign:'+it.type+':'+it.rec.id+'">'+entOpts(it.rec.enterprise)+'</select>')+'</td></tr>';
+    }).join('');
+    var entCard = '<div class="card"><div class="card-title"><h3>Profit by enterprise</h3><span class="hint">'+esc(r.label)+'</span></div>'+
+      (bestEnt && ep.rows.length>1 ? '<div class="banner" style="margin-bottom:10px"><div>🏆 <strong>'+esc(enterpriseLabel(bestEnt.key))+'</strong> earned the most this period'+(bestEnt.profit>0?' — '+fmtMoney(bestEnt.profit)+' profit':'')+'.</div></div>' : '')+
+      '<div class="table-wrap"><table><thead><tr><th>Enterprise</th><th class="num">Income</th><th class="num">Direct costs</th>'+(split?'<th class="num">Share of shared costs</th>':'')+'<th class="num">Profit</th><th class="num">Margin</th></tr></thead><tbody>'+entRows+
+        '<tr class="fp-total"><td><strong>Total</strong></td><td class="num"><strong>'+fmtMoney(tot.income)+'</strong></td><td class="num"><strong>'+fmtMoney(tot.direct)+'</strong></td>'+(split?'<td class="num"><strong>'+fmtMoney(tot.share)+'</strong></td>':'')+
+        '<td class="num"><strong>'+(tot.profit<0?'− ':'')+fmtMoney(Math.abs(tot.profit))+'</strong></td><td></td></tr></tbody></table></div>'+
+      (!split && ep.shared ? '<p class="hint">Shared costs not split: '+fmtMoney(ep.shared)+'.</p>' : '')+
+      '<label class="perm-check" style="margin-top:8px"><input type="checkbox" data-change="ent-split" '+(split?'checked':'')+'> Split shared costs (labour, transport, utilities…) between enterprises by their income</label>'+
+      (unassigned ? '<details class="ent-unassigned"><summary>Shared items this period ('+ep.sharedItems.length+') — assign any that belong to one enterprise</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Item</th><th class="num">Amount</th><th>Belongs to</th></tr></thead><tbody>'+unassigned+'</tbody></table></div></details>' : '')+
+      '<p class="hint" style="margin-top:8px">Sales and costs are matched to an enterprise automatically from where they were recorded (egg sales, feed for a species, animal purchases…) and from their category. Use the list above to fix anything.</p></div>';
+    // Flock & egg performance
+    var wk = ui.perfWeeks || 8, perf = weeklyPerformance(wk), W = perf.weeks;
+    var withLay = W.filter(function(x){ return x.lay!=null && x.eggs; });
+    var best = withLay.slice().sort(function(a,b){ return b.lay-a.lay; })[0], worst = withLay.slice().sort(function(a,b){ return a.lay-b.lay; })[0];
+    var eggsTot = W.reduce(function(a,x){ return a+x.eggs; }, 0), kgTot = W.reduce(function(a,x){ return a+x.kg; }, 0), costTot = W.reduce(function(a,x){ return a+x.cost; }, 0), diedTot = W.reduce(function(a,x){ return a+x.died; }, 0);
+    var startBirds = W.length ? W[0].birds : 0;
+    var pS = W.length ? W[0].s : todayISO(), pE = todayISO();
+    var poultryCosts = enterpriseProfit(pS, pE, false).rows.filter(function(x){ return x.key==='poultry'; }).reduce(function(a,x){ return a+x.direct; }, 0);
+    var avgLay = withLay.length ? withLay.reduce(function(a,x){ return a+x.lay*x.days; }, 0)/withLay.reduce(function(a,x){ return a+x.days; }, 0) : null;
+    var perfTiles = '<div class="fp-tiles">'+
+      statTile('Average laying rate', avgLay!=null ? Math.round(avgLay)+'%' : '—', '<div class="hint">'+perf.hens+' laying hens today</div>', 'green')+
+      statTile('Feed per egg', kgTot && eggsTot ? Math.round(kgTot*1000/eggsTot)+' g' : '—', '<div class="hint">'+(costTot && eggsTot ? fmtMoney(costTot/(eggsTot/perf.tray))+' feed per tray' : 'Log feed with its cost to see cost per tray')+'</div>', 'orange')+
+      statTile('Cost per egg', poultryCosts && eggsTot ? fmtMoney(poultryCosts/eggsTot) : '—', '<div class="hint">All poultry costs ÷ eggs</div>', 'blue')+
+      statTile('Mortality', startBirds ? (Math.round(diedTot*1000/startBirds)/10)+'%' : '—', '<div class="hint">'+diedTot+' bird'+(diedTot===1?'':'s')+' died in '+wk+' weeks</div>', diedTot?'red':'teal')+
+    '</div>';
+    var perfRows = W.slice().reverse().map(function(x){
+      var tag = best && x===best ? ' '+cattlePill('green','Best') : (worst && x===worst && withLay.length>1 ? ' '+cattlePill('red','Lowest') : '');
+      return '<tr><td>'+dShort(x.s)+' – '+dShort(x.e)+tag+'</td><td class="num">'+x.eggs.toLocaleString()+'</td><td class="num">'+(x.lay!=null?Math.round(x.lay)+'%':'—')+'</td><td class="num">'+(Math.round(x.kg*10)/10)+' kg</td>'+
+        '<td class="num">'+(x.fpe!=null?Math.round(x.fpe)+' g':'—')+'</td><td class="num">'+(x.cpt!=null&&x.cost?fmtMoney(x.cpt):'—')+'</td><td class="num">'+(x.died||'—')+'</td></tr>';
+    }).join('');
+    var perfCard = '<div class="card"><div class="card-title"><h3>Flock &amp; eggs</h3><span class="hint">Week by week</span></div>'+
+      '<div class="pay-filters"><select class="field" data-change="perf-weeks">'+[4,8,12,26].map(function(n){ return '<option value="'+n+'" '+(n===wk?'selected':'')+'>Last '+n+' weeks</option>'; }).join('')+'</select></div>'+
+      perfTiles+
+      (eggsTot ? '<div style="margin-top:12px">'+barChartSVG(W.map(function(x){ return dShort(x.s); }), [{label:'Eggs', color:'var(--chart-3)', values:W.map(function(x){ return x.eggs; })}], function(v){ return Math.round(v).toLocaleString()+' eggs'; })+'</div>' : '')+
+      '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Week</th><th class="num">Eggs</th><th class="num">Laying</th><th class="num">Feed</th><th class="num">Feed/egg</th><th class="num">Feed cost/tray</th><th class="num">Deaths</th></tr></thead><tbody>'+perfRows+'</tbody></table></div>'+
+      '<p class="hint" style="margin-top:8px">Laying rate = hen eggs ÷ (laying hens × days), using today\'s number of laying hens. A healthy improved-kienyeji flock in full lay is usually around 60–75%.</p></div>';
+    // Excel exports
+    var ex = ui.exportRange || {};
+    var expCard = '<div class="card"><div class="card-title"><h3>Excel exports</h3><span class="hint">For your records or your accountant</span></div>'+
+      '<div class="pay-filters"><label class="hint" style="align-self:center">From</label><input class="field" type="date" data-change="export-from" value="'+esc(ex.from||'')+'"><label class="hint" style="align-self:center">To</label><input class="field" type="date" data-change="export-to" value="'+esc(ex.to||'')+'"><span class="hint" style="align-self:center">'+(ex.from||ex.to?'':'Leave empty for everything')+'</span></div>'+
+      '<button class="btn primary" data-action="export-xlsx">'+ICONS.download+'Everything — one Excel workbook (.xlsx)</button>'+
+      '<div class="export-grid">'+exportDatasets().map(function(d){ var n = exportRows(d).length; return '<button class="export-item" data-action="export-csv:'+d.key+'"'+(n?'':' disabled')+'><strong>'+esc(d.label)+'</strong><em>'+n.toLocaleString()+' row'+(n===1?'':'s')+' · CSV</em></button>'; }).join('')+'</div>'+
+      '<p class="hint" style="margin-top:8px">Amounts are in Kenya shillings. CSV files open in Excel and Google Sheets.</p></div>';
+    // Email summary
+    var ss = summarySettings || {}, owner = isAdmin();
+    var rec = Array.isArray(ss.recipients) ? ss.recipients : teamUsers.filter(function(u){ return u.role==='administrator'; }).map(function(u){ return u.uid; });
+    var sumCard = isAdminLevel() ? '<div class="card"><div class="card-title"><h3>Email summary</h3><span class="hint">Sent from the farm Gmail</span></div>'+
+      '<form data-form="summary-settings">'+
+        '<label class="perm-check"><input type="checkbox" name="daily" value="1" '+(ss.daily===true?'checked':'')+(owner?'':' disabled')+'> <strong>Daily</strong> — every evening at 7:30 pm: eggs, feed, sales, losses and reminders for the day</label>'+
+        '<label class="perm-check" style="margin-top:6px"><input type="checkbox" name="weekly" value="1" '+(ss.weekly!==false?'checked':'')+(owner?'':' disabled')+'> <strong>Weekly</strong> — every Monday at 7:20 am: the past week</label>'+
+        '<h4 class="fp-sub">Who gets it</h4><div class="push-people">'+teamUsers.filter(function(u){ return !u.disabled; }).map(function(u){
+          var money = u.role==='administrator' || u.role==='coadmin' || u.jobTitle==='financial';
+          return '<label class="push-person"><input type="checkbox" name="recipients" value="'+esc(u.uid)+'" '+(rec.indexOf(u.uid)!==-1?'checked':'')+(owner?'':' disabled')+'><span><strong>'+esc(u.name||u.email||'')+'</strong><em>'+esc(roleLabel(u))+(money?' · includes money':' · no money figures')+'</em></span></label>'; }).join('')+'</div>'+
+        '<p class="hint">Money figures are only included for the owner, co-admin and Financial Staff.</p>'+
+        '<div class="modal-foot" style="justify-content:flex-start; flex-wrap:wrap"><button type="button" class="btn" data-action="summary-test:daily">Send me today\'s summary now</button><button type="button" class="btn" data-action="summary-test:weekly">Send me last week\'s</button>'+(owner?'<button class="btn primary" type="submit">Save</button>':'')+'</div>'+
+      '</form></div>' : '';
+    return monthCard+entCard+perfCard+expCard+sumCard;
+  }
+  // ---- Exports ----
+  function exportDatasets(){
+    var money = canSeeFinance(), list = [
+      {key:'eggs', label:'Egg collections', rows:function(){ return state.eggs||[]; }},
+      {key:'eggLosses', label:'Egg sales & losses', rows:function(){ return state.eggLosses||[]; }},
+      {key:'feed', label:'Feed used', rows:function(){ return state.feedLogs||[]; }},
+      {key:'flock', label:'Flock batches', rows:function(){ return state.flock||[]; }, date:'dateAdded'},
+      {key:'removals', label:'Birds sold / lost', rows:function(){ var out = []; (state.flock||[]).forEach(function(b){ (b.removals||[]).forEach(function(r){ if(r.reason!=='resexed') out.push(Object.assign({batch:(b.gender||'')+' · added '+(b.dateAdded||'')}, r)); }); }); return out; }},
+      {key:'health', label:'Health records', rows:function(){ return state.healthRecords||[]; }},
+      {key:'broodings', label:'Brooding', rows:function(){ return state.broodings||[]; }, date:'dateStarted'},
+      {key:'inventory', label:'Inventory', rows:function(){ return state.inventory||[]; }}
+    ];
+    Object.keys(state.livestock||{}).forEach(function(k){
+      var d = state.livestock[k] || {}, lbl = enterpriseLabel(k);
+      if((d.animals||[]).length) list.push({key:'animals-'+k, label:lbl+' — animals', rows:function(){ return d.animals||[]; }, date:null});
+      if((d.herd||[]).length) list.push({key:'herd-'+k, label:lbl+' — groups', rows:function(){ return d.herd||[]; }, date:null});
+      if((d.journal||[]).length) list.push({key:'journal-'+k, label:lbl+' — '+(k==='cattle'?'milk':'records'), rows:function(){ return d.journal||[]; }});
+    });
+    if(money){
+      var map = enterpriseLinkMap();
+      list.push({key:'income', label:'Income', rows:function(){ return (state.incomes||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'income', map))}); }); }});
+      list.push({key:'expenses', label:'Expenses', rows:function(){ return (state.expenses||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'expense', map))}); }); }});
+      list.push({key:'customers', label:'Customers', rows:function(){ return state.customers||[]; }, date:null});
+    }
+    return list;
+  }
+  function exportRows(ds){
+    var ex = ui.exportRange || {}, dk = ds.date===undefined ? 'date' : ds.date;
+    return ds.rows().filter(function(r){ if(!dk || (!ex.from && !ex.to)) return true; var d = r[dk]; if(!d) return false; return (!ex.from || d>=ex.from) && (!ex.to || d<=ex.to); });
+  }
+  var EXPORT_SKIP = /^(id|uid|linked[A-Za-z]*Id|customerId|fromPlanId|eggLossId|annId|photo|photoUrl|photoURL|receiptUrl|signature.*)$/;
+  function exportTable(ds){
+    var rows = exportRows(ds), cols = [], seen = {};
+    var first = ['date','dateAdded','dateStarted','category','enterprise','name','title','type','reason','count','total','quantity','quantityKg','amount','cost','saleAmount'];
+    rows.forEach(function(r){ Object.keys(r).forEach(function(k){ var v = r[k]; if(seen[k] || EXPORT_SKIP.test(k) || v==null || (typeof v==='object' && !Array.isArray(v) && !(k==='sizes'))) return; if(Array.isArray(v) && v.length && typeof v[0]==='object') return; seen[k] = 1; cols.push(k); }); });
+    cols.sort(function(a,b){ var ia = first.indexOf(a), ib = first.indexOf(b); return (ia===-1?99:ia)-(ib===-1?99:ib); });
+    var head = cols.map(function(k){ return k==='quantityKg' ? 'Kg' : k.replace(/([A-Z])/g,' $1').replace(/^./, function(c){ return c.toUpperCase(); }); });
+    var data = rows.sort(function(a,b){ var da = a.date||a.dateAdded||a.dateStarted||'', db2 = b.date||b.dateAdded||b.dateStarted||''; return da<db2?-1:da>db2?1:0; }).map(function(r){
+      return cols.map(function(k){ var v = r[k]; if(v && typeof v==='object' && !Array.isArray(v)) return Object.keys(v).map(function(z){ return z+': '+v[z]; }).join(', '); if(Array.isArray(v)) return v.join(', '); return v; });
+    });
+    return { head:head, data:data };
+  }
+  function downloadBlob(blob, name){
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
+  }
+  function exportCsv(key){
+    var ds = exportDatasets().find(function(d){ return d.key===key; }); if(!ds) return;
+    var t = exportTable(ds), q = function(v){ var s = String(v==null?'':v); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
+    var lines = [t.head.map(q).join(',')].concat(t.data.map(function(r){ return r.map(q).join(','); }));
+    downloadBlob(new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv'}), 'Kenokip-'+key+'-'+todayISO()+'.csv');
+    toast(ds.label+' downloaded.'); payAudit('export-downloaded', ds.label+' (CSV)');
+  }
+  function exportXlsx(){
+    toast('Preparing the Excel file…', {duration:1500});
+    var go = function(){
+      var wb = XLSX.utils.book_new(), used = {};
+      exportDatasets().forEach(function(ds){
+        var t = exportTable(ds); if(!t.data.length) return;
+        var name = ds.label.replace(/[\\\/\?\*\[\]:]/g,'').slice(0,31); while(used[name]) name = name.slice(0,29)+'_'+Object.keys(used).length; used[name] = 1;
+        var ws = XLSX.utils.aoa_to_sheet([t.head].concat(t.data));
+        ws['!cols'] = t.head.map(function(h, i){ var w = Math.max(h.length, 8); t.data.slice(0,200).forEach(function(r){ w = Math.max(w, Math.min(40, String(r[i]==null?'':r[i]).length)); }); return {wch:w+2}; });
+        XLSX.utils.book_append_sheet(wb, ws, name);
+      });
+      if(!wb.SheetNames.length){ toast('Nothing to export for these dates.'); return; }
+      var out = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+      downloadBlob(new Blob([out], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), 'Kenokip-farm-records-'+todayISO()+'.xlsx');
+      toast('Excel workbook downloaded — '+wb.SheetNames.length+' sheets.'); payAudit('export-downloaded', 'All records (XLSX, '+wb.SheetNames.length+' sheets)');
+    };
+    if(window.XLSX) return go();
+    loadScriptOnce('js/xlsx.mini.min.js').then(function(){ if(window.XLSX) go(); else throw new Error(); }).catch(function(){ toast('Could not load the Excel tool — check your connection.'); });
+  }
+  // ---- Monthly report PDF ----
+  function monthlyReportPdf(){
+    var md = monthlyReportData(ui.monthRep || todayISO().slice(0,7));
+    var money = canSeeFinance();
+    loadJsPdf().then(function(J){
+      var doc = new J({unit:'mm', format:'a4'}), c = PDF_C;
+      var y = pdfHeader(doc, 'MONTHLY FARM REPORT', [md.label, md.partial ? 'Month so far (to '+dShort(md.e)+')' : 'Whole month']);
+      var tiles = [['Eggs', md.eggs.toLocaleString(), md.trays.toLocaleString()+' trays'], ['Laying rate', md.lay!=null?Math.round(md.lay)+'%':'-', md.hens+' laying hens'],
+        ['Feed used', (Math.round(md.feedKg*10)/10)+' kg', money ? kes(md.feedCost) : ''], ['Birds now', md.birdsNow.toLocaleString(), '+'+md.added+' / -'+(md.died+md.sold)]];
+      if(money) tiles = tiles.concat([['Income', kes(md.income), ''], ['Expenses', kes(md.expense), ''], [md.profit<0?'Loss':'Profit', kes(Math.abs(md.profit)), md.income?Math.round(md.profit*100/md.income)+'% margin':''], md.salaries!=null ? ['Salaries paid', kes(md.salaries), ''] : ['Health records', String(md.health), '']]);
+      tiles.forEach(function(t, i){
+        var x = 14 + (i%4)*46, yy = y + Math.floor(i/4)*24;
+        doc.setFillColor.apply(doc, c.cream); doc.setDrawColor.apply(doc, c.line); doc.roundedRect(x, yy, 43, 20, 2.5, 2.5, 'FD');
+        doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, c.grey); doc.text(pdfTxt(t[0]).toUpperCase(), x+3, yy+5.5);
+        doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.setTextColor.apply(doc, i>=6 && md.profit<0 && t[0]==='Loss' ? c.red : c.forest); doc.text(pdfTxt(t[1]), x+3, yy+12.5);
+        doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, c.grey); doc.text(pdfTxt(t[2]), x+3, yy+17.5);
+      });
+      y += Math.ceil(tiles.length/4)*24 + 4;
+      var sec = function(title){ if(y > 255){ doc.addPage(); y = 18; } doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor.apply(doc, c.forest); doc.text(title, 14, y+2); y += 5; };
+      sec('Production & flock');
+      var prod = [['Hen eggs collected', md.eggs.toLocaleString()], ['Trays (incl. guinea fowl)', md.trays.toLocaleString()]];
+      if(md.eggsGf) prod.push(['Guinea fowl eggs', md.eggsGf.toLocaleString()]);
+      if(md.losses) prod.push(['Eggs lost / broken / used', md.losses.toLocaleString()]);
+      if(md.milk) prod.push(['Milk', (Math.round(md.milk*10)/10).toLocaleString()+' litres']);
+      prod = prod.concat([['Feed used', (Math.round(md.feedKg*10)/10)+' kg'+(money&&md.feedCost?' ('+kes(md.feedCost)+')':'')], ['Birds added', String(md.added)], ['Birds died / taken by predators', String(md.died)], ['Birds sold', String(md.sold)], ['Birds on the farm at month end', md.birdsNow.toLocaleString()], ['Health records', String(md.health)]]);
+      y = pdfTable(doc, y, [{h:'Item', w:120},{h:'Amount', w:62, align:'right'}], prod);
+      if(money){
+        sec('Money');
+        var mrows = md.incBreak.map(function(x){ return ['Income · '+x[0], kes(x[1])]; }).concat([['Total income', kes(md.income)]]).concat(md.expBreak.map(function(x){ return ['Expense · '+x[0], kes(x[1])]; })).concat([['Total expenses', kes(md.expense)], [md.profit<0?'Loss':'Profit', kes(Math.abs(md.profit))]]);
+        y = pdfTable(doc, y, [{h:'Item', w:120},{h:'KSh', w:62, align:'right'}], mrows, {totalLast:true});
+        sec('Profit by enterprise');
+        var er = md.ent.rows.map(function(x){ return [enterpriseLabel(x.key), kes(x.income), kes(x.direct), kes(x.share), (x.profit<0?'-':'')+kes(Math.abs(x.profit)), x.margin==null?'-':x.margin+'%']; });
+        y = pdfTable(doc, y, [{h:'Enterprise', w:40},{h:'Income', w:30, align:'right'},{h:'Direct costs', w:30, align:'right'},{h:'Shared share', w:30, align:'right'},{h:'Profit', w:30, align:'right'},{h:'Margin', w:22, align:'right'}], er);
+      }
+      pdfFooter(doc, 'Monthly farm report · '+md.label, 'Kenokip Farm · Marumbasi, Kericho County · Generated from the farm app');
+      pdfDeliver(doc, 'Kenokip-monthly-report-'+md.ym+'.pdf');
+      payAudit('monthly-report-downloaded', md.label);
+    }).catch(function(){ toast('Could not make the PDF — check your connection and try again.'); });
   }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
@@ -12933,6 +13317,18 @@
       case 'kem-ai-open': closeNavDrawer(); kemAiOpenPanel(); break;
       case 'view-photo': openPhotoLightbox(a1); break;
       case 'close-photo-lightbox': closePhotoLightbox(); break;
+      case 'open-notices': ensurePayrollSync(); openModal(noticesModalHtml()); break;
+      case 'notice-open': (function(){ var nn = myNotifications.find(function(x){ return x.id===a1; }); if(!nn) return;
+        markNoticesRead(function(x){ return x.id===a1; }); refreshBell();
+        if(nn.kind==='announcement'){ openModal(announcementViewHtml(nn)); return; }
+        if(nn.link && sectionAllowed(nn.link)){ closeModal(); goToSection(nn.link); } })(); break;
+      case 'notices-read-all': markNoticesRead(function(){ return true; }); refreshBell(); renderNav(); break;
+      case 'open-announce': if(!isAdminLevel()) break; openModal(announceFormHtml()); loadAnnounceHistory(); break;
+      case 'announce-select': Array.prototype.forEach.call(document.querySelectorAll('form[data-form="announce"] input[name="uids"]'), function(x){ x.checked = a1==='all'; }); break;
+      case 'monthly-report-pdf': monthlyReportPdf(); break;
+      case 'export-csv': exportCsv(a1); break;
+      case 'export-xlsx': exportXlsx(); break;
+      case 'summary-test': careersCall('sendSummaryNow', {kind:a1}, '📧 Summary sent to your email — check your inbox (and Spam).'); break;
       case 'job-open': openModal(jobModalHtml(a1)); break;
       case 'job-edit': if(!isAdminLevel()) break; openModal(jobFormHtml(a1||null)); break;
       case 'job-toggle': (function(){ var tj = jobsList.find(function(x){ return x.id===a1; }); if(!tj) return;
@@ -14000,6 +14396,18 @@
     if(name.indexOf('mypay-filter:')===0){ ui.myPayF = ui.myPayF || {}; ui.myPayF[name.slice(13)] = el.value; render(); return; }
     if(name.indexOf('pay-rep:')===0){ var prk = name.slice(8); if(prk==='type') ui.payRepType = el.value; else if(prk==='month') ui.payRepMonth = el.value; else ui.payRepYear = el.value; render(); return; }
     if(name==='pay-range'){ var prf = el.closest('form'); if(prf) Array.prototype.forEach.call(prf.querySelectorAll('.pay-range-custom'), function(x){ x.hidden = el.value!=='custom'; }); return; }
+    if(name==='announce-target'){ var atf = el.closest('form'); var ap2 = atf && atf.querySelector('#announce-people'); if(ap2) ap2.hidden = el.value!=='some'; return; }
+    if(name==='month-rep'){ ui.monthRep = el.value; render(); return; }
+    if(name==='ent-split'){ ui.entSplit = el.checked; render(); return; }
+    if(name==='perf-weeks'){ ui.perfWeeks = Number(el.value)||8; render(); return; }
+    if(name==='export-from' || name==='export-to'){ ui.exportRange = ui.exportRange || {}; ui.exportRange[name==='export-from'?'from':'to'] = el.value; render(); return; }
+    if(name.indexOf('ent-assign:')===0){
+      if(readOnly || !canSeeFinance()) return;
+      var eaParts = name.split(':'), eaType = eaParts[1], eaId = eaParts[2], eaVal = el.value;
+      mutate(function(s){ var arr = eaType==='income' ? s.incomes : s.expenses; var rec = (arr||[]).find(function(x){ return x.id===eaId; }); if(!rec) return; if(eaVal) rec.enterprise = eaVal; else delete rec.enterprise; });
+      toast(eaVal ? 'Assigned to '+enterpriseLabel(eaVal)+'.' : 'Marked as a shared cost.');
+      return;
+    }
     if(name.indexOf('app-filter:')===0){ ui.appF = ui.appF || {}; ui.appF[name.slice(11)] = el.value; if(ui.pages) ui.pages['applications'] = 0; render(); return; }
     if(name.indexOf('msg-filter:')===0){ ui.msgF = ui.msgF || {}; ui.msgF[name.slice(11)] = el.value; if(ui.pages) ui.pages['contact-msgs'] = 0; render(); return; }
     if(name==='app-notify'){ var anf = el.closest('form'); var anm = anf && anf.querySelector('.app-notify-msg'); if(anm) anm.hidden = !el.checked; return; }
@@ -14690,6 +15098,20 @@
       PAY_ALLOW.forEach(function(a){ pe.allowances[a[0]] = Number(val('al_'+a[0])||0); });
       PAY_DEDUCT.forEach(function(a){ pe.deductions[a[0]] = Number(val('de_'+a[0])||0); });
       payrollCall('savePayrollEmployee', pe, pe.id ? 'Employee updated.' : 'Employee added.', function(){ closeModal(); });
+      return;
+    }
+    if(name==='announce'){
+      var anT = (form.querySelector('input[name="target"]:checked')||{}).value || 'all';
+      var anU = Array.prototype.slice.call(form.querySelectorAll('input[name="uids"]:checked')).map(function(x){ return x.value; });
+      if(anT==='some' && !anU.length){ toast('Tick at least one team member.'); return; }
+      careersCall('sendAnnouncement', { target:anT, uids:anU, title:(val('title')||'').trim(), body:(val('body')||'').trim(), important:!!(form.elements.important && form.elements.important.checked), email:!!(form.elements.email && form.elements.email.checked) },
+        function(d){ return '📣 Sent to '+d.people+' '+(d.people===1?'person':'people')+(d.emailed?' · '+d.emailed+' emailed':'')+'.'; }, function(){ closeModal(); }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='summary-settings'){
+      if(!isAdmin()){ toast('Only the farm owner can change the summary email.'); return; }
+      var ssRec = Array.prototype.slice.call(form.querySelectorAll('input[name="recipients"]:checked')).map(function(x){ return x.value; });
+      careersCall('saveSummarySettings', { daily:!!form.elements.daily.checked, weekly:!!form.elements.weekly.checked, recipients:ssRec }, 'Email summary settings saved.', null, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='job'){

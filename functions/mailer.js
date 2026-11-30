@@ -103,6 +103,25 @@ const templates = {
       text: 'Hello ' + (o.name || '') + ',\n\nYour salary payment for ' + o.period + ' (' + money + ') has been processed successfully. Your payslip is ready in the Kenokip Farm app under Salary & Benefits: ' + o.url + '\n\nThank you for your hard work, dedication, and contribution to the growth of Kenokip Farm.',
     };
   },
+  // Daily / weekly farm summary. o.sections: [{title, rows:[[label, value]]}]
+  farmSummary: function (o) {
+    const sec = (o.sections || []).map(function (x) {
+      return '<tr><td colspan="2" style="padding:14px 0 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:' + C.green + ';font-weight:700;border-bottom:2px solid ' + C.gold + '">' + esc(x.title) + '</td></tr>' +
+        x.rows.map(function (r) { return '<tr><td style="padding:7px 0;border-bottom:1px solid #EEE9DA;font-size:14px">' + esc(r[0]) + '</td><td style="padding:7px 0;border-bottom:1px solid #EEE9DA;font-size:14px;text-align:right;font-weight:700">' + esc(r[1]) + '</td></tr>'; }).join('');
+    }).join('');
+    const what = o.kind === 'weekly' ? 'Weekly' : 'Daily';
+    return {
+      subject: what + ' farm summary – ' + o.label + ' – Kenokip Farm',
+      html: layout({
+        title: what + ' farm summary 🌱', preheader: 'What happened on the farm: ' + o.label,
+        bodyHtml: p('Hello' + (o.name ? ' ' + esc(o.name) : '') + ', here is what happened on the farm' + (o.kind === 'weekly' ? ' last week' : ' today') + ' (<strong>' + esc(o.label) + '</strong>).') +
+          '<table role="presentation" width="100%" style="border-collapse:collapse;margin:0 0 14px">' + sec + '</table>',
+        buttonText: 'Open the farm app', buttonUrl: o.url,
+        footer: 'You get this because the farm owner added you to the farm summary (Reports → Email summary).',
+      }),
+      text: what + ' farm summary — ' + o.label + '\n\n' + (o.sections || []).map(function (x) { return x.title + '\n' + x.rows.map(function (r) { return '  ' + r[0] + ': ' + r[1]; }).join('\n'); }).join('\n\n'),
+    };
+  },
   // ---- Careers & Contact Us ----
   applicationReceived: function (o) {
     return {
