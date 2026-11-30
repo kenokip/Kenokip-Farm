@@ -926,6 +926,110 @@ exports.initiateWithdrawal = onCall({ secrets: B2C_SECRETS, region: 'us-central1
   return { ok: true, message, results };
 });
 
+// Payroll → "Send by M-Pesa": pays one payslip straight to the employee's
+// phone through the same B2C account as Finance payouts. Same protections
+// as initiateWithdrawal: farm owner (administrator) only, Payout PIN, and
+// the shared Finance lockout. The payslip is reserved (pendingPayout) before
+// anything is sent so a double tap can't pay twice; it is only marked paid
+// when Safaricom confirms in mpesaB2CResult below.
+exports.paySalaryViaMpesa = onCall({ secrets: B2C_SECRETS, region: 'us-central1' }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  if (request.auth.token.role !== 'administrator') throw new HttpsError('permission-denied', 'Only the farm owner can send salaries by M-Pesa.');
+  if (!PAYOUTS_ENABLED) throw new HttpsError('failed-precondition', "Payouts aren't available on this M-Pesa account yet.");
+  await financeGuard.helpers.assertNotLocked();
+  const d = request.data || {};
+  const pin = d.pin != null ? String(d.pin) : '';
+  if (!pin) throw new HttpsError('invalid-argument', 'Enter your Payout PIN.');
+  const phone = normalizePhone(d.phone);
+  if (!phone) throw new HttpsError('invalid-argument', 'Enter a valid Safaricom number, e.g. 0712345678.');
+  const slipRef = db.collection('payslips').doc(String(d.id || '').slice(0, 120));
+  const slipSnap = await slipRef.get();
+  if (!slipSnap.exists) throw new HttpsError('not-found', 'That payslip no longer exists.');
+  const slip = slipSnap.data();
+  const remaining = Math.max(0, (slip.net || 0) - (slip.paidAmount || 0));
+  const amount = Math.round(Math.min(remaining, Number(d.amount) || remaining));
+  if (remaining <= 0) throw new HttpsError('failed-precondition', 'This payslip is already fully paid.');
+  if (amount < 10) throw new HttpsError('invalid-argument', 'M-Pesa can only send KSh 10 or more.');
+
+  try { await financeGuard.helpers.verifyPayoutPin(request.auth.uid, pin); }
+  catch (err) { await financeGuard.helpers.onFail(request, 'payout-pin', (err && err.message) || 'unknown'); throw err; }
+  await financeGuard.helpers.onSuccess(request, 'payout-pin');
+
+  const originatorId = 'KFSAL' + Date.now() + Math.floor(Math.random() * 1000);
+  await db.runTransaction(async (t) => {
+    const s2 = await t.get(slipRef);
+    const p = s2.data() || {};
+    if (p.pendingPayout && Date.now() - (p.pendingPayout.atMs || 0) < 15 * 60 * 1000) {
+      throw new HttpsError('failed-precondition', 'An M-Pesa payment for this payslip is already on its way. Wait for Safaricom to confirm it.');
+    }
+    t.set(slipRef, { pendingPayout: { originatorId, amount, phone, atMs: Date.now(), byUid: request.auth.uid }, payoutError: admin.firestore.FieldValue.delete() }, { merge: true });
+  });
+
+  const certPem = sval(MPESA_B2C_CERT);
+  const precomputedCred = sval(MPESA_SECURITY_CREDENTIAL);
+  const initiatorName = sval(MPESA_INITIATOR_NAME);
+  const initiatorPassword = sval(MPESA_INITIATOR_PASSWORD);
+  if (!initiatorName || !(looksConfigured(precomputedCred) || (certPem && initiatorPassword))) {
+    await slipRef.set({ pendingPayout: admin.firestore.FieldValue.delete() }, { merge: true });
+    throw new HttpsError('failed-precondition', "M-Pesa payouts aren't set up on this deployment yet — see SETUP-B2C.md.");
+  }
+  const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
+  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
+  try {
+    const result = await b2cSend({
+      env: sval(MPESA_ENV, 'sandbox'),
+      consumerKey: sval(MPESA_PAYOUT_CONSUMER_KEY), consumerSecret: sval(MPESA_PAYOUT_CONSUMER_SECRET), shortcode: sval(MPESA_PAYOUT_SHORTCODE),
+      initiatorName, securityCredential: resolveSecurityCredential({ precomputed: precomputedCred, initiatorPassword, certPem }),
+      phone, amount, originatorConversationId: originatorId,
+      remarks: 'Salary ' + String(slip.name || '').slice(0, 40), occasion: String(slip.periodStart || ''),
+      resultUrl: `${callbackBase}/mpesaB2CResult${webhookQs}`, timeoutUrl: `${callbackBase}/mpesaB2CTimeout${webhookQs}`,
+      commandId: 'BusinessPayment',
+    });
+    await db.collection('b2cPayslip').doc(originatorId).set({
+      payslipId: slipRef.id, amount, phone, toExpenses: d.toExpenses !== false, conversationId: result.ConversationID || null,
+      byUid: request.auth.uid, atMs: Date.now(), name: slip.name || '',
+    });
+    await slipRef.set({ pendingPayout: { originatorId, amount, phone, atMs: Date.now(), byUid: request.auth.uid, conversationId: result.ConversationID || null } }, { merge: true });
+    await db.collection('auditLog').add({ atMs: Date.now(), uid: request.auth.uid, email: request.auth.token.email || null, role: 'administrator', jobTitle: null,
+      action: 'salary-mpesa-sent', detail: (slip.name || '') + ' · KSh ' + amount + ' to ' + phone.slice(0, 6) + '***', source: 'server' });
+    return { ok: true, amount, message: 'Sent to Safaricom — the payslip is marked paid as soon as M-Pesa confirms (usually within a minute).' };
+  } catch (err) {
+    logger.error('paySalaryViaMpesa send failed', err);
+    await slipRef.set({ pendingPayout: admin.firestore.FieldValue.delete(), payoutError: 'Could not send: ' + String(err && err.message || err).slice(0, 160) }, { merge: true });
+    throw new HttpsError('internal', 'M-Pesa did not accept the payment. Nothing was sent — check the number and your M-Pesa balance, then try again.');
+  }
+});
+
+// Called from mpesaB2CResult / mpesaB2CTimeout: settles a salary payout.
+async function settleSalaryPayout(originatorId, ok, info) {
+  if (!originatorId) return false;
+  const mapRef = db.collection('b2cPayslip').doc(String(originatorId));
+  const map = await mapRef.get();
+  if (!map.exists) return false;
+  const m = map.data();
+  const slipRef = db.collection('payslips').doc(m.payslipId);
+  await db.runTransaction(async (t) => {
+    const s = await t.get(slipRef);
+    if (!s.exists) return;
+    const p = s.data();
+    if (!ok) {
+      t.set(slipRef, { pendingPayout: admin.firestore.FieldValue.delete(), payoutError: 'M-Pesa payment failed: ' + String(info.desc || 'unknown reason').slice(0, 160) }, { merge: true });
+      return;
+    }
+    if ((p.payments || []).some((x) => x.originatorId === originatorId)) return; // already applied
+    const date = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // Nairobi date
+    const pay = { amount: m.amount, date, method: 'mpesa', reference: info.receipt || '', byUid: m.byUid, atMs: Date.now(), viaMpesa: true, originatorId, toExpenses: m.toExpenses !== false };
+    const paid = (p.paidAmount || 0) + m.amount;
+    t.set(slipRef, { payments: (p.payments || []).concat([pay]), paidAmount: paid, status: paid >= (p.net || 0) ? 'paid' : 'partial', paidDate: date, method: 'mpesa',
+      reference: pay.reference, pendingPayout: admin.firestore.FieldValue.delete(), payoutError: admin.firestore.FieldValue.delete(), updatedAtMs: Date.now() }, { merge: true });
+  });
+  await mapRef.set({ settled: ok ? 'paid' : 'failed', settledAtMs: Date.now(), receipt: info.receipt || null }, { merge: true });
+  await db.collection('auditLog').add({ atMs: Date.now(), uid: m.byUid || null, email: null, role: 'administrator', jobTitle: null,
+    action: ok ? 'salary-mpesa-confirmed' : 'salary-mpesa-failed', detail: (m.name || '') + ' · KSh ' + m.amount + (info.receipt ? ' · ' + info.receipt : '') + (ok ? '' : ' · ' + (info.desc || '')), source: 'server' });
+  return true;
+}
+
 // Bank-account payouts via IntaSend's PesaLink — a second payout rail
 // alongside M-Pesa B2C above, for sending to a recipient's actual bank
 // account rather than their phone. Confirmed with the exact same Payout
@@ -1119,18 +1223,20 @@ exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (r
   if (!checkWebhookSecret(req, res)) return;
   try {
     const result = req.body && req.body.Result;
+    const isSalary = result ? await db.collection('b2cPayslip').doc(String(result.OriginatorConversationID || '-')).get().then((x) => x.exists).catch(() => false) : false;
     if (result && result.ResultCode === 0) {
       const items = (result.ResultParameters && result.ResultParameters.ResultParameter) || [];
       const get = (name) => { const it = items.find((i) => i.Key === name); return it ? it.Value : undefined; };
       const amount = Number(get('TransactionAmount') || 0);
       const receipt = get('TransactionReceipt');
       const recipientName = get('ReceiverPartyPublicName');
+      if (isSalary) await settleSalaryPayout(result.OriginatorConversationID, true, { receipt }).catch((e) => logger.error('settleSalaryPayout failed', e));
       await addTransactionIfNew({
         id: 'mpesab2c_' + (receipt || result.ConversationID || Date.now()),
         date: new Date().toISOString().slice(0, 10),
         type: 'withdrawal',
         amount,
-        note: 'Sent via kenokipfarm (M-Pesa' + (receipt ? ' ' + receipt : '') + (recipientName ? ', to ' + recipientName : '') + ')',
+        note: (isSalary ? 'Salary payment' : 'Sent via kenokipfarm') + ' (M-Pesa' + (receipt ? ' ' + receipt : '') + (recipientName ? ', to ' + recipientName : '') + ')',
         source: 'mpesa-b2c',
         status: 'approved',
         reviewedBy: 'mpesa-b2c',
@@ -1138,6 +1244,7 @@ exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (r
       });
     } else {
       logger.info('B2C payout not completed: ' + (result && result.ResultDesc));
+      if (isSalary) await settleSalaryPayout(result.OriginatorConversationID, false, { desc: result.ResultDesc }).catch((e) => logger.error('settleSalaryPayout failed', e));
     }
   } catch (err) {
     logger.error('mpesaB2CResult error', err);
@@ -1150,6 +1257,8 @@ exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (r
 exports.mpesaB2CTimeout = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
   if (!checkWebhookSecret(req, res)) return;
   logger.info('B2C payout timed out', req.body);
+  const r = req.body && req.body.Result;
+  if (r && r.OriginatorConversationID) await settleSalaryPayout(r.OriginatorConversationID, false, { desc: 'Safaricom timed out — the money was not sent' }).catch(() => {});
   res.status(200).send('ok');
 });
 

@@ -110,6 +110,7 @@ module.exports = function (admin, db, platform) {
     const ref = slipCol.doc(id);
     const ex = await ref.get();
     if (ex.exists && ex.data().status === 'paid') throw new HttpsError('failed-precondition', 'This payslip is already paid. Undo the payment first to change it.');
+    if (ex.exists && ex.data().pendingPayout && Date.now() - (ex.data().pendingPayout.atMs || 0) < 15 * 60 * 1000) throw new HttpsError('failed-precondition', 'An M-Pesa payment for this payslip is on its way — wait for it to confirm.');
     const days = e.payFrequency === 'daily' ? Math.max(0, Math.min(31, Number(d.daysWorked) || 1)) : null;
     const basic = d.basic != null && d.basic !== '' ? num(d.basic) : (e.payFrequency === 'daily' ? Math.round(e.rate * (days || 1)) : e.rate);
     const parts = {
@@ -170,6 +171,7 @@ module.exports = function (admin, db, platform) {
       const p = s.data();
       const remaining = Math.max(0, (p.net || 0) - (p.paidAmount || 0));
       if (remaining <= 0) throw new HttpsError('failed-precondition', 'This payslip is already fully paid.');
+      if (p.pendingPayout && Date.now() - (p.pendingPayout.atMs || 0) < 15 * 60 * 1000) throw new HttpsError('failed-precondition', 'An M-Pesa payment for this payslip is on its way — wait for it to confirm.');
       const amount = Math.min(remaining, num(d.amount) || remaining);
       const pay = { amount, date, method: METHODS.indexOf(d.method) !== -1 ? d.method : 'mpesa', reference: str(d.reference, 40), byUid: auth.uid, atMs: Date.now() };
       const paid = (p.paidAmount || 0) + amount;
@@ -208,6 +210,7 @@ module.exports = function (admin, db, platform) {
     const s = await ref.get();
     if (!s.exists) return { ok: true };
     if ((s.data().paidAmount || 0) > 0) throw new HttpsError('failed-precondition', 'A payslip with payments can\'t be deleted. Undo the payment first.');
+    if (s.data().pendingPayout) throw new HttpsError('failed-precondition', 'An M-Pesa payment was started for this payslip. Check it on the M-Pesa statement before deleting.');
     await ref.delete();
     await audit(auth, 'payslip-deleted', s.data().name + ' · ' + s.data().periodStart);
     return { ok: true };

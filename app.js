@@ -8887,6 +8887,7 @@
       }, function(){ payrollSyncStarted = false; payrollLoaded = true; if(ui.section==='payroll') render(); });
       db.collection('payslips').orderBy('periodStart','desc').limit(600).onSnapshot(function(snap){
         payslipsList = []; snap.forEach(function(d){ payslipsList.push(Object.assign({id:d.id}, d.data())); });
+        syncMpesaWagesToExpenses();
         if(ui.section==='payroll') render();
       }, function(){});
     }
@@ -8905,8 +8906,10 @@
     if(p.dueDate && p.dueDate < todayISO()) return 'overdue';
     return p.paidAmount>0 ? 'partial' : 'pending';
   }
+  function payslipSending(p){ return !!(p.pendingPayout && Date.now() - (p.pendingPayout.atMs||0) < 15*60*1000); }
   function payslipPill(p){
     var st = payslipStatus(p);
+    if(st!=='paid' && payslipSending(p)) return cattlePill('orange','Sending by M-Pesa…');
     return ({ paid:cattlePill('green','Paid'), overdue:cattlePill('red','Overdue'), partial:cattlePill('orange','Part-paid'), pending:cattlePill('blue','Pending') })[st];
   }
   function payPeriodLabel(p){
@@ -8948,7 +8951,7 @@
     var upcoming = '<div class="card" style="margin-top:14px"><div class="pay-sub-head"><strong>Upcoming salary payments</strong><span class="hint">Overdue and due in the next 14 days</span></div>'+
       (soon.length ? '<ul class="fp-reminders">'+soon.slice(0,12).map(function(p){
         return '<li><span class="fp-date">'+dShort(p.dueDate)+'</span><span style="flex:1"><strong>'+esc(p.name)+'</strong> — '+fmtMoney(payslipRemaining(p))+' · '+esc(payPeriodLabel(p))+'</span>'+payslipPill(p)+
-          ' <button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button></li>';
+          (payslipSending(p) ? '' : ' <button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>')+'</li>';
       }).join('')+'</ul>' : '<div class="hint">Nothing due in the next two weeks.'+(activeEmps.length && !payslipsList.length ? ' Tap <strong>Prepare payslips</strong> on the Payslips tab to start this period.' : '')+'</div>')+
     '</div>';
     // Payslips
@@ -8961,11 +8964,12 @@
       var st = payslipStatus(p);
       return '<tr><td><strong>'+esc(p.name)+'</strong><div class="hint">'+esc(p.jobTitle||PAY_FREQ_LABEL[p.payFrequency]||'')+'</div></td>'+
         '<td>'+esc(payPeriodLabel(p))+'</td><td class="num"><strong>'+fmtMoney(p.net||0)+'</strong>'+(p.paidAmount && st!=='paid' ? '<div class="hint">'+fmtMoney(p.paidAmount)+' paid</div>' : '')+'</td>'+
-        '<td>'+dShort(p.dueDate)+'</td><td>'+payslipPill(p)+(st==='paid' && p.reference ? '<div class="hint">'+esc(PAY_METHOD_LABEL[p.method]||'')+' · '+esc(p.reference)+'</div>' : '')+'</td>'+
+        '<td>'+dShort(p.dueDate)+'</td><td>'+payslipPill(p)+(st==='paid' && p.reference ? '<div class="hint">'+esc(PAY_METHOD_LABEL[p.method]||'')+' · '+esc(p.reference)+'</div>' : '')+
+          (p.payoutError && st!=='paid' ? '<div class="hint" style="color:var(--bad)">'+esc(p.payoutError)+'</div>' : '')+'</td>'+
         '<td><div class="row-actions">'+
-          (st!=='paid' ? '<button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>' : '')+
+          (st!=='paid' && !payslipSending(p) ? '<button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>' : '')+
           '<button class="btn sm" data-action="payslip-pdf:'+p.id+'">Payslip</button>'+
-          (!(p.paidAmount>0) ? '<button class="icon-btn" data-action="open-payslip:'+p.id+'" title="Edit" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
+          (!(p.paidAmount>0) && !payslipSending(p) ? '<button class="icon-btn" data-action="open-payslip:'+p.id+'" title="Edit" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
             '<button class="icon-btn" data-action="delete-payslip:'+p.id+'" title="Delete" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>' : '')+
           (p.paidAmount>0 && isAdmin() ? '<button class="btn sm" data-action="undo-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Undo payment</button>' : '')+
         '</div></td></tr>';
@@ -9094,19 +9098,43 @@
     if(!p) return '<div class="modal-head"><h3>Pay salary</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">That payslip is no longer available.</p>';
     var e = payrollEmployees.find(function(x){ return x.id===p.employeeId; }) || {};
     var rem = payslipRemaining(p);
+    var canSend = isAdmin() && mpesaEnabled;
+    var sendFirst = canSend && (e.method||'mpesa')==='mpesa';
+    var stale = p.pendingPayout && !payslipSending(p);
     return '<div class="modal-head"><h3>Pay '+esc(p.name)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
-    '<p class="hint">'+esc(payPeriodLabel(p))+' · net pay '+fmtMoney(p.net||0)+(p.paidAmount?' · '+fmtMoney(p.paidAmount)+' already paid':'')+(e.payTo?' · pay to <strong>'+esc(e.payTo)+'</strong>':'')+'</p>'+
-    '<p class="hint">This records a payment you have <strong>already made</strong> (by M-Pesa, bank or cash). It doesn\'t send money.</p>'+
+    '<p class="hint">'+esc(payPeriodLabel(p))+' · net pay '+fmtMoney(p.net||0)+(p.paidAmount?' · '+fmtMoney(p.paidAmount)+' already paid':'')+'</p>'+
+    (stale ? '<div class="banner bad" style="margin-bottom:12px">An earlier M-Pesa payment for this payslip was never confirmed. Check the Paybill\'s M-Pesa statement before sending again, so you don\'t pay twice.</div>' : '')+
     '<form data-form="pay-salary"><input type="hidden" name="id" value="'+esc(p.id)+'">'+
-      '<div class="field-grid">'+
-        '<div class="field-row"><label>Amount paid (KSh)</label><input class="field" type="number" min="1" max="'+rem+'" step="1" name="amount" value="'+rem+'" required></div>'+
-        '<div class="field-row"><label>Date paid</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" required></div>'+
-        '<div class="field-row"><label>Paid by</label><select class="field" name="method">'+Object.keys(PAY_METHOD_LABEL).map(function(m){ return '<option value="'+m+'" '+((e.method||'mpesa')===m?'selected':'')+'>'+PAY_METHOD_LABEL[m]+'</option>'; }).join('')+'</select></div>'+
-        '<div class="field-row"><label>Transaction reference</label><input class="field" type="text" name="reference" maxlength="40" placeholder="e.g. M-Pesa code TKX4ABC123"></div>'+
+      (canSend ? '<div class="pay-mode">'+
+          '<label><input type="radio" name="mode" value="send" data-change="pay-mode" '+(sendFirst?'checked':'')+'><span><strong>Send now by M-Pesa</strong><em>From the farm Paybill to their phone</em></span></label>'+
+          '<label><input type="radio" name="mode" value="record" data-change="pay-mode" '+(sendFirst?'':'checked')+'><span><strong>I already paid</strong><em>Cash, bank or M-Pesa sent another way — just record it</em></span></label>'+
+        '</div>' : '<input type="hidden" name="mode" value="record"><p class="hint">This records a payment you have <strong>already made</strong>. Only the farm owner can send salaries by M-Pesa from the app.</p>')+
+      '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Amount (KSh)</label><input class="field" type="number" min="1" max="'+rem+'" step="1" name="amount" value="'+rem+'" required></div>'+
+        '<div class="field-row pay-send-only"'+(sendFirst?'':' hidden')+'><label>Send to (Safaricom number)</label><input class="field" type="tel" name="phone" value="'+esc(e.payTo||'')+'" placeholder="07XX XXX XXX"></div>'+
+        '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Date paid</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
+        '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Paid by</label><select class="field" name="method">'+Object.keys(PAY_METHOD_LABEL).map(function(m){ return '<option value="'+m+'" '+((e.method||'mpesa')===m?'selected':'')+'>'+PAY_METHOD_LABEL[m]+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Transaction reference</label><input class="field" type="text" name="reference" maxlength="40" placeholder="e.g. M-Pesa code TKX4ABC123"></div>'+
+        '<div class="field-row pay-send-only"'+(sendFirst?'':' hidden')+'><label>Your Payout PIN</label><input class="field" type="password" name="pin" inputmode="numeric" autocomplete="off" placeholder="Same PIN as Finance payouts"></div>'+
       '</div>'+
+      '<p class="hint pay-send-only"'+(sendFirst?'':' hidden')+'>Real money leaves the farm Paybill straight away and can\'t be reversed from the app. The payslip is marked paid, with the M-Pesa code, as soon as Safaricom confirms.</p>'+
       '<label class="field-row" style="margin-top:12px; flex-direction:row; align-items:center; gap:8px"><input type="checkbox" name="toExpenses" value="1" checked style="width:auto"><span>Add to Expenses as this month\'s wages (one total line, no names)</span></label>'+
-      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Record payment</button></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="pay-submit">'+(sendFirst?'Send '+fmtMoney(rem):'Record payment')+'</button></div>'+
     '</form>';
+  }
+  // Salaries sent by M-Pesa are confirmed by Safaricom on the server, which
+  // can't safely edit the farm record itself — so the owner's app keeps the
+  // month's "Staff wages" expense line in step once the confirmation lands.
+  function syncMpesaWagesToExpenses(){
+    if(!isAdmin() || readOnly || farmSource!=='private' || !farmPrivateLoaded) return;
+    var months = {};
+    payslipsList.forEach(function(p){ (p.payments||[]).forEach(function(x){ if(x.viaMpesa && x.toExpenses) months[String(x.date).slice(0,7)] = 1; }); });
+    Object.keys(months).forEach(function(month){
+      var total = 0;
+      payslipsList.forEach(function(p){ (p.payments||[]).forEach(function(x){ if(String(x.date).slice(0,7)===month) total += x.amount||0; }); });
+      var ex = (state.expenses||[]).find(function(x){ return x.id==='exp_payroll_'+month.replace('-',''); });
+      if(!ex || ex.amount!==total) syncPayrollExpense(month, total);
+    });
   }
   // One "Staff wages" expense line per month, kept equal to what payroll
   // says was paid that month — never individual names or salaries.
@@ -12927,6 +12955,14 @@
     if(name==='import-file'){ importBackupFile(el.files[0]); el.value=''; return; }
     if(name==='profile-photo-file'){ uploadProfilePhoto(el.files[0]); el.value=''; return; }
     if(name==='payroll-month'){ ui.payrollMonth = el.value; render(); return; }
+    if(name==='pay-mode'){
+      var pmf = el.closest('form'); if(!pmf) return;
+      var send = el.value==='send';
+      Array.prototype.forEach.call(pmf.querySelectorAll('.pay-send-only'), function(x){ x.hidden = !send; });
+      Array.prototype.forEach.call(pmf.querySelectorAll('.pay-record-only'), function(x){ x.hidden = send; });
+      var sb = pmf.querySelector('#pay-submit'); if(sb) sb.textContent = send ? 'Send '+fmtMoney(Number(pmf.elements.amount.value)||0) : 'Record payment';
+      return;
+    }
     if(name==='payroll-report-month'){ ui.payrollReportMonth = el.value; render(); return; }
     if(name==='payslip-employee'){
       var pf = el.closest('form'), pe = payrollEmployees.find(function(x){ return x.id===el.value; });
@@ -13602,6 +13638,20 @@
     if(name==='payslip'){
       var pv = payslipFormValues(form);
       payrollCall('savePayslip', pv, 'Payslip saved.', function(){ closeModal(); });
+      return;
+    }
+    if(name==='pay-salary' && val('mode')==='send'){
+      if(!isAdmin()){ toast('Only the farm owner can send salaries by M-Pesa.'); return; }
+      var sAmt = Number(val('amount')||0), sPhone = (val('phone')||'').trim(), sPin = val('pin')||'';
+      if(!sPhone){ toast('Enter the Safaricom number to send to.'); return; }
+      if(!sPin){ toast('Enter your Payout PIN.'); return; }
+      var ssBtn = form.querySelector('button[type="submit"]'); if(ssBtn){ ssBtn.disabled = true; ssBtn.textContent = 'Sending…'; }
+      firebase.functions().httpsCallable('paySalaryViaMpesa')({ id:val('id'), amount:sAmt, phone:sPhone, pin:sPin, toExpenses: val('toExpenses')==='1' }).then(function(r){
+        closeModal(); toast((r.data && r.data.message) || 'Sent to Safaricom.', {duration:7000});
+      }).catch(function(err){
+        toast((err&&err.message)||'Could not send the payment.', {duration:7000});
+        if(ssBtn){ ssBtn.disabled = false; ssBtn.textContent = 'Send '+fmtMoney(sAmt); }
+      });
       return;
     }
     if(name==='pay-salary'){
