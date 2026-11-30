@@ -9,6 +9,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
+const { sendUrgentPush } = require('./push');
 
 const GMAIL_USER = defineSecret('GMAIL_USER');
 const GMAIL_APP_PASSWORD = defineSecret('GMAIL_APP_PASSWORD');
@@ -248,8 +249,45 @@ module.exports = function (admin, db) {
     await ref.set(clean);
   });
 
+  // ---- Push an app update -------------------------------------------------
+  // After a new version has gone out, the owner / co-admin tells devices to
+  // refresh. "Everyone" bumps meta/appUpdate (watched by every open app,
+  // guests included); chosen people get their own appUpdateFor/{uid} doc
+  // (each person can read only theirs). Either way the people also get a
+  // phone notification, so apps that are closed hear about it too.
+  const pushAppUpdate = onCall({ region: 'us-central1' }, async (request) => {
+    const auth = requireAdminLevel(request);
+    const d = request.data || {};
+    const note = String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const everyone = d.target !== 'some';
+    const me = await db.collection('users').doc(auth.uid).get();
+    const byName = (me.exists && (me.data().name || me.data().email)) || auth.token.email || 'Admin';
+    const team = await db.collection('users').get();
+    const known = {}; team.forEach(function (u) { known[u.id] = u.data(); });
+    let uids;
+    if (everyone) uids = Object.keys(known).filter(function (u) { return u !== auth.uid; });
+    else {
+      uids = Array.from(new Set((Array.isArray(d.uids) ? d.uids : []).map(String))).filter(function (u) { return known[u] && u !== auth.uid; }).slice(0, 200);
+      if (!uids.length) throw new HttpsError('invalid-argument', 'Choose at least one team member.');
+    }
+    const stamp = { pushedAt: admin.firestore.FieldValue.serverTimestamp(), pushedAtMs: Date.now(), pushedBy: byName, note: note || null };
+    if (everyone) await db.collection('meta').doc('appUpdate').set(Object.assign({ audience: 'everyone' }, stamp), { merge: true });
+    else {
+      const batch = db.batch();
+      uids.forEach(function (u) { batch.set(db.collection('appUpdateFor').doc(u), stamp, { merge: true }); });
+      await batch.commit();
+    }
+    const withPush = uids.filter(function (u) { return Array.isArray(known[u].fcmTokens) && known[u].fcmTokens.length; }).length;
+    try {
+      await sendUrgentPush(admin, db, uids, '🔄 Kenokip Farm has been updated', (note ? note + ' — ' : '') + 'Open the app and tap Refresh to get the latest version.', { urgency: 'normal', kind: 'app-update' });
+    } catch (e) { logger.error('app update push failed', e); }
+    const names = everyone ? 'everyone' : uids.map(function (u) { return known[u].name || known[u].email || u; }).join(', ');
+    await audit(auth, 'app-update-pushed', 'To ' + names + (note ? ' · "' + note + '"' : ''));
+    return { ok: true, people: uids.length, withPush: withPush, everyone: everyone };
+  });
+
   return {
-    triggers: { requestPasswordReset, sendTestEmail, sendTeamInvite, setPermissions, publishPublicFarm },
+    triggers: { requestPasswordReset, sendTestEmail, sendTeamInvite, setPermissions, publishPublicFarm, pushAppUpdate },
     helpers: { audit, canManageSensors, getPerms, JOB_TITLES, MAIL_SECRETS, mailer, mailCreds: credsOf },
   };
 };

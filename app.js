@@ -8720,19 +8720,65 @@
   // clicked right after a real deploy has actually gone out, to make sure
   // everyone picks it up promptly rather than whenever their app happens to
   // notice on its own.
-  function pushAppUpdateToEveryone(){
+  var lastAppUpdate = null, appUpdateForUid = null;
+  function pushUpdateFormHtml(){
+    var others = teamUsers.filter(function(u){ return u.uid!==(currentUser&&currentUser.uid); }).sort(function(a,b){ return (a.name||a.email||'').localeCompare(b.name||b.email||''); });
+    return '<div class="modal-head"><h3>Push app update</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="push-update">'+
+        '<div class="pay-mode">'+
+          '<label><input type="radio" name="target" value="all" data-change="push-target" checked><span><strong>Whole team</strong><em>Every team member, plus anyone viewing as a guest</em></span></label>'+
+          '<label><input type="radio" name="target" value="some" data-change="push-target"><span><strong>Choose people</strong><em>Only the team members you tick</em></span></label>'+
+        '</div>'+
+        '<div class="push-people" id="push-people" hidden>'+
+          '<div class="push-people-tools"><button type="button" class="btn sm ghost" data-action="push-select:all">Select all</button><button type="button" class="btn sm ghost" data-action="push-select:none">Clear</button></div>'+
+          (others.length ? others.map(function(u){
+            var hasPush = Array.isArray(u.fcmTokens) && u.fcmTokens.length;
+            return '<label class="push-person"><input type="checkbox" name="uids" value="'+esc(u.uid)+'"><span><strong>'+esc(u.name||u.email||'Team member')+'</strong><em>'+esc(roleLabel(u))+(hasPush?' · 🔔 phone alerts on':'')+'</em></span></label>';
+          }).join('') : '<div class="hint">No other team members yet.</div>')+
+        '</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Message (optional)</label><input class="field" type="text" name="note" maxlength="160" placeholder="e.g. New payroll page — please refresh"></div>'+
+        '<p class="hint">People with the app open see an <strong>"Update available — Refresh"</strong> prompt within moments. Anyone with phone alerts on also gets a notification, so closed apps hear about it too. Use this right after a new version has gone out — it doesn\'t publish anything by itself.</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="push-update-btn">'+ICONS.refresh+'Push to whole team</button></div>'+
+      '</form>';
+  }
+  function sendAppUpdate(target, uids, note){
     if(!db){ toast('Not connected — try again once you\'re back online.'); return; }
-    db.collection('meta').doc('appUpdate').set({
-      pushedAt: firebase.firestore.FieldValue.serverTimestamp(),
-      pushedBy: (currentUser && (currentUser.name || currentUser.email)) || 'Admin'
-    }, {merge:true}).then(function(){
-      toast('Update pushed — everyone with the app open will see a refresh prompt shortly.');
-    }).catch(function(){
-      toast('Could not push the update — check your connection and try again.');
+    var btn = document.getElementById('push-update-btn'); if(btn){ btn.disabled = true; btn.textContent = 'Pushing…'; }
+    var done = function(msg){ closeModal(); toast(msg, {duration:5000}); };
+    var fail = function(){ if(btn){ btn.disabled = false; btn.textContent = 'Try again'; } };
+    firebase.functions().httpsCallable('pushAppUpdate')({ target:target, uids:uids, note:note }).then(function(r){
+      var d = r.data || {};
+      var n = d.people!=null ? d.people : uids.length;
+      done('🔄 Update pushed to '+(target==='all' ? 'the whole team' : n+' '+(n===1?'person':'people'))+'.'+(d.withPush ? ' '+d.withPush+' will also get a phone notification.' : ''));
+    }).catch(function(err){
+      // Older deployments without the pushAppUpdate function: the whole-team
+      // push still works by writing the signal directly (no phone alerts).
+      if(target==='all' && err && (err.code==='not-found' || err.code==='functions/not-found' || err.code==='internal' || err.code==='functions/internal')){
+        db.collection('meta').doc('appUpdate').set({ pushedAt: firebase.firestore.FieldValue.serverTimestamp(), pushedAtMs: Date.now(),
+          pushedBy: (currentUser && (currentUser.name || currentUser.email)) || 'Admin', note: note || null, audience:'everyone' }, {merge:true})
+          .then(function(){ done('🔄 Update pushed — everyone with the app open will see a refresh prompt shortly.'); })
+          .catch(function(){ toast('Could not push the update — check your connection and try again.'); fail(); });
+        return;
+      }
+      toast((err && err.message) || 'Could not push the update — try again.'); fail();
     });
+  }
+  // Pushes sent only to this person (pushAppUpdate with chosen people).
+  function initAppUpdateForSync(){
+    if(!db || !currentUser || appUpdateForUid===currentUser.uid) return;
+    appUpdateForUid = currentUser.uid;
+    var base;
+    db.collection('appUpdateFor').doc(currentUser.uid).onSnapshot(function(snap){
+      if(snap.metadata && snap.metadata.hasPendingWrites) return;
+      var d = snap.exists ? snap.data() : {};
+      var key = d.pushedAtMs || null;
+      if(base === undefined){ base = key; return; }
+      if(key && key !== base){ base = key; if(window.__triggerAppUpdatePopup) window.__triggerAppUpdatePopup(d.note ? {note:d.note, by:d.pushedBy} : null); }
+    }, function(){});
   }
   /* ============== PLATFORM STAGE 1: permissions, email, activity ============== */
   function initFarmPermsSync(){
+    initAppUpdateForSync();
     if(farmPermsSyncStarted || !db || !currentUser) return;
     farmPermsSyncStarted = true;
     db.collection('meta').doc('permissions').onSnapshot(function(snap){
@@ -8855,7 +8901,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -9915,9 +9961,11 @@
     // stay there.
     var missingAboutUsers = teamUsers.filter(function(u){ return u.uid!==currentUser.uid && !u.about; });
 
-    return '<div class="card"><div class="card-title"><h3>App updates</h3><span class="hint">Push a refresh to every device</span></div>'+
-        '<p class="hint">Use this right after a new version of the app has actually gone out (check Settings → About this app for the version number). Everyone with the app open — team members and anyone viewing as a guest — will see a mandatory "Update available" prompt within moments, instead of waiting for their own app to notice on its own. This only tells devices to refresh; it doesn\'t publish anything by itself.</p>'+
-        '<button type="button" class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update to everyone</button>'+
+    var lau = lastAppUpdate, lauWhen = lau && lau.pushedAtMs ? fmtDate(new Date(lau.pushedAtMs),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : (lau && lau.pushedAt && lau.pushedAt.toDate ? fmtDate(lau.pushedAt.toDate(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : null);
+    return '<div class="card"><div class="card-title"><h3>App updates</h3><span class="hint">Push a refresh to the team</span></div>'+
+        '<p class="hint">Use this right after a new version of the app has gone out. Send it to the <strong>whole team</strong> or to <strong>chosen people</strong>, with an optional message. Anyone with the app open gets an "Update available — Refresh" prompt; people with phone alerts on also get a notification.</p>'+
+        (lauWhen ? '<p class="hint" style="margin-top:6px">Last whole-team push: '+esc(lauWhen)+(lau.pushedBy?' by '+esc(lau.pushedBy):'')+(lau.note?' · “'+esc(lau.note)+'”':'')+'</p>' : '')+
+        '<button type="button" class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update…</button>'+
       '</div>'+
       (pending.length && isAdmin() ? '<div class="card"><div class="card-title"><h3>Pending Finance approvals</h3><span class="hint">'+pending.length+' waiting on you</span></div>'+
         '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th><th>Note</th><th>Proposed by</th><th></th></tr></thead><tbody>'+pendingRows+'</tbody></table></div>'+
@@ -11740,7 +11788,7 @@
     about:{ topbar:function(){ return topbarHTML(t('title.about','About'),t('sub.about','The story behind Kenokip Farm'), isAdminLevel() ? '<button class="btn" data-action="open-edit-about">'+ICONS.edit+'Edit</button>' : '', PICS.about); }, panel:aboutPanel },
     settings:{ topbar:function(){ return topbarHTML(t('title.settings','Settings'),t('sub.settings','Currencies, categories & backup'), readOnlyBadge(), PICS.settings); }, panel:settingsPanel },
     trash:{ topbar:function(){ return topbarHTML('Trash','Deleted records — recoverable for 30 days', '', PICS.trash); }, panel:trashPanel },
-    team:{ topbar:function(){ return topbarHTML(t('title.team','Team'),t('sub.team','Accounts, approvals & access log'), '', PICS.team); }, panel:teamPanel },
+    team:{ topbar:function(){ return topbarHTML(t('title.team','Team'),t('sub.team','Accounts, approvals & access log'), '<button class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update</button>', PICS.team); }, panel:teamPanel },
     messages:{ topbar:function(){ return topbarHTML(t('title.messages','Messages'),t('sub.messages','Talk to the team'), '', PICS.messages); }, panel:messagesPanel },
     signoffs:{ topbar:function(){ return topbarHTML(t('title.signoffs','Pending signatures'),t('sub.signoffs','Documents waiting on your signature'), '', PICS.signoffs); }, panel:signoffsPanel },
     directory:{ topbar:function(){ return topbarHTML(t('title.directory','Team Directory'),t('sub.directory','Everyone on the farm, in one place'), '', PICS.directory); }, panel:directoryPanel }
@@ -12398,7 +12446,7 @@
       // subscribeFarm): team accounts get the full record, guests the
       // public copy with money and customer details removed.
       // Admin "push update to everyone" — see meta/appUpdate in
-      // firestore.rules and the Team page's button (pushAppUpdateToEveryone
+      // firestore.rules and the Team page's button (pushUpdateFormHtml / sendAppUpdate
       // below). Every device, signed in or guest, watches this doc; the
       // hasPendingWrites check skips the pusher's own optimistic local echo
       // (which briefly carries a null placeholder timestamp) so only the
@@ -12410,12 +12458,16 @@
         var lastAppUpdateTS;
         db.collection('meta').doc('appUpdate').onSnapshot(function(snap){
           if(!snap.exists || snap.metadata.hasPendingWrites) return;
-          var ts = snap.data().pushedAt;
+          var ad = snap.data();
+          lastAppUpdate = ad;
+          var ts = ad.pushedAt;
           var tsKey = (ts && ts.toMillis) ? ts.toMillis() : (ts || null);
           if(lastAppUpdateTS === undefined){ lastAppUpdateTS = tsKey; return; }
           if(tsKey !== lastAppUpdateTS){
             lastAppUpdateTS = tsKey;
-            if(window.__triggerAppUpdatePopup) window.__triggerAppUpdatePopup();
+            // The person who pushed it doesn't need the prompt themselves.
+            if(currentUser && ad.pushedBy && (ad.pushedBy===currentUser.name || ad.pushedBy===currentUser.email) && (Date.now()-(ad.pushedAtMs||0)) < 60000){ if(ui.section==='team') render(); return; }
+            if(window.__triggerAppUpdatePopup) window.__triggerAppUpdatePopup(ad.note ? {note:ad.note, by:ad.pushedBy} : null);
           }
         }, function(){ /* best-effort — offline is fine, the service-worker-based check still works */ });
       })();
@@ -12549,7 +12601,8 @@
       case 'kem-ai-open': closeNavDrawer(); kemAiOpenPanel(); break;
       case 'view-photo': openPhotoLightbox(a1); break;
       case 'close-photo-lightbox': closePhotoLightbox(); break;
-      case 'push-app-update': pushAppUpdateToEveryone(); break;
+      case 'push-app-update': if(!isAdminLevel()){ toast('Only the administrator or co-administrator can push updates.'); break; } openModal(pushUpdateFormHtml()); break;
+      case 'push-select': Array.prototype.forEach.call(document.querySelectorAll('form[data-form="push-update"] input[name="uids"]'), function(x){ x.checked = a1==='all'; }); break;
       // "← Back to Overview" link on a partitioned section's sub-page
       // (Flock/Eggs/Money/Health) — the dropdown itself (data-change, see
       // handleChange) covers switching to any other view; this is just a
@@ -13603,6 +13656,13 @@
     if(name.indexOf('mypay-filter:')===0){ ui.myPayF = ui.myPayF || {}; ui.myPayF[name.slice(13)] = el.value; render(); return; }
     if(name.indexOf('pay-rep:')===0){ var prk = name.slice(8); if(prk==='type') ui.payRepType = el.value; else if(prk==='month') ui.payRepMonth = el.value; else ui.payRepYear = el.value; render(); return; }
     if(name==='pay-range'){ var prf = el.closest('form'); if(prf) Array.prototype.forEach.call(prf.querySelectorAll('.pay-range-custom'), function(x){ x.hidden = el.value!=='custom'; }); return; }
+    if(name==='push-target'){
+      var ptf = el.closest('form'); if(!ptf) return;
+      var some = el.value==='some';
+      var pp = ptf.querySelector('#push-people'); if(pp) pp.hidden = !some;
+      var pb = ptf.querySelector('#push-update-btn'); if(pb) pb.innerHTML = ICONS.refresh+(some ? 'Push to chosen people' : 'Push to whole team');
+      return;
+    }
     if(name==='payslip-auto'){ var paf = el.closest('form'); if(paf) updatePayslipPreview(paf); return; }
     if(name==='pay-mode'){
       var pmf = el.closest('form'); if(!pmf) return;
@@ -14283,6 +14343,14 @@
       PAY_ALLOW.forEach(function(a){ pe.allowances[a[0]] = Number(val('al_'+a[0])||0); });
       PAY_DEDUCT.forEach(function(a){ pe.deductions[a[0]] = Number(val('de_'+a[0])||0); });
       payrollCall('savePayrollEmployee', pe, pe.id ? 'Employee updated.' : 'Employee added.', function(){ closeModal(); });
+      return;
+    }
+    if(name==='push-update'){
+      if(!isAdminLevel()){ toast('Only the administrator or co-administrator can push updates.'); return; }
+      var pTarget = (form.querySelector('input[name="target"]:checked')||{}).value || 'all';
+      var pUids = Array.prototype.slice.call(form.querySelectorAll('input[name="uids"]:checked')).map(function(x){ return x.value; });
+      if(pTarget==='some' && !pUids.length){ toast('Tick at least one team member.'); return; }
+      sendAppUpdate(pTarget, pUids, (val('note')||'').trim());
       return;
     }
     if(name==='pay-settings'){
@@ -15623,6 +15691,7 @@
               '<div class="app-update-icon">' + refreshIcon + '</div>' +
               '<div class="app-update-head-text"><strong>Update available</strong><span>A newer version of Kenokip Farm is ready. Refresh to keep going.</span></div>' +
             '</div>' +
+            '<p class="app-update-note" id="app-update-note" hidden></p>' +
             '<button type="button" class="btn primary" id="app-update-refresh-btn">Refresh</button>' +
           '</div>';
         document.body.appendChild(el);
@@ -15659,7 +15728,12 @@
         gateObserver.observe(gate, { attributes:true, attributeFilter:['hidden'] });
       }
 
-      function onUpdateDetected(){
+      function onUpdateDetected(info){
+        if(info && info.note){
+          buildOverlay();
+          var nEl = document.getElementById('app-update-note');
+          if(nEl){ nEl.textContent = '“' + info.note + '”' + (info.by ? ' — ' + info.by : ''); nEl.hidden = false; }
+        }
         if(updateAvailable) return;
         updateAvailable = true;
         watchForSignIn();

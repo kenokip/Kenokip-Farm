@@ -292,6 +292,12 @@ service cloud.firestore {
       allow write: if request.auth != null &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
     }
+    // "Push update" sent to chosen team members only (pushAppUpdate
+    // function). Each person reads only their own; nobody writes from the app.
+    match /appUpdateFor/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
 
     match /farmsPublic/{id} {
       allow read: if true;

@@ -1557,3 +1557,14 @@
 }
 .pay-show-sm{ display:none; }
 @media (max-width:520px){ .pay-show-sm{ display:block; margin-top:4px; } [data-section="mypay"] .row-actions{ flex-wrap:nowrap; } }
+
+/* ---- Push app update (Team page) ---- */
+.push-people{ margin-top:12px; display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; max-height:300px; overflow:auto; padding:2px; }
+.push-people-tools{ grid-column:1/-1; display:flex; gap:6px; }
+.push-person{ display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-radius:12px; border:1.5px solid var(--border-soft, var(--border)); cursor:pointer; background:var(--surface); }
+.push-person:has(input:checked){ border-color:var(--forest, #1B4332); background:color-mix(in srgb, #3F8F4E 10%, var(--surface)); }
+.push-person input{ margin-top:3px; width:18px; height:18px; accent-color:var(--forest, #1B4332); flex:none; }
+.push-person span{ display:flex; flex-direction:column; gap:2px; font-size:13.5px; min-width:0; }
+.push-person em{ font-style:normal; font-size:12px; color:var(--ink-2); }
+@media (max-width:520px){ .push-people{ grid-template-columns:minmax(0,1fr); } }
+.app-update-note{ margin:10px 0 0; padding:8px 10px; border-radius:10px; background:var(--gold-tint, #FBF2D9); color:var(--gold-ink, #5C430A); font-size:13px; font-style:italic; }
