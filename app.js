@@ -9115,11 +9115,10 @@
         '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Date paid</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
         '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Paid by</label><select class="field" name="method">'+Object.keys(PAY_METHOD_LABEL).map(function(m){ return '<option value="'+m+'" '+((e.method||'mpesa')===m?'selected':'')+'>'+PAY_METHOD_LABEL[m]+'</option>'; }).join('')+'</select></div>'+
         '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Transaction reference</label><input class="field" type="text" name="reference" maxlength="40" placeholder="e.g. M-Pesa code TKX4ABC123"></div>'+
-        '<div class="field-row pay-send-only"'+(sendFirst?'':' hidden')+'><label>Your Payout PIN</label><input class="field" type="password" name="pin" inputmode="numeric" autocomplete="off" placeholder="Same PIN as Finance payouts"></div>'+
       '</div>'+
-      '<p class="hint pay-send-only"'+(sendFirst?'':' hidden')+'>Real money leaves the farm Paybill straight away and can\'t be reversed from the app. The payslip is marked paid, with the M-Pesa code, as soon as Safaricom confirms.</p>'+
+      '<p class="hint pay-send-only"'+(sendFirst?'':' hidden')+'>Next you\'ll confirm with your <strong>Payout PIN</strong>, the same as Finance payouts. Real money leaves the farm Paybill straight away and can\'t be reversed from the app; the payslip is marked paid, with the M-Pesa code, as soon as Safaricom confirms.</p>'+
       '<label class="field-row" style="margin-top:12px; flex-direction:row; align-items:center; gap:8px"><input type="checkbox" name="toExpenses" value="1" checked style="width:auto"><span>Add to Expenses as this month\'s wages (one total line, no names)</span></label>'+
-      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="pay-submit">'+(sendFirst?'Send '+fmtMoney(rem):'Record payment')+'</button></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="pay-submit">'+(sendFirst?'Continue — '+fmtMoney(rem):'Record payment')+'</button></div>'+
     '</form>';
   }
   // Salaries sent by M-Pesa are confirmed by Safaricom on the server, which
@@ -10631,6 +10630,7 @@
   // holds the already-validated recipient list from that form; it's
   // submitted together with the PIN once the buffer fills, in one
   // initiateWithdrawal call (one PIN check confirms the whole batch).
+  var pendingSalaryPayout = null;
   function payoutPinQuickPinHtml(mode){
     revealPinMode = mode || 'payout';
     revealPinBuffer = '';
@@ -10644,15 +10644,16 @@
       '<button type="button" class="quickpin-key" data-action="revealpin-key:0">0</button>'+
       '<button type="button" class="quickpin-key ghost" data-action="revealpin-backspace" aria-label="Backspace">⌫</button>'+
     '</div>';
-    var isBank = revealPinMode==='bankpayout';
+    var isBank = revealPinMode==='bankpayout', isSalary = revealPinMode==='salary';
     var n = ((isBank ? pendingBankWithdrawRecipients : pendingWithdrawRecipients) || []).length || 1;
+    var sp = pendingSalaryPayout || {};
     return '<div class="quickpin-fullscreen">'+
       QUICKPIN_SCENE_HENS+
       '<div class="quickpin-card">'+
       '<button class="modal-close" data-action="close-modal" style="position:absolute; top:14px; right:14px; z-index:2; color:#EAF6F1">'+ICONS.close+'</button>'+
       '<div class="quickpin-avatar-ring">'+avatarHTML(currentUser||{}, 84)+'</div>'+
-      '<div class="quickpin-title">'+(isBank?'Send to bank account':'Send via M-Pesa')+'</div>'+
-      '<div class="quickpin-sub">Enter your Payout PIN'+(n>1?' to send '+n+' payouts':'')+'</div>'+
+      '<div class="quickpin-title">'+(isSalary ? 'Pay '+esc(sp.name||'salary')+' by M-Pesa' : isBank?'Send to bank account':'Send via M-Pesa')+'</div>'+
+      '<div class="quickpin-sub">'+(isSalary ? 'Enter your Payout PIN to send <strong>'+fmtMoney(sp.amount||0)+'</strong> to '+esc(sp.phone||'') : 'Enter your Payout PIN'+(n>1?' to send '+n+' payouts':''))+'</div>'+
       '<div class="quickpin-dots" id="revealpin-dots">'+dotsHtml+'</div>'+
       '<div class="quickpin-status" id="revealpin-status">&nbsp;</div>'+
       padHtml+
@@ -10680,7 +10681,7 @@
     if(revealPinBusy) return;
     var pinLen = revealPinMode==='birthday'
       ? ((birthdayGuardStatus && birthdayGuardStatus.pinLength) || 4)
-      : (revealPinMode==='payout' || revealPinMode==='bankpayout')
+      : (revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary')
       ? ((financeGuardStatus && financeGuardStatus.payoutPinLength) || 4)
       : ((financeGuardStatus && financeGuardStatus.pinLength) || 4);
     if(revealPinBuffer.length >= pinLen) return;
@@ -10696,7 +10697,7 @@
   }
   function revealPinSubmit(){
     revealPinBusy = true;
-    revealPinSetStatus((revealPinMode==='payout' || revealPinMode==='bankpayout') ? 'Sending…' : 'Checking…');
+    revealPinSetStatus((revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary') ? 'Sending…' : 'Checking…');
     var pinVal = revealPinBuffer;
     var call;
     if(revealPinMode==='birthday'){
@@ -10710,6 +10711,12 @@
         pendingWithdrawRecipients = null;
         mpesaWithdrawRecipients = null;
         toast('✅ '+((res.data && res.data.message) || 'Payout sent — it will show up here once Safaricom confirms it.'));
+      });
+    } else if(revealPinMode==='salary'){
+      var sal = pendingSalaryPayout || {};
+      call = firebase.functions().httpsCallable('paySalaryViaMpesa')({ id:sal.id, amount:sal.amount, phone:sal.phone, pin:pinVal, toExpenses:sal.toExpenses }).then(function(res){
+        pendingSalaryPayout = null;
+        toast('✅ '+((res.data && res.data.message) || 'Sent to Safaricom — the payslip is marked paid once M-Pesa confirms.'), {duration:7000});
       });
     } else if(revealPinMode==='bankpayout'){
       var bankRecipients = pendingBankWithdrawRecipients || [];
@@ -12960,7 +12967,7 @@
       var send = el.value==='send';
       Array.prototype.forEach.call(pmf.querySelectorAll('.pay-send-only'), function(x){ x.hidden = !send; });
       Array.prototype.forEach.call(pmf.querySelectorAll('.pay-record-only'), function(x){ x.hidden = send; });
-      var sb = pmf.querySelector('#pay-submit'); if(sb) sb.textContent = send ? 'Send '+fmtMoney(Number(pmf.elements.amount.value)||0) : 'Record payment';
+      var sb = pmf.querySelector('#pay-submit'); if(sb) sb.textContent = send ? 'Continue — '+fmtMoney(Number(pmf.elements.amount.value)||0) : 'Record payment';
       return;
     }
     if(name==='payroll-report-month'){ ui.payrollReportMonth = el.value; render(); return; }
@@ -13642,16 +13649,15 @@
     }
     if(name==='pay-salary' && val('mode')==='send'){
       if(!isAdmin()){ toast('Only the farm owner can send salaries by M-Pesa.'); return; }
-      var sAmt = Number(val('amount')||0), sPhone = (val('phone')||'').trim(), sPin = val('pin')||'';
+      var sAmt = Math.round(Number(val('amount')||0)), sPhone = (val('phone')||'').trim();
+      var sSlip = payslipsList.find(function(x){ return x.id===val('id'); });
+      if(!sSlip){ toast('That payslip is no longer available.'); return; }
       if(!sPhone){ toast('Enter the Safaricom number to send to.'); return; }
-      if(!sPin){ toast('Enter your Payout PIN.'); return; }
-      var ssBtn = form.querySelector('button[type="submit"]'); if(ssBtn){ ssBtn.disabled = true; ssBtn.textContent = 'Sending…'; }
-      firebase.functions().httpsCallable('paySalaryViaMpesa')({ id:val('id'), amount:sAmt, phone:sPhone, pin:sPin, toExpenses: val('toExpenses')==='1' }).then(function(r){
-        closeModal(); toast((r.data && r.data.message) || 'Sent to Safaricom.', {duration:7000});
-      }).catch(function(err){
-        toast((err&&err.message)||'Could not send the payment.', {duration:7000});
-        if(ssBtn){ ssBtn.disabled = false; ssBtn.textContent = 'Send '+fmtMoney(sAmt); }
-      });
+      if(!(sAmt>=10)){ toast('M-Pesa can only send KSh 10 or more.'); return; }
+      if(sAmt > payslipRemaining(sSlip)){ toast('That is more than is still owed on this payslip.'); return; }
+      if(!(financeGuardStatus && financeGuardStatus.payoutPinSet)){ toast('Set up your Payout PIN first, in Settings → Your account.'); return; }
+      pendingSalaryPayout = { id:sSlip.id, name:sSlip.name, amount:sAmt, phone:sPhone, toExpenses: val('toExpenses')==='1' };
+      openModal(payoutPinQuickPinHtml('salary'));
       return;
     }
     if(name==='pay-salary'){
