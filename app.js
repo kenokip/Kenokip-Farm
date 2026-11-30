@@ -7868,11 +7868,11 @@
     if(!notifSupported){
       notifRowHtml = '<span class="hint">Background alerts aren\'t supported in this browser.</span>';
     } else if(notifPerm==='granted'){
-      notifRowHtml = '<span class="hint">✓ Urgent messages can pop up on this device even when you\'re not looking at the app.</span>';
+      notifRowHtml = '<span class="hint">✓ Phone alerts are on for this device — urgent messages, salary notices and app updates reach you even when the app is closed.</span>';
     } else if(notifPerm==='denied'){
       notifRowHtml = '<span class="hint">Background alerts are blocked for this site — turn on notifications for it in your browser\'s site settings to enable this.</span>';
     } else {
-      notifRowHtml = '<button class="btn" data-action="enable-notifications">Enable background urgent alerts</button>';
+      notifRowHtml = '<button class="btn primary" data-action="enable-notifications">🔔 Turn on phone alerts</button><span class="hint" style="display:block; margin-top:6px">Get urgent messages, salary notices and app updates even when the app is closed.'+(/iPhone|iPad/.test(navigator.userAgent) && !(window.navigator.standalone) ? ' On iPhone, first add the app to your Home Screen (Share → Add to Home Screen) and open it from there.' : '')+'</span>';
     }
     return '<div class="card"><div class="card-title"><h3>Your account</h3><span class="role-pill '+(isAdminLevel()?'admin':'')+'">'+esc(roleLabel(currentUser))+'</span></div>'+
       '<p class="hint">Signed in as '+esc(currentUser.email||'')+'.'+
@@ -13479,7 +13479,7 @@
       case 'enable-notifications':
         if(typeof Notification==='undefined'){ toast('Background alerts aren\'t supported in this browser.'); break; }
         Notification.requestPermission().then(function(perm){
-          toast(perm==='granted' ? 'Background urgent alerts enabled on this device.' : 'Blocked — enable notifications for this site in your browser settings to turn this on.');
+          toast(perm==='granted' ? '🔔 Phone alerts are on for this device.' : 'Blocked — enable notifications for this site in your browser settings to turn this on.');
           render();
           if(perm==='granted') registerForPush();
         });
@@ -15282,7 +15282,7 @@
   // background alerts" still turns on the notification permission and the
   // existing while-the-tab-is-open alerts, it just can't register for the
   // fully-closed-app kind yet.
-  var VAPID_KEY = 'PASTE_YOUR_VAPID_KEY_HERE';
+  var VAPID_KEY = 'BPe_zSECoIEdC5aGZhypdXLc9qMH5ReCbpTFwgdvRAuPETJ8v2HDEDgZTQ4PZ33im7QNiHDpcwCSNFplWtpcDgg';
   // Both read from farm.config.js (window.FARM_CONFIG) when present, which
   // is the ONE file a new deployment needs to edit — see
   // HOW-TO-DEPLOY-FOR-A-NEW-FARM.md. Falls back to 'kenokip' so this still
