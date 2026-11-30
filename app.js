@@ -526,7 +526,17 @@
     try{ data = JSON.parse((el && el.textContent) || '{}'); }catch(e){ data = null; }
     return migrateState(data || {});
   }
-  function getSavedSection(){ try{ return localStorage.getItem('coop-ledger-ui-section') || 'overview'; }catch(e){ return 'overview'; } }
+  function getSavedSection(){
+    // ?go=mypay (from the payslip email): open that page once signed in.
+    try{
+      var go = new URLSearchParams(location.search).get('go');
+      if(go && /^[a-z-]{2,20}$/.test(go)){
+        pendingGoSection = go;
+        var u = new URL(location.href); u.searchParams.delete('go'); history.replaceState(null, '', u.pathname+u.search+u.hash);
+      }
+    }catch(e){}
+    try{ return localStorage.getItem('coop-ledger-ui-section') || 'overview'; }catch(e){ return 'overview'; }
+  }
   function saveUIPref(){ try{ localStorage.setItem('coop-ledger-ui-section', ui.section); }catch(e){} }
 
   /* ============================= MONEY ============================= */
@@ -1126,6 +1136,7 @@
     ]},
     {key:'reports', label:'Reports & Analytics', icon:NAV_ICONS.reports},
     {heading:'Team'},
+    {key:'mypay', label:'Salary & Benefits', icon:NAV_ICONS.payroll},
     {key:'team-group', label:'Team', icon:NAV_ICONS.team, children:[
       {key:'team', label:'Manage team', icon:NAV_ICONS.team},
       {key:'directory', label:'Team directory', icon:NAV_ICONS.directory},
@@ -1144,7 +1155,9 @@
       : (sectionAllowed('production') ? {key:'production', label:'Production', icon:NAV_ICONS.production} : null);
     var list = [{key:'overview', label:'Home', icon:NAV_ICONS.dashboard}, animals,
       sectionAllowed('health') ? {key:'health', label:'Health', icon:NAV_ICONS.health} : null, money];
-    return list.filter(Boolean);
+    list = list.filter(Boolean);
+    if(list.length<4 && sectionAllowed('mypay')) list.push({key:'mypay', label:'My pay', icon:NAV_ICONS.payroll});
+    return list;
   }
   function openNavDrawer(){ document.body.classList.add('nav-open'); }
   function closeNavDrawer(){ document.body.classList.remove('nav-open'); }
@@ -1155,7 +1168,11 @@
     var subtabsEl = document.getElementById('mobile-subtabs');
     var unread = unreadMessageCount();
     var pendingCount = pendingSignoffsForAdmin.filter(function(d){ return d.status==='pending'; }).length;
-    function badgeFor(key){ return key==='messages' ? unread : (key==='signoffs' ? pendingCount : 0); }
+    function badgeFor(key){
+      if(key==='mypay') return unreadPayNotices();
+      if(key==='payroll' || key==='money-group') return isAdmin() ? payslipsList.filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; }).length : 0;
+      return key==='messages' ? unread : (key==='signoffs' ? pendingCount : 0);
+    }
     function badgeHtml(n){ return n>0 ? '<span class="nav-badge">'+(n>99?'99+':n)+'</span>' : ''; }
 
     // Filtered through sectionAllowed() so the nav never shows a link to a
@@ -1399,7 +1416,7 @@
   // the plain green-gold. Overview follows whichever sector is open.
   var ZONE_OF_SECTION = { flock:'poultry', eggs:'poultry', feed:'poultry', health:'poultry', sensors:'poultry', breeding:'cattle', production:'poultry', inventory:'poultry',
     livestock:'cattle', crops:'crops',
-    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', payroll:'money',
+    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', payroll:'money', mypay:'money',
     team:'team', directory:'team', messages:'team', signoffs:'team' };
   // One consistent brand colour for the phone status bar on every page
   // (forest green), matching the single palette in styles.css.
@@ -1521,6 +1538,7 @@
       return;
     }
     setAppChromeHidden(false);
+    if(pendingGoSection && currentUser && sectionAllowed(pendingGoSection)){ ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
     if(!sectionAllowed(ui.section)){ ui.section = 'overview'; saveUIPref(); }
     renderNav();
     var sec = SECTIONS[ui.section] || SECTIONS.overview;
@@ -7630,7 +7648,7 @@
 
     var lang = (state.settings.language)||'en';
     var trashCount = visibleTrashItems().length;
-    return (currentUser ? accountCardHTML() : guestAccountCardHTML())+myPayslipsCardHTML()+
+    return (currentUser ? accountCardHTML() : guestAccountCardHTML())+myPayLinkCardHTML()+
     (isAdminLevel() ? '<div class="card"><div class="card-title"><div class="card-title-lead"><div class="pic-badge clickable" data-action="view-photo:farmhouse" title="View photo"><img src="'+FARM_PHOTOS.banners.farmhouse+'" alt="Kenokip farmhouse" loading="lazy"></div><h3>Farm Setup</h3></div><span class="hint">Which livestock &amp; crops this farm tracks</span></div>'+
       '<div class="hint" style="margin-bottom:10px">Currently: '+esc(farmSetupSummaryText())+'</div>'+
       '<button class="btn" data-action="reopen-farm-setup">Edit Farm Setup</button>'+
@@ -7813,6 +7831,8 @@
         return isSupervisorUser();
       case 'payroll':
         return canManagePayrollUI();
+      case 'mypay':
+        return canSeeMyPay();
       case 'team':
       case 'signoffs':
         return false;
@@ -7832,6 +7852,7 @@
     if(!currentUser && (key==='expenses' || key==='income' || key==='customers')) return false;
     if(key==='finance') return canSeeFinance();
     if(key==='payroll') return !!currentUser && canManagePayrollUI();
+    if(key==='mypay') return canSeeMyPay();
     if(key==='reports') return canSeeFinance();
     if(key==='team') return isAdminLevel();
     if(key==='signoffs') return isAdminLevel();
@@ -8783,7 +8804,7 @@
       '<div style="display:flex; flex-direction:column; gap:8px">'+
         '<label class="perm-check"><input type="checkbox" name="payrollManage" value="coadmin" '+(permList('payrollManage').indexOf('coadmin')!==-1?'checked':'')+'> Co-Administrator can manage payroll</label>'+
         '<label class="perm-check"><input type="checkbox" name="payrollManage" value="financial" '+(permList('payrollManage').indexOf('financial')!==-1?'checked':'')+'> Financial Staff can manage payroll</label>'+
-        '<label class="perm-check"><input type="checkbox" name="payslipSelfView" value="1" '+(farmPerms && farmPerms.payslipSelfView?'checked':'')+'> Team members can see <strong>their own</strong> payslips (Settings → My payslips)</label>'+
+        '<label class="perm-check"><input type="checkbox" name="payslipSelfView" value="1" '+(payslipSelfViewOn()?'checked':'')+'> Team members can see <strong>their own</strong> salary, payslips and payment history (Salary &amp; Benefits)</label>'+
       '</div>'+
       '<div style="margin-top:12px"><button class="btn primary" type="submit">Save permissions</button></div></form></div>';
   }
@@ -8834,7 +8855,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -8859,197 +8880,490 @@
       name:currentUser.name||null, action:a.action, detail:a.detail, source:'app' }).catch(function(){});
   }
   /* ============================= SALARIES & PAYROLL ============================= */
-  // Confidential. Data lives in payrollEmployees / payslips (readable only
-  // by payroll managers — see firestore.rules) and every change goes
-  // through the payroll Cloud Functions, which check permission and work
-  // out the totals themselves. Amounts are whole shillings (KES).
-  var payrollEmployees = [], payslipsList = [], myPayslips = [];
-  var payrollSyncStarted = false, myPayslipsSyncStarted = false, payrollLoaded = false;
-  var PAY_FREQ_LABEL = { monthly:'Monthly', weekly:'Weekly', daily:'Daily' };
-  var PAY_METHOD_LABEL = { mpesa:'M-Pesa', bank:'Bank', cash:'Cash', other:'Other' };
+  // Confidential. Data lives in payrollEmployees / payslips (readable by the
+  // payroll managers, and by each employee for THEIR OWN record only — see
+  // firestore.rules). Every change goes through the payroll Cloud Functions
+  // (functions/payroll.js), which check permission, work out the totals and
+  // statutory deductions themselves, and keep each payslip as a snapshot so
+  // later salary changes never alter history. Amounts are whole shillings.
+  var payrollEmployees = [], payslipsList = [], myPayslips = [], myEmployee = null, myNotifications = [], payrollSettings = null;
+  var payrollSyncStarted = false, myPayslipsSyncStarted = false, payrollLoaded = false, myPayLoaded = false, myNotifSyncStarted = false, paySettingsSyncStarted = false;
+  var mySalaryHistory = null, pendingGoSection = null;
+  var PAY_FREQ_LABEL = { monthly:'Monthly', weekly:'Weekly', daily:'Daily', hourly:'Hourly', contract:'Contract' };
+  var PAY_FREQ_UNIT = { monthly:'month', weekly:'week', daily:'day', hourly:'hour', contract:'contract' };
+  var PAY_METHOD_LABEL = { mpesa:'M-Pesa', bank:'Bank transfer', cash:'Cash', other:'Other' };
   var PAY_ALLOW = [['house','House allowance'],['transport','Transport allowance'],['other','Other allowance']];
-  var PAY_DEDUCT = [['paye','PAYE (tax)'],['nssf','NSSF'],['shif','SHIF'],['housing','Housing Levy'],['advance','Advance / loan'],['other','Other deduction']];
+  var PAY_DEDUCT = [['paye','PAYE (income tax)'],['nssf','NSSF'],['shif','SHIF'],['housing','Housing Levy'],['advance','Advance / loan'],['other','Other deduction']];
+  var PAY_STAT_KEYS = ['paye','nssf','shif','housing'];
   var WEEKDAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  var MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  // Same defaults as functions/payroll.js (2026 published rates). The owner
+  // can change them in Payroll → Settings; the server always does the real
+  // calculation — this copy only drives the live preview in the forms.
+  var PAY_STAT_DEFAULT = { nssfRate:0.06, nssfLEL:9000, nssfUEL:108000, shifRate:0.0275, shifMin:300, housingRate:0.015,
+    bands:[{w:24000,r:0.10},{w:8333,r:0.25},{w:467667,r:0.30},{w:300000,r:0.325},{w:0,r:0.35}], relief:2400 };
+  var PAY_FACTOR = { monthly:1, weekly:12/52, hourly:12/52, daily:12/365, contract:1 };
+  var PAY_APPRECIATION = 'Thank you for your hard work, dedication, and contribution to the growth of Kenokip Farm.';
+
   function canManagePayrollUI(){
     if(isAdmin()) return true;
     var list = permList('payrollManage');
     return (isCoAdmin() && list.indexOf('coadmin')!==-1) || (isFinancialStaffUser() && list.indexOf('financial')!==-1);
   }
-  function payslipSelfViewOn(){ return !!(farmPerms && farmPerms.payslipSelfView); }
+  // On unless the owner switched it off in Team → Permissions.
+  function payslipSelfViewOn(){ return !(farmPerms && farmPerms.payslipSelfView===false); }
+  function canSeeMyPay(){ return !!currentUser && !isAdmin() && payslipSelfViewOn(); }
+  function payStatRates(){ return Object.assign({}, PAY_STAT_DEFAULT, (payrollSettings && payrollSettings.statutory) || {}); }
+  function payAppreciation(){ return (payrollSettings && payrollSettings.appreciation) || PAY_APPRECIATION; }
+  function payNeedsApproval(){ return !(payrollSettings && payrollSettings.requireApproval===false); }
+  function payStatutory(gross, freq){
+    var s = payStatRates(), f = PAY_FACTOR[freq||'monthly'] || 1;
+    var nssf = Math.round(Math.min(gross, s.nssfUEL*f) * s.nssfRate);
+    var shif = Math.round(Math.max(s.shifMin*f, gross*s.shifRate));
+    var housing = Math.round(gross*s.housingRate);
+    var left = Math.max(0, gross-nssf-shif-housing), tax = 0;
+    (s.bands && s.bands.length ? s.bands : PAY_STAT_DEFAULT.bands).forEach(function(b){
+      if(left<=0) return; var w = (Number(b.w)||0)*f, part = w>0 ? Math.min(left, w) : left; tax += part*(Number(b.r)||0); left -= part; });
+    return { paye:Math.max(0, Math.round(tax - s.relief*f)), nssf:nssf, shif:shif, housing:housing };
+  }
+  function kes(n){ return 'KSh '+Math.round(Number(n)||0).toLocaleString('en-KE'); }
+  function payAudit(action, detail){
+    if(!db || !currentUser) return;
+    db.collection('auditLog').add({ atMs:Date.now(), uid:currentUser.uid, email:currentUser.email||null, role:currentUser.role||null, jobTitle:currentUser.jobTitle||null,
+      name:currentUser.name||null, action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), source:'app' }).catch(function(){});
+  }
+  function payRerender(){ if(ui.section==='payroll' || ui.section==='mypay') render(); else renderNav(); }
   function ensurePayrollSync(){
     if(!db || !currentUser) return;
+    if(!paySettingsSyncStarted){
+      paySettingsSyncStarted = true;
+      db.collection('meta').doc('payrollSettings').onSnapshot(function(d){ payrollSettings = d.exists ? d.data() : {}; payRerender(); }, function(){ paySettingsSyncStarted = false; });
+    }
     if(canManagePayrollUI() && !payrollSyncStarted){
       payrollSyncStarted = true;
       db.collection('payrollEmployees').onSnapshot(function(snap){
         payrollEmployees = []; snap.forEach(function(d){ payrollEmployees.push(Object.assign({id:d.id}, d.data())); });
-        payrollEmployees.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
-        payrollLoaded = true; if(ui.section==='payroll') render();
-      }, function(){ payrollSyncStarted = false; payrollLoaded = true; if(ui.section==='payroll') render(); });
-      db.collection('payslips').orderBy('periodStart','desc').limit(600).onSnapshot(function(snap){
+        payrollEmployees.sort(function(a,b){ return (a.employeeNo||'~').localeCompare(b.employeeNo||'~') || (a.name||'').localeCompare(b.name||''); });
+        payrollLoaded = true; payRerender();
+      }, function(){ payrollSyncStarted = false; payrollLoaded = true; payRerender(); });
+      db.collection('payslips').orderBy('periodStart','desc').limit(1500).onSnapshot(function(snap){
         payslipsList = []; snap.forEach(function(d){ payslipsList.push(Object.assign({id:d.id}, d.data())); });
         syncMpesaWagesToExpenses();
-        if(ui.section==='payroll') render();
+        payRerender();
       }, function(){});
     }
-    if(payslipSelfViewOn() && !myPayslipsSyncStarted){
+    if(canSeeMyPay() && !myPayslipsSyncStarted){
       myPayslipsSyncStarted = true;
       db.collection('payslips').where('uid','==',currentUser.uid).onSnapshot(function(snap){
         myPayslips = []; snap.forEach(function(d){ myPayslips.push(Object.assign({id:d.id}, d.data())); });
         myPayslips.sort(function(a,b){ return a.periodStart<b.periodStart?1:-1; });
-        if(ui.section==='settings') render();
-      }, function(){ myPayslipsSyncStarted = false; });
+        myPayLoaded = true; payRerender();
+      }, function(){ myPayslipsSyncStarted = false; myPayLoaded = true; payRerender(); });
+      db.collection('payrollEmployees').where('uid','==',currentUser.uid).limit(1).onSnapshot(function(snap){
+        myEmployee = null; snap.forEach(function(d){ myEmployee = Object.assign({id:d.id}, d.data()); });
+        mySalaryHistory = null; payRerender();
+      }, function(){});
+    }
+    if(!myNotifSyncStarted){
+      myNotifSyncStarted = true;
+      db.collection('notifications').where('uid','==',currentUser.uid).limit(100).onSnapshot(function(snap){
+        myNotifications = []; snap.forEach(function(d){ myNotifications.push(Object.assign({id:d.id}, d.data())); });
+        myNotifications.sort(function(a,b){ return (b.atMs||0)-(a.atMs||0); });
+        payRerender();
+      }, function(){ myNotifSyncStarted = false; });
     }
   }
+  function unreadPayNotices(){ return myNotifications.filter(function(n){ return !n.read && n.link==='mypay'; }).length; }
+  function markNoticesRead(filter){
+    myNotifications.filter(function(n){ return !n.read && filter(n); }).forEach(function(n){
+      n.read = true; db.collection('notifications').doc(n.id).update({read:true}).catch(function(){});
+    });
+  }
+
+  // ---- Status --------------------------------------------------------------
   function payslipRemaining(p){ return Math.max(0, (p.net||0) - (p.paidAmount||0)); }
+  function payslipSending(p){ return !!(p.pendingPayout && Date.now() - (p.pendingPayout.atMs||0) < 15*60*1000); }
+  function payApproval(p){ return p.approval ? p.approval.state : 'approved'; }
+  function payslipApproved(p){ return payApproval(p)==='approved'; }
   function payslipStatus(p){
-    if(p.status==='paid' || payslipRemaining(p)===0) return 'paid';
+    if(p.status==='paid' || ((p.net||0)>0 && payslipRemaining(p)===0)) return 'paid';
+    if(payslipSending(p)) return 'processing';
+    if(p.payoutError) return 'failed';
     if(p.dueDate && p.dueDate < todayISO()) return 'overdue';
     return p.paidAmount>0 ? 'partial' : 'pending';
   }
-  function payslipSending(p){ return !!(p.pendingPayout && Date.now() - (p.pendingPayout.atMs||0) < 15*60*1000); }
   function payslipPill(p){
-    var st = payslipStatus(p);
-    if(st!=='paid' && payslipSending(p)) return cattlePill('orange','Sending by M-Pesa…');
-    return ({ paid:cattlePill('green','Paid'), overdue:cattlePill('red','Overdue'), partial:cattlePill('orange','Part-paid'), pending:cattlePill('blue','Pending') })[st];
+    var ap = payApproval(p), st = payslipStatus(p);
+    if(st!=='paid' && ap==='draft') return cattlePill('purple','Draft');
+    if(st!=='paid' && ap==='submitted') return cattlePill('orange','Awaiting approval');
+    return ({ paid:cattlePill('green','Paid'), processing:cattlePill('teal','Sending by M-Pesa…'), failed:cattlePill('red','Payment failed'),
+      overdue:cattlePill('red','Overdue'), partial:cattlePill('orange','Part-paid'), pending:cattlePill('blue','Ready to pay') })[st];
   }
+  // What the employee sees: 🟢 Paid · 🟡 Pending · 🔴 Failed · ⚪ Processing
+  function payEmpStatus(p){
+    var st = payslipStatus(p);
+    if(st==='paid') return {k:'paid', e:'🟢', t:'Paid', tone:'green'};
+    if(st==='processing') return {k:'processing', e:'⚪', t:'Processing', tone:'teal'};
+    if(st==='failed') return {k:'failed', e:'🔴', t:'Failed', tone:'red'};
+    return {k:'pending', e:'🟡', t: st==='partial' ? 'Part-paid' : 'Pending', tone:'orange'};
+  }
+  function payEmpPill(p){ var s = payEmpStatus(p); return '<span class="cattle-pill tone-'+s.tone+'">'+s.e+' '+esc(s.t)+'</span>'; }
   function payPeriodLabel(p){
     if(p.payFrequency==='monthly') return fmtDate(parseISO(p.periodStart), {month:'long', year:'numeric'});
     if(p.payFrequency==='daily') return dShort(p.periodStart)+(p.daysWorked && p.daysWorked>1 ? ' · '+p.daysWorked+' days' : '');
-    return dShort(p.periodStart)+' – '+dShort(p.periodEnd);
+    if(p.payFrequency==='contract') return 'Contract · '+dShort(p.periodStart);
+    return dShort(p.periodStart)+' – '+dShort(p.periodEnd)+(p.payFrequency==='hourly' && p.hoursWorked ? ' · '+p.hoursWorked+' h' : '');
   }
-  function payRateLabel(e){ return fmtMoney(e.rate||0)+' / '+({monthly:'month', weekly:'week', daily:'day'})[e.payFrequency||'monthly']; }
-  function payrollPaymentsIn(startISO, endISO){
+  function payRateLabel(e){ return fmtMoney(e.rate||0)+(e.payFrequency==='contract' ? ' per contract' : ' / '+(PAY_FREQ_UNIT[e.payFrequency||'monthly'])); }
+  function payPayDayLabel(e){
+    var f = e.payFrequency||'monthly';
+    if(f==='monthly') return 'Day '+(e.payDay||'last');
+    if(f==='weekly' || f==='hourly') return WEEKDAYS[e.payDay==null?5:Math.min(6,e.payDay)];
+    return f==='contract' ? 'On completion' : 'Each day worked';
+  }
+  function payNextPayday(e){
+    if(!e) return null;
+    var f = e.payFrequency||'monthly', t = parseISO(todayISO());
+    if(f==='monthly'){
+      for(var k=0;k<2;k++){
+        var y = t.getFullYear(), m = t.getMonth()+k, last = new Date(y, m+1, 0).getDate();
+        var d = new Date(y, m, Math.min(e.payDay||last, last));
+        if(toISO(d) >= todayISO()) return toISO(d);
+      }
+    }
+    if(f==='weekly' || f==='hourly'){
+      var want = e.payDay==null ? 5 : Math.min(6, e.payDay), dow = (t.getDay()+6)%7;
+      return toISO(addDays(t, (want-dow+7)%7));
+    }
+    return null;
+  }
+  function payrollPaymentsIn(startISO, endISO, list){
     var out = [];
-    payslipsList.forEach(function(p){ (p.payments||[]).forEach(function(x){ if(x.date>=startISO && x.date<=endISO) out.push(Object.assign({slip:p}, x)); }); });
+    (list||payslipsList).forEach(function(p){ (p.payments||[]).forEach(function(x){ if(x.date>=startISO && x.date<=endISO) out.push(Object.assign({slip:p}, x)); }); });
     return out;
   }
+  function payMonthEnd(ym){ var d = parseISO(ym+'-01'); return toISO(new Date(d.getFullYear(), d.getMonth()+1, 0)); }
+  function payMonthLabel(ym, long){ return fmtDate(parseISO(ym+'-01'), {month: long===false ? 'short' : 'long', year:'numeric'}); }
+  function payShiftMonth(ym, n){ var d = parseISO(ym+'-01'); return toISO(new Date(d.getFullYear(), d.getMonth()+n, 1)).slice(0,7); }
+
+  // ---- Admin: Salaries & Payroll page -----------------------------------------
   function payrollPanel(){
-    if(!canManagePayrollUI()) return '<div class="empty">'+ICONS.empty+'<div>Payroll is private. Only the farm owner, or someone the owner allows, can open it.</div></div>';
+    if(!canManagePayrollUI()) return '<div class="empty">'+ICONS.empty+'<div>Payroll is private. Only the farm owner, or someone the owner allows, can open it.'+(canSeeMyPay()?' Your own payslips are in <a href="#" data-action="nav:mypay">Salary &amp; Benefits</a>.':'')+'</div></div>';
     ensurePayrollSync();
     if(!payrollLoaded) return '<div class="card"><div class="hint">Loading payroll…</div></div>';
-    var today = todayISO(), m0 = today.slice(0,7)+'-01', mEnd = toISO(new Date(parseISO(m0).getFullYear(), parseISO(m0).getMonth()+1, 0)), y0 = today.slice(0,4)+'-01-01';
+    if(isAdmin()) markNoticesRead(function(n){ return n.kind==='payroll-approval'; });
+    return payrollOverviewHtml()+payrollSlipsCardHtml()+payrollEmployeesCardHtml()+payrollReportsCardHtml()+payrollSettingsCardHtml();
+  }
+  function payrollOverviewHtml(){
+    var today = todayISO(), ym = today.slice(0,7), m0 = ym+'-01', mEnd = payMonthEnd(ym), y0 = today.slice(0,4)+'-01-01';
     var monthSlips = payslipsList.filter(function(p){ return p.dueDate>=m0 && p.dueDate<=mEnd; });
     var monthPayroll = monthSlips.reduce(function(a,p){ return a+(p.net||0); }, 0);
-    var paidMonth = payrollPaymentsIn(m0, mEnd);
-    var paidMonthTotal = paidMonth.reduce(function(a,x){ return a+(x.amount||0); }, 0);
-    var paidPeople = {}; paidMonth.forEach(function(x){ paidPeople[x.slip.employeeId] = 1; });
+    var monthDeduct = monthSlips.reduce(function(a,p){ return a+(p.deductionsTotal||0); }, 0);
+    var paidMonth = payrollPaymentsIn(m0, mEnd), paidMonthTotal = paidMonth.reduce(function(a,x){ return a+(x.amount||0); }, 0);
+    var ytd = payrollPaymentsIn(y0, today).reduce(function(a,x){ return a+(x.amount||0); }, 0);
     var unpaid = payslipsList.filter(function(p){ return payslipStatus(p)!=='paid'; });
     var outstanding = unpaid.reduce(function(a,p){ return a+payslipRemaining(p); }, 0);
-    var overdue = unpaid.filter(function(p){ return payslipStatus(p)==='overdue'; });
-    var ytd = payrollPaymentsIn(y0, today).reduce(function(a,x){ return a+(x.amount||0); }, 0);
+    var overdue = unpaid.filter(function(p){ return payslipStatus(p)==='overdue' || payslipStatus(p)==='failed'; });
     var activeEmps = payrollEmployees.filter(function(e){ return e.active!==false; });
-    var tiles = '<div class="fp-tiles pay-tiles">'+
-      statTile('This month\'s payroll', fmtMoney(monthPayroll), '<div class="hint">'+monthSlips.length+' payslip'+(monthSlips.length===1?'':'s')+' due in '+fmtDate(parseISO(m0),{month:'long'})+'</div>', 'green')+
-      statTile('Paid this month', fmtMoney(paidMonthTotal), '<div class="hint">'+Object.keys(paidPeople).length+' of '+activeEmps.length+' employee'+(activeEmps.length===1?'':'s')+' paid</div>', 'blue')+
-      '<div class="stat-tile'+(overdue.length?' fp-warn':'')+'"><div class="stat-label">Outstanding</div><div class="stat-value num">'+fmtMoney(outstanding)+'</div><div class="hint">'+unpaid.length+' unpaid'+(overdue.length?' · '+overdue.length+' overdue':'')+'</div></div>'+
-      statTile('Salaries paid in '+today.slice(0,4), fmtMoney(ytd), '<div class="hint">Total salary spend this year</div>', 'orange')+
+    var depts = {}; activeEmps.forEach(function(e){ if(e.department) depts[e.department] = 1; });
+    var next = unpaid.filter(function(p){ return p.dueDate>=today; }).sort(function(a,b){ return a.dueDate<b.dueDate?-1:1; })[0];
+    var nextAmt = next ? unpaid.filter(function(p){ return p.dueDate===next.dueDate; }).reduce(function(a,p){ return a+payslipRemaining(p); }, 0) : 0;
+    var tiles = '<div class="fp-tiles pay-tiles pay-tiles-6">'+
+      statTile('Monthly payroll', fmtMoney(monthPayroll), '<div class="hint">'+monthSlips.length+' payslip'+(monthSlips.length===1?'':'s')+' · '+fmtDate(parseISO(m0),{month:'long'})+'</div>', 'green')+
+      statTile('Salaries paid', fmtMoney(paidMonthTotal), '<div class="hint">This month · '+fmtMoney(ytd)+' in '+today.slice(0,4)+'</div>', 'blue')+
+      '<div class="stat-tile'+(overdue.length?' fp-warn':'')+'"><div class="stat-label">Pending payments</div><div class="stat-value num">'+fmtMoney(outstanding)+'</div><div class="hint">'+unpaid.length+' unpaid'+(overdue.length?' · '+overdue.length+' overdue/failed':'')+'</div></div>'+
+      statTile('Employees', String(activeEmps.length), '<div class="hint">'+(Object.keys(depts).length ? Object.keys(depts).length+' department'+(Object.keys(depts).length===1?'':'s') : 'Active on the payroll')+'</div>', 'teal')+
+      statTile('Total deductions', fmtMoney(monthDeduct), '<div class="hint">This month · PAYE, NSSF, SHIF, levy &amp; advances</div>', 'orange')+
+      statTile('Upcoming', next ? dShort(next.dueDate) : '—', '<div class="hint">'+(next ? fmtMoney(nextAmt)+' due' : 'Nothing scheduled')+'</div>', 'purple')+
     '</div>';
-    // Upcoming & overdue
+    // Approvals
+    var waiting = payslipsList.filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; });
+    var drafts = waiting.filter(function(p){ return payApproval(p)==='draft'; }), submitted = waiting.filter(function(p){ return payApproval(p)==='submitted'; });
+    var approvals = '';
+    if(waiting.length){
+      var tot = waiting.reduce(function(a,p){ return a+(p.net||0); }, 0);
+      approvals = '<div class="banner pay-approve-banner" style="margin-top:14px"><div style="flex:1"><strong>'+(isAdmin() ? '🧾 '+waiting.length+' payslip'+(waiting.length===1?'':'s')+' waiting for your approval' : '🧾 '+drafts.length+' draft'+(drafts.length===1?'':'s')+' · '+submitted.length+' with the owner for approval')+'</strong>'+
+        '<div class="hint">'+fmtMoney(tot)+' in total. Check the figures on the Payslips tab'+(isAdmin()?', then approve — nothing can be paid until it is approved.':'; submit them when they are right.')+'</div></div>'+
+        (isAdmin() ? '<button class="btn sm primary" data-action="pay-approve-all" '+(readOnly?'disabled':'')+'>Approve all ('+waiting.length+')</button>'
+          : (drafts.length ? '<button class="btn sm primary" data-action="pay-submit-all" '+(readOnly?'disabled':'')+'>Submit for approval ('+drafts.length+')</button>' : ''))+
+      '</div>';
+    }
+    // 12-month trend (no .card-title on purpose: stays on the Overview tab)
+    var labels = [], due = [], paid = [], rows = [];
+    for(var i=11;i>=0;i--){
+      var k = payShiftMonth(ym, -i), s = k+'-01', e = payMonthEnd(k);
+      var d1 = payslipsList.filter(function(p){ return p.dueDate>=s && p.dueDate<=e; }).reduce(function(a,p){ return a+(p.net||0); }, 0);
+      var p1 = payrollPaymentsIn(s, e).reduce(function(a,x){ return a+(x.amount||0); }, 0);
+      labels.push(MONTHS_SHORT[parseISO(s).getMonth()]); due.push(d1); paid.push(p1);
+    }
+    var chart = '<div class="card" style="margin-top:14px"><div class="pay-sub-head"><strong>Payroll &amp; payments — last 12 months</strong>'+
+        '<div class="chart-legend"><span><i style="background:var(--chart-1)"></i>Payroll (net due)</span><span><i style="background:var(--chart-3)"></i>Paid</span></div></div>'+
+      (due.some(Boolean)||paid.some(Boolean) ? barChartSVG(labels, [{label:'Payroll', color:'var(--chart-1)', values:due},{label:'Paid', color:'var(--chart-3)', values:paid}], fmtMoney)
+        : '<div class="hint">The chart fills in as you prepare and pay payslips.</div>')+
+      '<p class="hint" style="margin-top:6px">Tap a month to see the figures. Full tables are on the Reports tab.</p></div>';
     var soon = unpaid.filter(function(p){ return p.dueDate <= toISO(addDays(new Date(), 14)); }).sort(function(a,b){ return a.dueDate<b.dueDate?-1:1; });
-    // No .card-title on purpose: keeps this list on the Overview tab with the
-    // totals instead of becoming a tab of its own.
     var upcoming = '<div class="card" style="margin-top:14px"><div class="pay-sub-head"><strong>Upcoming salary payments</strong><span class="hint">Overdue and due in the next 14 days</span></div>'+
       (soon.length ? '<ul class="fp-reminders">'+soon.slice(0,12).map(function(p){
         return '<li><span class="fp-date">'+dShort(p.dueDate)+'</span><span style="flex:1"><strong>'+esc(p.name)+'</strong> — '+fmtMoney(payslipRemaining(p))+' · '+esc(payPeriodLabel(p))+'</span>'+payslipPill(p)+
-          (payslipSending(p) ? '' : ' <button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>')+'</li>';
+          (payslipApproved(p) && !payslipSending(p) ? ' <button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>' : '')+'</li>';
       }).join('')+'</ul>' : '<div class="hint">Nothing due in the next two weeks.'+(activeEmps.length && !payslipsList.length ? ' Tap <strong>Prepare payslips</strong> on the Payslips tab to start this period.' : '')+'</div>')+
     '</div>';
-    // Payslips
-    var months = {}; payslipsList.forEach(function(p){ months[p.dueDate.slice(0,7)] = 1; }); months[today.slice(0,7)] = 1;
-    var monthKeys = Object.keys(months).sort().reverse();
-    var selMonth = ui.payrollMonth && months[ui.payrollMonth] ? ui.payrollMonth : today.slice(0,7);
-    var list = payslipsList.filter(function(p){ return p.dueDate.slice(0,7)===selMonth; }).sort(function(a,b){ return (a.name||'').localeCompare(b.name||'') || (a.periodStart<b.periodStart?-1:1); });
-    var pg = paginate('payslips-'+selMonth, list);
+    return tiles+approvals+chart+upcoming;
+  }
+  function payFilters(){
+    var f = ui.payF = ui.payF || {};
+    if(f.year==null) f.year = todayISO().slice(0,4);
+    if(f.month==null) f.month = todayISO().slice(5,7);
+    return f;
+  }
+  function payFilteredSlips(){
+    var f = payFilters();
+    return payslipsList.filter(function(p){
+      var d = p.dueDate||p.periodStart||'';
+      if(f.year && d.slice(0,4)!==f.year) return false;
+      if(f.month && d.slice(5,7)!==f.month) return false;
+      if(f.emp && p.employeeId!==f.emp) return false;
+      if(f.dept && (p.department||'')!==f.dept) return false;
+      if(f.method && (p.paidAmount>0 ? p.method : '')!==f.method) return false;
+      if(f.status){
+        var st = payslipStatus(p), ap = payApproval(p);
+        if(f.status==='approval' ? !(ap!=='approved' && st!=='paid') : f.status==='unpaid' ? (st==='paid' || ap!=='approved') : st!==f.status) return false;
+      }
+      return true;
+    }).sort(function(a,b){ return (b.dueDate||'').localeCompare(a.dueDate||'') || (a.name||'').localeCompare(b.name||''); });
+  }
+  function paySel(key, val, opts, allLabel){
+    return '<select class="field" data-change="pay-filter:'+key+'" aria-label="'+esc(allLabel)+'">'+(allLabel ? '<option value="">'+esc(allLabel)+'</option>' : '')+
+      opts.map(function(o){ return '<option value="'+esc(o[0])+'" '+(String(val||'')===String(o[0])?'selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>';
+  }
+  function payrollSlipsCardHtml(){
+    var f = payFilters(), today = todayISO();
+    var years = {}; years[today.slice(0,4)] = 1; payslipsList.forEach(function(p){ years[(p.dueDate||'').slice(0,4)] = 1; });
+    var depts = {}; payrollEmployees.forEach(function(e){ if(e.department) depts[e.department] = 1; });
+    var filters = '<div class="pay-filters">'+
+      paySel('emp', f.emp, payrollEmployees.map(function(e){ return [e.id, e.name]; }), 'All employees')+
+      paySel('dept', f.dept, Object.keys(depts).sort().map(function(d){ return [d,d]; }), 'All departments')+
+      paySel('status', f.status, [['approval','Draft / awaiting approval'],['unpaid','Ready to pay'],['overdue','Overdue'],['partial','Part-paid'],['processing','Sending by M-Pesa'],['failed','Payment failed'],['paid','Paid']], 'Any status')+
+      paySel('month', f.month, MONTHS_SHORT.map(function(m,i){ return [pad2(i+1), m]; }), 'All months')+
+      paySel('year', f.year, Object.keys(years).filter(Boolean).sort().reverse().map(function(y){ return [y,y]; }), 'All years')+
+      paySel('method', f.method, Object.keys(PAY_METHOD_LABEL).map(function(m){ return [m, PAY_METHOD_LABEL[m]]; }), 'Any method')+
+      (f.emp||f.dept||f.status||f.method||f.month!==today.slice(5,7)||f.year!==today.slice(0,4) ? '<button class="btn sm ghost" data-action="pay-filter-reset">Reset</button>' : '')+
+    '</div>';
+    var list = payFilteredSlips();
+    var tot = list.reduce(function(a,p){ return a+(p.net||0); }, 0), totPaid = list.reduce(function(a,p){ return a+(p.paidAmount||0); }, 0);
+    var drafts = list.filter(function(p){ return payApproval(p)==='draft' && payslipStatus(p)!=='paid'; });
+    var toApprove = list.filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; });
+    var pg = paginate('payslips-list', list);
+    var activeEmps = payrollEmployees.filter(function(e){ return e.active!==false; });
     var rows = pg.items.map(function(p){
-      var st = payslipStatus(p);
-      return '<tr><td><strong>'+esc(p.name)+'</strong><div class="hint">'+esc(p.jobTitle||PAY_FREQ_LABEL[p.payFrequency]||'')+'</div></td>'+
-        '<td>'+esc(payPeriodLabel(p))+'</td><td class="num"><strong>'+fmtMoney(p.net||0)+'</strong>'+(p.paidAmount && st!=='paid' ? '<div class="hint">'+fmtMoney(p.paidAmount)+' paid</div>' : '')+'</td>'+
-        '<td>'+dShort(p.dueDate)+'</td><td>'+payslipPill(p)+(st==='paid' && p.reference ? '<div class="hint">'+esc(PAY_METHOD_LABEL[p.method]||'')+' · '+esc(p.reference)+'</div>' : '')+
-          (p.payoutError && st!=='paid' ? '<div class="hint" style="color:var(--bad)">'+esc(p.payoutError)+'</div>' : '')+'</td>'+
+      var st = payslipStatus(p), ap = payApproval(p), canEdit = !(p.paidAmount>0) && !payslipSending(p);
+      var es = p.emailStatus;
+      return '<tr><td><strong>'+esc(p.name)+'</strong><div class="hint">'+esc([p.employeeNo, p.department||p.jobTitle].filter(Boolean).join(' · ') || PAY_FREQ_LABEL[p.payFrequency]||'')+'</div></td>'+
+        '<td>'+esc(payPeriodLabel(p))+'<div class="hint">Due '+dShort(p.dueDate)+'</div></td>'+
+        '<td class="num"><strong>'+fmtMoney(p.net||0)+'</strong>'+(p.paidAmount && st!=='paid' ? '<div class="hint">'+fmtMoney(p.paidAmount)+' paid</div>' : '')+'</td>'+
+        '<td>'+payslipPill(p)+(st==='paid' ? '<div class="hint">'+esc(PAY_METHOD_LABEL[p.method]||'')+(p.reference?' · '+esc(p.reference):'')+'</div>' : '')+
+          (p.payoutError && st!=='paid' ? '<div class="hint" style="color:var(--bad)">'+esc(p.payoutError)+'</div>' : '')+
+          (st==='paid' && es ? '<div class="hint">'+(es.status==='sent' ? '✉️ Payslip emailed' : es.status==='skipped' ? '✉️ Not emailed — no address' : '<span style="color:var(--bad)">✉️ Email failed</span>')+'</div>' : '')+'</td>'+
         '<td><div class="row-actions">'+
-          (st!=='paid' && !payslipSending(p) ? '<button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>' : '')+
-          '<button class="btn sm" data-action="payslip-pdf:'+p.id+'">Payslip</button>'+
-          (!(p.paidAmount>0) && !payslipSending(p) ? '<button class="icon-btn" data-action="open-payslip:'+p.id+'" title="Edit" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
+          (ap==='draft' && st!=='paid' && !isAdmin() ? '<button class="btn sm" data-action="pay-submit:'+p.id+'" '+(readOnly?'disabled':'')+'>Submit</button>' : '')+
+          (ap!=='approved' && st!=='paid' && isAdmin() ? '<button class="btn sm primary" data-action="pay-approve:'+p.id+'" '+(readOnly?'disabled':'')+'>Approve</button>' : '')+
+          (ap==='approved' && st!=='paid' && !payslipSending(p) ? '<button class="btn sm primary" data-action="open-pay-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Pay</button>' : '')+
+          '<button class="btn sm" data-action="payslip-view:'+p.id+'">View</button>'+
+          '<button class="icon-btn" data-action="payslip-pdf:'+p.id+'" title="Download PDF">'+ICONS.download+'</button>'+
+          (st==='paid' && es && es.status!=='sent' ? '<button class="btn sm" data-action="pay-resend:'+p.id+'" '+(readOnly?'disabled':'')+'>Resend email</button>' : '')+
+          (canEdit ? '<button class="icon-btn" data-action="open-payslip:'+p.id+'" title="Correct" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
             '<button class="icon-btn" data-action="delete-payslip:'+p.id+'" title="Delete" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>' : '')+
           (p.paidAmount>0 && isAdmin() ? '<button class="btn sm" data-action="undo-salary:'+p.id+'" '+(readOnly?'disabled':'')+'>Undo payment</button>' : '')+
         '</div></td></tr>';
     }).join('');
-    var slipsCard = '<div class="card"><div class="card-title"><h3>Payslips</h3>'+
+    return '<div class="card"><div class="card-title"><h3>Payslips</h3>'+
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">'+
-          '<select class="field" data-change="payroll-month" style="width:auto">'+monthKeys.map(function(k){ return '<option value="'+k+'" '+(k===selMonth?'selected':'')+'>'+fmtDate(parseISO(k+'-01'),{month:'long', year:'numeric'})+'</option>'; }).join('')+'</select>'+
-          '<button class="btn sm" data-action="prepare-payslips" '+(readOnly||!activeEmps.length?'disabled':'')+' title="Unpaid payslips for this period for every monthly and weekly employee">Prepare payslips</button>'+
+          '<button class="btn sm" data-action="prepare-payslips" '+(readOnly||!activeEmps.length?'disabled':'')+' title="Draft payslips for this period for every monthly and weekly employee who doesn\'t have one">Prepare payslips</button>'+
           '<button class="btn sm primary" data-action="open-payslip" '+(readOnly||!activeEmps.length?'disabled':'')+'>'+ICONS.plus+'New payslip</button>'+
         '</div></div>'+
-      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Employee</th><th>Period</th><th class="num">Net pay</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
-        : '<div class="empty">'+ICONS.empty+'<div>'+(activeEmps.length ? 'No payslips for this month yet. <strong>Prepare payslips</strong> makes them for all monthly and weekly staff; use <strong>New payslip</strong> for casual (daily) work.' : 'Add your employees first on the Employees tab.')+'</div></div>')+'</div>'+
-      pagerHtml('payslips-'+selMonth, pg.pageCount, pg.page)+'</div>';
-    // Employees
+      filters+
+      '<div class="pay-bulk"><span class="hint">'+list.length+' payslip'+(list.length===1?'':'s')+' · net '+fmtMoney(tot)+' · paid '+fmtMoney(totPaid)+'</span>'+
+        (isAdmin() && toApprove.length ? '<button class="btn sm primary" data-action="pay-approve-shown" '+(readOnly?'disabled':'')+'>Approve these ('+toApprove.length+')</button>' : '')+
+        (!isAdmin() && drafts.length ? '<button class="btn sm primary" data-action="pay-submit-shown" '+(readOnly?'disabled':'')+'>Submit these for approval ('+drafts.length+')</button>' : '')+
+      '</div>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Employee</th><th>Period</th><th class="num">Net pay</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>'+(activeEmps.length ? 'No payslips match. <strong>Prepare payslips</strong> drafts them for all monthly and weekly staff; use <strong>New payslip</strong> for daily, hourly or contract work.' : 'Add your employees first on the Employees tab.')+'</div></div>')+'</div>'+
+      pagerHtml('payslips-list', pg.pageCount, pg.page)+
+      '<p class="hint" style="margin-top:10px">Steps: prepare → check and correct → '+(payNeedsApproval() ? 'submit → owner approves → ' : '')+'pay → the employee gets their payslip by email and in the app. A paid payslip can\'t be edited, so the record stays exactly as it was paid.</p></div>';
+  }
+  function payrollEmployeesCardHtml(){
     var empRows = payrollEmployees.map(function(e){
       var linked = e.uid ? teamUsers.find(function(u){ return u.uid===e.uid; }) : null;
-      return '<tr'+(e.active===false?' class="muted-row"':'')+'><td><strong>'+esc(e.name)+'</strong><div class="hint">'+esc([e.jobTitle, e.department].filter(Boolean).join(' · ') || '—')+'</div></td>'+
-        '<td>'+payRateLabel(e)+'</td>'+
-        '<td>'+(e.payFrequency==='monthly' ? 'Day '+(e.payDay||'last') : e.payFrequency==='weekly' ? WEEKDAYS[e.payDay==null?5:e.payDay] : 'Each day worked')+'</td>'+
+      return '<tr'+(e.active===false?' class="muted-row"':'')+'><td class="pay-id">'+esc(e.employeeNo||'—')+'</td>'+
+        '<td><strong>'+esc(e.name)+'</strong><div class="hint">'+esc([e.jobTitle, e.department].filter(Boolean).join(' · ') || '—')+'</div></td>'+
+        '<td>'+payRateLabel(e)+'<div class="hint">'+(e.statutory ? 'Statutory: automatic' : 'Statutory: entered by hand')+'</div></td>'+
+        '<td>'+payPayDayLabel(e)+'</td>'+
         '<td>'+esc(PAY_METHOD_LABEL[e.method]||'—')+'</td>'+
-        '<td>'+(linked ? cattlePill('teal','On the app') : '<span class="hint">—</span>')+(e.active===false ? ' '+cattlePill('red','Left') : '')+'</td>'+
-        '<td><div class="row-actions"><button class="icon-btn" data-action="open-pay-employee:'+e.id+'" title="Edit" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button></div></td></tr>';
+        '<td>'+(linked ? cattlePill('teal','On the app') : '<span class="hint">—</span>')+(e.email ? '<div class="hint">✉️ '+esc(e.email)+'</div>' : '')+(e.active===false ? ' '+cattlePill('red','Left') : '')+'</td>'+
+        '<td><div class="row-actions"><button class="btn sm" data-action="pay-history:'+e.id+'">Salary history</button><button class="icon-btn" data-action="open-pay-employee:'+e.id+'" title="Edit" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button></div></td></tr>';
     }).join('');
-    var empCard = '<div class="card"><div class="card-title"><h3>Employees</h3><button class="btn sm primary" data-action="open-pay-employee" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'Add employee</button></div>'+
-      '<div class="table-wrap">'+(empRows ? '<table><thead><tr><th>Employee</th><th>Pay</th><th>Pay day</th><th>Paid by</th><th>Team account</th><th></th></tr></thead><tbody>'+empRows+'</tbody></table>'
-        : '<div class="empty">'+ICONS.empty+'<div>No employees on the payroll yet.</div></div>')+'</div></div>';
-    // Reports
-    var rMonth = ui.payrollReportMonth || today.slice(0,7);
-    var rep = payrollMonthReport(rMonth);
-    var repRows = rep.rows.map(function(r){ return '<tr><td>'+esc(r.name)+'</td><td class="num">'+fmtMoney(r.gross)+'</td><td class="num">'+fmtMoney(r.deductions)+'</td><td class="num"><strong>'+fmtMoney(r.net)+'</strong></td><td class="num">'+fmtMoney(r.paid)+'</td></tr>'; }).join('');
-    var repCard = '<div class="card"><div class="card-title"><h3>Payroll reports</h3>'+
-        '<div style="display:flex; gap:8px; flex-wrap:wrap"><select class="field" data-change="payroll-report-month" style="width:auto">'+monthKeys.map(function(k){ return '<option value="'+k+'" '+(k===rMonth?'selected':'')+'>'+fmtDate(parseISO(k+'-01'),{month:'long', year:'numeric'})+'</option>'; }).join('')+'</select>'+
-        '<button class="btn sm" data-action="payroll-report-pdf:'+rMonth+'">PDF</button><button class="btn sm" data-action="payroll-report-csv:'+rMonth+'">Excel (CSV)</button></div></div>'+
-      '<div class="table-wrap">'+(repRows ? '<table><thead><tr><th>Employee</th><th class="num">Gross</th><th class="num">Deductions</th><th class="num">Net</th><th class="num">Paid</th></tr></thead><tbody>'+repRows+
-        '<tr class="fp-total"><td><strong>Total</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.gross)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.deductions)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.net)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.paid)+'</strong></td></tr></tbody></table>'
-        : '<div class="empty">'+ICONS.empty+'<div>No payslips due in this month.</div></div>')+'</div>'+
-      '<p class="hint" style="margin-top:10px">Statutory deductions (PAYE, NSSF, SHIF, Housing Levy) are the amounts you enter — the app doesn\'t calculate them. Check current rates with KRA, NSSF and SHA.</p></div>';
-    return tiles+upcoming+slipsCard+empCard+repCard;
+    return '<div class="card"><div class="card-title"><h3>Employees</h3><button class="btn sm primary" data-action="open-pay-employee" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'Add employee</button></div>'+
+      '<div class="table-wrap">'+(empRows ? '<table><thead><tr><th>ID</th><th>Employee</th><th>Pay</th><th>Pay day</th><th>Paid by</th><th>App &amp; email</th><th></th></tr></thead><tbody>'+empRows+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>No employees on the payroll yet.</div></div>')+'</div>'+
+      '<p class="hint" style="margin-top:10px">Every pay change is kept in the employee\'s salary history, with the date it applies from and who made it. Payslips already made keep the old figures.</p></div>';
   }
-  function payrollMonthReport(month){
-    var by = {}, tot = {gross:0, deductions:0, net:0, paid:0};
-    payslipsList.filter(function(p){ return p.dueDate.slice(0,7)===month; }).forEach(function(p){
-      var r = by[p.employeeId] = by[p.employeeId] || {name:p.name, jobTitle:p.jobTitle, gross:0, deductions:0, net:0, paid:0, slips:0};
-      r.gross += p.gross||0; r.deductions += p.deductionsTotal||0; r.net += p.net||0; r.paid += p.paidAmount||0; r.slips++;
-      tot.gross += p.gross||0; tot.deductions += p.deductionsTotal||0; tot.net += p.net||0; tot.paid += p.paidAmount||0;
-    });
-    var rows = Object.keys(by).map(function(k){ return by[k]; }).sort(function(a,b){ return a.name.localeCompare(b.name); });
-    return {rows:rows, tot:tot};
+
+  // ---- Reports -------------------------------------------------------------
+  var PAY_REPORTS = [['monthly','Monthly payroll summary'],['annual','Annual payroll summary'],['outstanding','Outstanding salaries'],['methods','Payment methods'],['breakdown','Allowances & deductions'],['compare','Compare periods']];
+  function payrollReportData(type, month, year){
+    var slipsIn = function(ym){ var s = ym+'-01', e = payMonthEnd(ym); return payslipsList.filter(function(p){ return p.dueDate>=s && p.dueDate<=e; }); };
+    var sum = function(list, f){ return list.reduce(function(a,p){ return a+(Number(f(p))||0); }, 0); };
+    var M = function(h, w){ return {h:h, align:'right', money:true, w:w}; };
+    if(type==='monthly'){
+      var by = {}; slipsIn(month).forEach(function(p){
+        var r = by[p.employeeId] = by[p.employeeId] || {no:p.employeeNo||'', name:p.name, dept:p.department||'', gross:0, ded:0, net:0, paid:0};
+        r.gross += p.gross||0; r.ded += p.deductionsTotal||0; r.net += p.net||0; r.paid += p.paidAmount||0; });
+      var rows = Object.keys(by).map(function(k){ var r = by[k]; return [r.no, r.name, r.dept, r.gross, r.ded, r.net, r.paid, r.net-r.paid]; }).sort(function(a,b){ return a[1].localeCompare(b[1]); });
+      return { title:'Monthly payroll summary', sub:payMonthLabel(month), cols:[{h:'ID',w:20},{h:'Employee',w:40},{h:'Department',w:26},M('Gross',20),M('Deductions',20),M('Net',20),M('Paid',20),M('Balance',16)],
+        rows:rows, total:['', 'Total', '', sum(rows,function(r){return r[3];}), sum(rows,function(r){return r[4];}), sum(rows,function(r){return r[5];}), sum(rows,function(r){return r[6];}), sum(rows,function(r){return r[7];})] };
+    }
+    if(type==='annual'){
+      var rows2 = [];
+      for(var m=1;m<=12;m++){
+        var ym = year+'-'+pad2(m), l = slipsIn(ym);
+        var paidIn = payrollPaymentsIn(ym+'-01', payMonthEnd(ym)).reduce(function(a,x){ return a+(x.amount||0); }, 0);
+        rows2.push([payMonthLabel(ym), l.length, sum(l,function(p){return p.gross;}), sum(l,function(p){return p.deductionsTotal;}), sum(l,function(p){return p.net;}), paidIn]);
+      }
+      return { title:'Annual payroll summary', sub:String(year), cols:[{h:'Month',w:40},{h:'Payslips',align:'right',w:22},M('Gross',30),M('Deductions',30),M('Net payroll',30),M('Paid out',30)],
+        rows:rows2, total:['Total '+year, sum(rows2,function(r){return r[1];}), sum(rows2,function(r){return r[2];}), sum(rows2,function(r){return r[3];}), sum(rows2,function(r){return r[4];}), sum(rows2,function(r){return r[5];})] };
+    }
+    if(type==='outstanding'){
+      var un = payslipsList.filter(function(p){ return payslipStatus(p)!=='paid'; }).sort(function(a,b){ return a.dueDate<b.dueDate?-1:1; });
+      var rows3 = un.map(function(p){ var s = payslipStatus(p); return [p.name, payPeriodLabel(p), p.dueDate, payApproval(p)==='approved' ? ({overdue:'Overdue', failed:'Payment failed', processing:'Sending', partial:'Part-paid', pending:'Ready to pay'})[s] : (payApproval(p)==='draft'?'Draft':'Awaiting approval'), p.net||0, p.paidAmount||0, payslipRemaining(p)]; });
+      return { title:'Outstanding salaries', sub:'As at '+fmtDate(new Date()), cols:[{h:'Employee',w:38},{h:'Period',w:34},{h:'Due',w:22},{h:'Status',w:28},M('Net',20),M('Paid',20),M('Owed',20)],
+        rows:rows3, total:['Total','','','', sum(rows3,function(r){return r[4];}), sum(rows3,function(r){return r[5];}), sum(rows3,function(r){return r[6];})] };
+    }
+    if(type==='methods'){
+      var pays = payrollPaymentsIn(year+'-01-01', year+'-12-31'), byM = {};
+      pays.forEach(function(x){ var k = x.method||'other'; var r = byM[k] = byM[k] || {n:0, amt:0, people:{}}; r.n++; r.amt += x.amount||0; r.people[x.slip.employeeId] = 1; });
+      var totAmt = pays.reduce(function(a,x){ return a+(x.amount||0); }, 0);
+      var rows4 = Object.keys(PAY_METHOD_LABEL).filter(function(k){ return byM[k]; }).map(function(k){ return [PAY_METHOD_LABEL[k], byM[k].n, Object.keys(byM[k].people).length, byM[k].amt, totAmt ? Math.round(byM[k].amt*100/totAmt)+'%' : '—']; });
+      return { title:'Payment methods summary', sub:String(year), cols:[{h:'Method',w:50},{h:'Payments',align:'right',w:30},{h:'Employees',align:'right',w:30},M('Amount',40),{h:'Share',align:'right',w:28}],
+        rows:rows4, total:['Total', pays.length, '', totAmt, totAmt?'100%':''] };
+    }
+    if(type==='breakdown'){
+      var l5 = slipsIn(month), rows5 = [];
+      rows5.push(['Earnings','Basic pay', sum(l5,function(p){return p.basic;})]);
+      PAY_ALLOW.forEach(function(a){ rows5.push(['Earnings', a[1], sum(l5,function(p){ return (p.allowances||{})[a[0]]; })]); });
+      rows5.push(['Earnings','Overtime', sum(l5,function(p){return p.overtimePay;})]); rows5.push(['Earnings','Bonus', sum(l5,function(p){return p.bonus;})]); rows5.push(['Earnings','Other earnings', sum(l5,function(p){return p.otherEarnings;})]);
+      PAY_DEDUCT.forEach(function(a){ rows5.push(['Deductions', a[1], sum(l5,function(p){ return (p.deductions||{})[a[0]]; })]); });
+      rows5 = rows5.filter(function(r){ return r[2]; });
+      return { title:'Allowances & deductions', sub:payMonthLabel(month)+' · '+l5.length+' payslip'+(l5.length===1?'':'s'), cols:[{h:'Type',w:40},{h:'Item',w:80},M('Amount',50)],
+        rows:rows5, total:['Gross / deductions / net', kes(sum(l5,function(p){return p.gross;}))+' / '+kes(sum(l5,function(p){return p.deductionsTotal;})), sum(l5,function(p){return p.net;})] };
+    }
+    if(type==='compare'){
+      var per = [month, payShiftMonth(month,-1), payShiftMonth(month,-12)];
+      var stats = per.map(function(ym){ var l = slipsIn(ym); var ppl = {}; l.forEach(function(p){ ppl[p.employeeId]=1; });
+        return [Object.keys(ppl).length, sum(l,function(p){return p.gross;}), sum(l,function(p){return p.deductionsTotal;}), sum(l,function(p){return p.net;}), payrollPaymentsIn(ym+'-01', payMonthEnd(ym)).reduce(function(a,x){ return a+(x.amount||0); }, 0)]; });
+      var chg = function(a, b){ return b ? (a>=b?'+':'')+Math.round((a-b)*100/b)+'%' : (a ? 'new' : '—'); };
+      var rows6 = ['Employees paid','Gross pay','Deductions','Net payroll','Paid out'].map(function(n, i){ return [n, stats[0][i], stats[1][i], stats[2][i], chg(stats[0][i], stats[1][i]), chg(stats[0][i], stats[2][i])]; });
+      var moneyRow = function(r){ return r; };
+      return { title:'Payroll comparison', sub:payMonthLabel(month)+' vs '+payMonthLabel(per[1])+' and '+payMonthLabel(per[2]),
+        cols:[{h:'Measure',w:36},{h:payMonthLabel(month,false),align:'right',money:true,w:28},{h:payMonthLabel(per[1],false),align:'right',money:true,w:28},{h:payMonthLabel(per[2],false),align:'right',money:true,w:28},{h:'vs last month',align:'right',w:26},{h:'vs last year',align:'right',w:26}],
+        rows:rows6.map(moneyRow), total:null, countRows:[0] };
+    }
+    return payrollReportData('monthly', month, year);
   }
+  function payCell(c, v, ri, rep){
+    if(c.money && typeof v==='number' && !(rep && rep.countRows && rep.countRows.indexOf(ri)!==-1)) return fmtMoney(v);
+    return esc(v==null?'':v);
+  }
+  function payrollReportsCardHtml(){
+    var today = todayISO(), type = ui.payRepType || 'monthly', month = ui.payRepMonth || today.slice(0,7), year = ui.payRepYear || today.slice(0,4);
+    var months = {}; months[today.slice(0,7)] = 1; payslipsList.forEach(function(p){ months[(p.dueDate||'').slice(0,7)] = 1; });
+    var years = {}; Object.keys(months).forEach(function(k){ years[k.slice(0,4)] = 1; });
+    var rep = payrollReportData(type, month, year);
+    var usesMonth = ['monthly','breakdown','compare'].indexOf(type)!==-1, usesYear = ['annual','methods'].indexOf(type)!==-1;
+    var body = rep.rows.map(function(r, ri){ return '<tr>'+rep.cols.map(function(c, i){ return '<td'+(c.align==='right'?' class="num"':'')+'>'+payCell(c, r[i], ri, rep)+'</td>'; }).join('')+'</tr>'; }).join('');
+    if(rep.total) body += '<tr class="fp-total">'+rep.cols.map(function(c, i){ return '<td'+(c.align==='right'?' class="num"':'')+'><strong>'+payCell(c, rep.total[i])+'</strong></td>'; }).join('')+'</tr>';
+    return '<div class="card"><div class="card-title"><h3>Reports</h3>'+
+        '<div style="display:flex; gap:8px; flex-wrap:wrap"><button class="btn sm" data-action="pay-report-pdf">PDF</button><button class="btn sm" data-action="pay-report-csv">Excel (CSV)</button><button class="btn sm" data-action="pay-statement-open">Employee statement</button></div></div>'+
+      '<div class="pay-filters">'+
+        '<select class="field" data-change="pay-rep:type">'+PAY_REPORTS.map(function(r){ return '<option value="'+r[0]+'" '+(r[0]===type?'selected':'')+'>'+esc(r[1])+'</option>'; }).join('')+'</select>'+
+        (usesMonth ? '<select class="field" data-change="pay-rep:month">'+Object.keys(months).filter(Boolean).sort().reverse().map(function(k){ return '<option value="'+k+'" '+(k===month?'selected':'')+'>'+payMonthLabel(k)+'</option>'; }).join('')+'</select>' : '')+
+        (usesYear ? '<select class="field" data-change="pay-rep:year">'+Object.keys(years).filter(Boolean).sort().reverse().map(function(y){ return '<option value="'+y+'" '+(y===year?'selected':'')+'>'+y+'</option>'; }).join('')+'</select>' : '')+
+      '</div>'+
+      '<div class="hint" style="margin:4px 0 8px">'+esc(rep.title)+' · '+esc(rep.sub)+'</div>'+
+      '<div class="table-wrap">'+(rep.rows.length ? '<table><thead><tr>'+rep.cols.map(function(c){ return '<th'+(c.align==='right'?' class="num"':'')+'>'+esc(c.h)+'</th>'; }).join('')+'</tr></thead><tbody>'+body+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>Nothing to show for this period.</div></div>')+'</div>'+
+      '<p class="hint" style="margin-top:10px">Months follow each payslip\'s pay date. "Paid out" counts money on the day it was paid.</p></div>';
+  }
+
+  // ---- Settings (statutory rates, approval, message) ----------------------------
+  function payrollSettingsCardHtml(){
+    var s = payStatRates(), ps = payrollSettings || {}, own = isAdmin() && !readOnly, dis = own ? '' : ' disabled';
+    var pct = function(v){ return Math.round((Number(v)||0)*10000)/100; };
+    var bands = (s.bands && s.bands.length ? s.bands : PAY_STAT_DEFAULT.bands).slice(0,6);
+    while(bands.length<6) bands = bands.concat([{w:'',r:''}]);
+    var inp = function(name, v, step, label, hint){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="number" min="0" step="'+(step||'1')+'" name="'+name+'" value="'+(v===''||v==null?'':v)+'"'+dis+'>'+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'; };
+    var ex = payStatutory(50000, 'monthly');
+    return '<div class="card"><div class="card-title"><h3>Settings</h3>'+(own?'':'<span class="hint">Only the farm owner can change these</span>')+'</div>'+
+      '<form data-form="pay-settings">'+
+        '<label class="perm-check"><input type="checkbox" name="requireApproval" value="1" '+(payNeedsApproval()?'checked':'')+dis+'> Payslips need the owner\'s <strong>approval</strong> before they can be paid</label>'+
+        '<h4 class="fp-sub">Statutory deductions (employee share)</h4>'+
+        '<div class="banner" style="margin-bottom:10px"><div>These are the rates published for 2026'+(s.asOf?' ('+esc(s.asOf)+')':'')+'. Rates change — <strong>check them with KRA, NSSF and SHA</strong> before each payroll year and update them here. They are worked out only for employees set to "automatic".</div></div>'+
+        '<div class="field-grid">'+
+          inp('nssfRate', pct(s.nssfRate), '0.01', 'NSSF rate (%)')+inp('nssfLEL', s.nssfLEL, '1', 'NSSF lower limit (KSh)')+inp('nssfUEL', s.nssfUEL, '1', 'NSSF upper limit (KSh)', 'Pensionable pay above this isn\'t charged')+
+          inp('shifRate', pct(s.shifRate), '0.01', 'SHIF rate (%)')+inp('shifMin', s.shifMin, '1', 'SHIF minimum (KSh a month)')+inp('housingRate', pct(s.housingRate), '0.01', 'Housing Levy (%)')+
+          inp('relief', s.relief, '1', 'Personal relief (KSh a month)')+
+          '<div class="field-row"><label>Rates checked / source</label><input class="field" type="text" name="asOf" maxlength="80" value="'+esc(s.asOf||'')+'"'+dis+' placeholder="e.g. Checked with KRA, Jan 2027"></div>'+
+        '</div>'+
+        '<div class="hint" style="margin:10px 0 6px"><strong>PAYE bands</strong> (monthly; lowest first — leave the width of the top band empty for "everything above")</div>'+
+        '<div class="pay-bands">'+bands.map(function(b, i){ return '<div><span class="hint">Band '+(i+1)+'</span><input class="field" type="number" min="0" step="1" name="bw'+i+'" value="'+(b.w||'')+'" placeholder="'+(b.r!==''&&!b.w?'Everything above':'Width KSh')+'"'+dis+'><input class="field" type="number" min="0" max="100" step="0.1" name="br'+i+'" value="'+(b.r===''?'':pct(b.r))+'" placeholder="%"'+dis+'></div>'; }).join('')+'</div>'+
+        '<p class="hint" style="margin-top:8px">Example with these rates, KSh 50,000 gross a month: NSSF '+kes(ex.nssf)+', SHIF '+kes(ex.shif)+', Housing Levy '+kes(ex.housing)+', PAYE '+kes(ex.paye)+' — net '+kes(50000-ex.nssf-ex.shif-ex.housing-ex.paye)+'. NSSF, SHIF and the levy are taken off before PAYE.</p>'+
+        '<h4 class="fp-sub">Payslips &amp; emails</h4><div class="field-grid">'+
+          '<div class="field-row" style="grid-column:1/-1"><label>Appreciation message</label><textarea class="field" name="appreciation" maxlength="300" rows="2"'+dis+'>'+esc(ps.appreciation||PAY_APPRECIATION)+'</textarea></div>'+
+          '<div class="field-row"><label>Farm email on payslips</label><input class="field" type="email" name="farmEmail" maxlength="120" value="'+esc(ps.farmEmail||'')+'"'+dis+'></div>'+
+          '<div class="field-row"><label>Farm phone</label><input class="field" type="text" name="farmPhone" maxlength="40" value="'+esc(ps.farmPhone||'0706 801820')+'"'+dis+'></div>'+
+          '<div class="field-row"><label>Location</label><input class="field" type="text" name="farmLocation" maxlength="80" value="'+esc(ps.farmLocation||'Marumbasi, Kericho County')+'"'+dis+'></div>'+
+        '</div>'+
+        (own ? '<div class="modal-foot" style="justify-content:flex-end"><button type="button" class="btn" data-action="pay-settings-defaults">Use 2026 defaults</button><button class="btn primary" type="submit">Save settings</button></div>' : '')+
+      '</form></div>';
+  }
+
+  // ---- Forms ------------------------------------------------------------------
   function payEmployeeFormHtml(id){
     var e = id ? payrollEmployees.find(function(x){ return x.id===id; }) : null;
-    e = e || {payFrequency:'monthly', method:'mpesa', allowances:{}, deductions:{}, active:true};
+    e = e || {payFrequency:'monthly', method:'mpesa', allowances:{}, deductions:{}, active:true, statutory:false};
     var used = {}; payrollEmployees.forEach(function(x){ if(x.uid && (!e.id || x.id!==e.id)) used[x.uid] = 1; });
     var teamOpts = '<option value="">Not on the app (e.g. casual worker)</option>'+teamUsers.filter(function(u){ return !used[u.uid] && u.role!=='administrator'; }).map(function(u){
       return '<option value="'+esc(u.uid)+'" '+(e.uid===u.uid?'selected':'')+'>'+esc((u.name||u.email||'')+' — '+roleLabel(u))+'</option>';
     }).join('');
     var money = function(name, v, label){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="number" min="0" step="1" name="'+name+'" value="'+(v||'')+'" placeholder="0"></div>'; };
-    return '<div class="modal-head"><h3>'+(e.id?'Edit employee':'Add employee')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    return '<div class="modal-head"><h3>'+(e.id?'Edit employee':'Add employee')+(e.employeeNo?' <span class="hint">'+esc(e.employeeNo)+'</span>':'')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="pay-employee"><input type="hidden" name="id" value="'+esc(e.id||'')+'">'+
       '<div class="field-grid">'+
         '<div class="field-row"><label>Name</label><input class="field" type="text" name="name" maxlength="60" value="'+esc(e.name||'')+'" required></div>'+
-        '<div class="field-row"><label>Team account</label><select class="field" name="uid">'+teamOpts+'</select></div>'+
+        '<div class="field-row"><label>Team account</label><select class="field" name="uid">'+teamOpts+'</select><div class="hint">Linked people see their own payslips in Salary &amp; Benefits.</div></div>'+
+        '<div class="field-row"><label>Email for payslips</label><input class="field" type="email" name="email" maxlength="120" value="'+esc(e.email||'')+'" placeholder="Uses their app email if empty"></div>'+
         '<div class="field-row"><label>Job title</label><input class="field" type="text" name="jobTitle" maxlength="60" value="'+esc(e.jobTitle||'')+'" placeholder="e.g. Poultry attendant"></div>'+
-        '<div class="field-row"><label>Department</label><input class="field" type="text" name="department" maxlength="60" value="'+esc(e.department||'')+'" placeholder="e.g. Poultry, Dairy"></div>'+
+        '<div class="field-row"><label>Department</label><input class="field" type="text" name="department" maxlength="60" value="'+esc(e.department||'')+'" placeholder="e.g. Poultry, Dairy" list="pay-depts"><datalist id="pay-depts">'+
+          Object.keys(payrollEmployees.reduce(function(a,x){ if(x.department) a[x.department]=1; return a; }, {})).map(function(d){ return '<option value="'+esc(d)+'">'; }).join('')+'</datalist></div>'+
       '</div>'+
       '<h4 class="fp-sub">Pay</h4><div class="field-grid">'+
-        '<div class="field-row"><label>Paid</label><select class="field" name="payFrequency">'+['monthly','weekly','daily'].map(function(f){ return '<option value="'+f+'" '+(e.payFrequency===f?'selected':'')+'>'+PAY_FREQ_LABEL[f]+'</option>'; }).join('')+'</select></div>'+
-        '<div class="field-row"><label>Basic pay (KSh per month / week / day)</label><input class="field" type="number" min="0" step="1" name="rate" value="'+(e.rate||'')+'" required></div>'+
-        '<div class="field-row"><label>Pay day</label><input class="field" type="number" min="1" max="31" name="payDay" value="'+(e.payDay!=null?e.payDay:'')+'" placeholder="Monthly: day 1–31 · Weekly: 0=Mon … 5=Sat"></div>'+
+        '<div class="field-row"><label>Paid</label><select class="field" name="payFrequency">'+['monthly','weekly','daily','hourly','contract'].map(function(f){ return '<option value="'+f+'" '+(e.payFrequency===f?'selected':'')+'>'+PAY_FREQ_LABEL[f]+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Basic pay (KSh per month / week / day / hour, or contract sum)</label><input class="field" type="number" min="0" step="1" name="rate" value="'+(e.rate||'')+'" required></div>'+
+        '<div class="field-row"><label>Pay day</label><input class="field" type="number" min="0" max="31" name="payDay" value="'+(e.payDay!=null?e.payDay:'')+'" placeholder="Monthly: day 1–31 · Weekly/hourly: 0=Mon … 5=Sat"></div>'+
         money('overtimeRate', e.overtimeRate, 'Overtime (KSh per hour)')+
       '</div>'+
+      '<label class="perm-check" style="margin-top:8px"><input type="checkbox" name="statutory" value="1" '+(e.statutory?'checked':'')+'> Work out <strong>PAYE, NSSF, SHIF and Housing Levy automatically</strong> (rates in Payroll → Settings)</label>'+
       '<h4 class="fp-sub">Regular allowances</h4><div class="field-grid">'+PAY_ALLOW.map(function(a){ return money('al_'+a[0], (e.allowances||{})[a[0]], a[1]); }).join('')+'</div>'+
-      '<h4 class="fp-sub">Regular deductions</h4><div class="field-grid">'+PAY_DEDUCT.map(function(a){ return money('de_'+a[0], (e.deductions||{})[a[0]], a[1]); }).join('')+'</div>'+
-      '<p class="hint">Enter statutory deductions yourself — check current PAYE, NSSF, SHIF and Housing Levy rates with KRA, NSSF and SHA.</p>'+
+      '<h4 class="fp-sub">Regular deductions</h4><div class="field-grid">'+PAY_DEDUCT.map(function(a){ return money('de_'+a[0], (e.deductions||{})[a[0]], a[1]+(PAY_STAT_KEYS.indexOf(a[0])!==-1?' (if not automatic)':'')); }).join('')+'</div>'+
       '<h4 class="fp-sub">Payment</h4><div class="field-grid">'+
         '<div class="field-row"><label>Usually paid by</label><select class="field" name="method">'+Object.keys(PAY_METHOD_LABEL).map(function(m){ return '<option value="'+m+'" '+(e.method===m?'selected':'')+'>'+PAY_METHOD_LABEL[m]+'</option>'; }).join('')+'</select></div>'+
         '<div class="field-row"><label>Pay to (M-Pesa number / account)</label><input class="field" type="text" name="payTo" maxlength="60" value="'+esc(e.payTo||'')+'"></div>'+
         '<div class="field-row"><label>Started</label><input class="field" type="date" name="startDate" value="'+esc(e.startDate||'')+'"></div>'+
         '<div class="field-row"><label>Status</label><select class="field" name="active"><option value="1" '+(e.active!==false?'selected':'')+'>Working here</option><option value="0" '+(e.active===false?'selected':'')+'>Has left</option></select></div>'+
       '</div>'+
+      (e.id ? '<h4 class="fp-sub">If you changed the pay</h4><div class="field-grid">'+
+        '<div class="field-row"><label>Applies from</label><input class="field" type="date" name="effectiveDate" value="'+todayISO()+'"></div>'+
+        '<div class="field-row"><label>Reason</label><input class="field" type="text" name="changeReason" maxlength="120" placeholder="e.g. Annual increment, promotion"></div>'+
+      '</div><p class="hint">Saved in the salary history with your name. Payslips already made keep their figures.</p>' : '')+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
     '</form>';
   }
@@ -9057,21 +9371,27 @@
     var p = id ? payslipsList.find(function(x){ return x.id===id; }) : null;
     var emps = payrollEmployees.filter(function(e){ return e.active!==false || (p && e.id===p.employeeId); });
     var e0 = p ? payrollEmployees.find(function(e){ return e.id===p.employeeId; }) : emps[0];
-    var src = p || (e0 ? {basic:e0.rate, allowances:e0.allowances, deductions:e0.deductions, overtimeRate:e0.overtimeRate, daysWorked:1} : {});
+    var freq = p ? p.payFrequency : (e0 && e0.payFrequency) || 'monthly';
+    var src = p || (e0 ? {basic:e0.rate, allowances:e0.allowances, deductions:e0.deductions, overtimeRate:e0.overtimeRate, daysWorked:1, autoStatutory:!!e0.statutory} : {});
     var money = function(name, v, label){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="number" min="0" step="1" name="'+name+'" value="'+(v||'')+'" placeholder="0"></div>'; };
-    return '<div class="modal-head"><h3>'+(p?'Edit payslip':'New payslip')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    return '<div class="modal-head"><h3>'+(p?'Correct payslip':'New payslip')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    (p && payApproval(p)!=='draft' ? '<div class="banner" style="margin-bottom:10px"><div>Saving a correction sends this payslip back to <strong>draft</strong>'+(payNeedsApproval()?' — it needs approving again before it can be paid.':'.')+'</div></div>' : '')+
     '<form data-form="payslip">'+
       '<div class="field-grid">'+
-        '<div class="field-row"><label>Employee</label><select class="field" '+(p?'disabled':'name="employeeId" data-change="payslip-employee"')+'>'+emps.map(function(e){ return '<option value="'+e.id+'" '+(e0&&e.id===e0.id?'selected':'')+'>'+esc(e.name)+' ('+PAY_FREQ_LABEL[e.payFrequency]+')</option>'; }).join('')+'</select>'+(p?'<input type="hidden" name="employeeId" value="'+esc(p.employeeId)+'">':'')+'</div>'+
+        '<div class="field-row"><label>Employee</label><select class="field" '+(p?'disabled':'name="employeeId" data-change="payslip-employee"')+'>'+emps.map(function(e){ return '<option value="'+e.id+'" '+(e0&&e.id===e0.id?'selected':'')+'>'+esc(e.name)+' ('+PAY_FREQ_LABEL[e.payFrequency||'monthly']+')</option>'; }).join('')+'</select>'+(p?'<input type="hidden" name="employeeId" value="'+esc(p.employeeId)+'">':'')+'</div>'+
         '<div class="field-row"><label>Date in the pay period</label><input class="field" type="date" name="date" value="'+esc(p ? p.periodStart : todayISO())+'" '+(p?'readonly':'')+' required></div>'+
-        '<div class="field-row" id="ps-days-row"'+(e0 && e0.payFrequency==='daily' ? '' : ' hidden')+'><label>Days worked</label><input class="field" type="number" min="0" max="31" step="0.5" name="daysWorked" value="'+(src.daysWorked||1)+'"></div>'+
+        '<div class="field-row" id="ps-days-row"'+(freq==='daily' ? '' : ' hidden')+'><label>Days worked</label><input class="field" type="number" min="0" max="31" step="0.5" name="daysWorked" value="'+(src.daysWorked||1)+'"></div>'+
+        '<div class="field-row" id="ps-hours-row"'+(freq==='hourly' ? '' : ' hidden')+'><label>Hours worked</label><input class="field" type="number" min="0" max="400" step="0.5" name="hoursWorked" value="'+(src.hoursWorked||'')+'"></div>'+
         money('basic', src.basic, 'Basic pay (KSh)')+
         '<div class="field-row"><label>Overtime hours</label><input class="field" type="number" min="0" step="0.5" name="overtimeHours" value="'+(src.overtimeHours||'')+'" placeholder="0"></div>'+
         money('overtimeRate', src.overtimeRate, 'Overtime rate (KSh / hour)')+
         money('bonus', src.bonus, 'Bonus')+
+        money('otherEarnings', src.otherEarnings, 'Other earnings')+
       '</div>'+
       '<h4 class="fp-sub">Allowances</h4><div class="field-grid">'+PAY_ALLOW.map(function(a){ return money('al_'+a[0], (src.allowances||{})[a[0]], a[1]); }).join('')+'</div>'+
-      '<h4 class="fp-sub">Deductions</h4><div class="field-grid">'+PAY_DEDUCT.map(function(a){ return money('de_'+a[0], (src.deductions||{})[a[0]], a[1]); }).join('')+'</div>'+
+      '<h4 class="fp-sub">Deductions</h4>'+
+      '<label class="perm-check"><input type="checkbox" name="autoStatutory" value="1" data-change="payslip-auto" '+(src.autoStatutory?'checked':'')+'> Work out PAYE, NSSF, SHIF and Housing Levy automatically</label>'+
+      '<div class="field-grid">'+PAY_DEDUCT.map(function(a){ return money('de_'+a[0], (src.deductions||{})[a[0]], a[1]); }).join('')+'</div>'+
       '<div class="field-row" style="margin-top:12px"><label>Note (optional)</label><input class="field" type="text" name="note" maxlength="200" value="'+esc((p&&p.note)||'')+'"></div>'+
       '<div class="pay-preview" id="ps-preview"></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save payslip</button></div>'+
@@ -9079,7 +9399,9 @@
   }
   function payslipFormValues(form){
     var g = function(n){ var el = form.elements[n]; return el ? el.value : ''; };
-    var o = { employeeId:g('employeeId'), date:g('date'), basic:g('basic'), daysWorked:g('daysWorked'), overtimeHours:g('overtimeHours'), overtimeRate:g('overtimeRate'), bonus:g('bonus'), note:g('note'), allowances:{}, deductions:{} };
+    var auto = !!(form.elements.autoStatutory && form.elements.autoStatutory.checked);
+    var o = { employeeId:g('employeeId'), date:g('date'), basic:g('basic'), daysWorked:g('daysWorked'), hoursWorked:g('hoursWorked'), overtimeHours:g('overtimeHours'), overtimeRate:g('overtimeRate'),
+      bonus:g('bonus'), otherEarnings:g('otherEarnings'), note:g('note'), autoStatutory:auto, allowances:{}, deductions:{} };
     PAY_ALLOW.forEach(function(a){ o.allowances[a[0]] = Number(g('al_'+a[0])||0); });
     PAY_DEDUCT.forEach(function(a){ o.deductions[a[0]] = Number(g('de_'+a[0])||0); });
     return o;
@@ -9087,15 +9409,22 @@
   function updatePayslipPreview(form){
     var box = form.querySelector('#ps-preview'); if(!box) return;
     var v = payslipFormValues(form), n = function(x){ return Math.max(0, Math.round(Number(x)||0)); };
+    var emp = payrollEmployees.find(function(e){ return e.id===v.employeeId; }) || {};
     var al = PAY_ALLOW.reduce(function(a,x){ return a+n(v.allowances[x[0]]); }, 0);
     var ot = Math.round((Number(v.overtimeHours)||0) * n(v.overtimeRate));
-    var gross = n(v.basic) + al + ot + n(v.bonus);
+    var gross = n(v.basic) + al + ot + n(v.bonus) + n(v.otherEarnings);
+    if(v.autoStatutory){
+      var st = payStatutory(gross, emp.payFrequency||'monthly');
+      PAY_STAT_KEYS.forEach(function(k){ var el = form.elements['de_'+k]; if(el){ el.value = st[k]||''; el.readOnly = true; } v.deductions[k] = st[k]; });
+    } else PAY_STAT_KEYS.forEach(function(k){ var el = form.elements['de_'+k]; if(el) el.readOnly = false; });
     var de = PAY_DEDUCT.reduce(function(a,x){ return a+n(v.deductions[x[0]]); }, 0);
-    box.innerHTML = '<div><span>Gross</span><strong>'+fmtMoney(gross)+'</strong></div><div><span>Deductions</span><strong>− '+fmtMoney(de)+'</strong></div><div class="net"><span>Net pay</span><strong>'+fmtMoney(Math.max(0, gross-de))+'</strong></div>';
+    box.innerHTML = '<div><span>Gross</span><strong>'+fmtMoney(gross)+'</strong></div><div><span>Deductions</span><strong>− '+fmtMoney(de)+'</strong></div><div class="net"><span>Net pay</span><strong>'+fmtMoney(Math.max(0, gross-de))+'</strong></div>'+
+      (v.autoStatutory ? '<div class="hint" style="grid-column:1/-1">Statutory figures are worked out again on the server when you save.</div>' : '');
   }
   function paySalaryFormHtml(id){
     var p = payslipsList.find(function(x){ return x.id===id; });
     if(!p) return '<div class="modal-head"><h3>Pay salary</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">That payslip is no longer available.</p>';
+    if(!payslipApproved(p)) return '<div class="modal-head"><h3>Pay '+esc(p.name)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">This payslip hasn\'t been approved yet. '+(isAdmin()?'Approve it first on the Payslips tab.':'The farm owner approves it first.')+'</p>';
     var e = payrollEmployees.find(function(x){ return x.id===p.employeeId; }) || {};
     var rem = payslipRemaining(p);
     var canSend = isAdmin() && mpesaEnabled;
@@ -9114,12 +9443,35 @@
         '<div class="field-row pay-send-only"'+(sendFirst?'':' hidden')+'><label>Send to (Safaricom number)</label><input class="field" type="tel" name="phone" value="'+esc(e.payTo||'')+'" placeholder="07XX XXX XXX"></div>'+
         '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Date paid</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'"></div>'+
         '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Paid by</label><select class="field" name="method">'+Object.keys(PAY_METHOD_LABEL).map(function(m){ return '<option value="'+m+'" '+((e.method||'mpesa')===m?'selected':'')+'>'+PAY_METHOD_LABEL[m]+'</option>'; }).join('')+'</select></div>'+
-        '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Transaction reference</label><input class="field" type="text" name="reference" maxlength="40" placeholder="e.g. M-Pesa code TKX4ABC123"></div>'+
+        '<div class="field-row pay-record-only"'+(sendFirst?' hidden':'')+'><label>Transaction reference</label><input class="field" type="text" name="reference" maxlength="40" placeholder="e.g. M-Pesa code, bank ref, receipt no."></div>'+
       '</div>'+
       '<p class="hint pay-send-only"'+(sendFirst?'':' hidden')+'>Next you\'ll confirm with your <strong>Payout PIN</strong>, the same as Finance payouts. Real money leaves the farm Paybill straight away and can\'t be reversed from the app; the payslip is marked paid, with the M-Pesa code, as soon as Safaricom confirms.</p>'+
+      '<p class="hint">When the salary is fully paid, the employee gets a notification in the app and a payslip email (a link to the app — no attachment).</p>'+
       '<label class="field-row" style="margin-top:12px; flex-direction:row; align-items:center; gap:8px"><input type="checkbox" name="toExpenses" value="1" checked style="width:auto"><span>Add to Expenses as this month\'s wages (one total line, no names)</span></label>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="pay-submit">'+(sendFirst?'Continue — '+fmtMoney(rem):'Record payment')+'</button></div>'+
     '</form>';
+  }
+  function payHistoryModal(id){
+    var e = payrollEmployees.find(function(x){ return x.id===id; }) || (myEmployee && myEmployee.id===id ? myEmployee : null);
+    if(!e){ toast('That employee is no longer available.'); return; }
+    openModal('<div class="modal-head"><h3>Salary history — '+esc(e.name)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><div id="pay-hist-body" class="hint">Loading…</div>');
+    payLoadHistory(id).then(function(list){
+      var b = document.getElementById('pay-hist-body'); if(b) b.outerHTML = payHistoryTableHtml(list);
+    }).catch(function(){ var b = document.getElementById('pay-hist-body'); if(b) b.textContent = 'Could not load the history.'; });
+  }
+  function payLoadHistory(empId){
+    return db.collection('payrollEmployees').doc(empId).collection('salaryHistory').get().then(function(snap){
+      var list = []; snap.forEach(function(d){ list.push(d.data()); });
+      return list.sort(function(a,b){ return (b.effectiveDate||'').localeCompare(a.effectiveDate||'') || (b.atMs||0)-(a.atMs||0); });
+    });
+  }
+  function payHistoryTableHtml(list){
+    if(!list.length) return '<div class="hint">No salary changes recorded yet. Changes are recorded from now on.</div>';
+    return '<div class="table-wrap"><table><thead><tr><th>From</th><th>Pay</th><th>Change</th><th>Authorised by</th></tr></thead><tbody>'+list.map(function(h){
+      var diff = h.previousRate!=null && h.previousRate!==h.rate ? (h.rate>h.previousRate?'▲ ':'▼ ')+fmtMoney(Math.abs(h.rate-h.previousRate)) : '';
+      return '<tr><td>'+dShort(h.effectiveDate)+'</td><td><strong>'+fmtMoney(h.rate||0)+'</strong> / '+esc(PAY_FREQ_UNIT[h.payFrequency]||'')+(h.statutory?'<div class="hint">Statutory automatic</div>':'')+'</td>'+
+        '<td>'+esc(h.reason||'')+(diff?'<div class="hint">'+diff+'</div>':'')+'</td><td>'+esc(h.changedByName||'—')+'<div class="hint">'+(h.atMs?fmtDate(new Date(h.atMs)):'')+'</div></td></tr>';
+    }).join('')+'</tbody></table></div>';
   }
   // Salaries sent by M-Pesa are confirmed by Safaricom on the server, which
   // can't safely edit the farm record itself — so the owner's app keeps the
@@ -9156,68 +9508,332 @@
       if(after) after(r.data||{});
     }).catch(function(err){ toast((err&&err.message)||'Could not save — try again.'); });
   }
-  function payslipDocHtml(p){
-    var line = function(l, v, neg){ return v ? '<tr><td>'+esc(l)+'</td><td class="num">'+(neg?'− ':'')+fmtMoney(v)+'</td></tr>' : ''; };
-    var earn = line('Basic pay'+(p.daysWorked?' ('+p.daysWorked+' day'+(p.daysWorked===1?'':'s')+')':''), p.basic||0)+
-      PAY_ALLOW.map(function(a){ return line(a[1], (p.allowances||{})[a[0]]); }).join('')+
-      line('Overtime'+(p.overtimeHours?' ('+p.overtimeHours+' h)':''), p.overtimePay)+line('Bonus', p.bonus);
-    var ded = PAY_DEDUCT.map(function(a){ return line(a[1], (p.deductions||{})[a[0]], true); }).join('');
-    var pays = (p.payments||[]).map(function(x){ return '<tr><td>'+dLong(x.date)+' · '+esc(PAY_METHOD_LABEL[x.method]||'')+(x.reference?' · '+esc(x.reference):'')+'</td><td class="num">'+fmtMoney(x.amount)+'</td></tr>'; }).join('');
-    var tiles = [['Employee', p.name], ['Job title', p.jobTitle||'—'], ['Pay period', payPeriodLabel(p)], ['Pay date', dLong(p.dueDate)]].map(function(x){
-      return '<div class="statement-summary-tile"><div class="lbl">'+esc(x[0])+'</div><div class="val" style="font-size:13px">'+esc(x[1])+'</div></div>'; }).join('');
-    return '<div class="receipt">'+receiptHeadHtml('PAY-'+String(p.id).replace(/[^A-Za-z0-9]/g,'').slice(-10).toUpperCase(), dLong(todayISO()), 'Issued').replace('Receipt No.', 'Payslip No.')+
-      '<div class="receipt-title">PAYSLIP — '+esc(payPeriodLabel(p).toUpperCase())+'</div>'+
-      '<div class="statement-summary">'+tiles+'</div>'+
-      '<div class="statement-section"><h4>Earnings</h4><table class="statement-table"><tbody>'+earn+'<tr><td><strong>Gross pay</strong></td><td class="num"><strong>'+fmtMoney(p.gross||0)+'</strong></td></tr></tbody></table></div>'+
-      '<div class="statement-section"><h4>Deductions</h4>'+(ded ? '<table class="statement-table"><tbody>'+ded+'<tr><td><strong>Total deductions</strong></td><td class="num"><strong>− '+fmtMoney(p.deductionsTotal||0)+'</strong></td></tr></tbody></table>' : '<div class="statement-empty">None.</div>')+'</div>'+
-      '<div class="statement-section"><h4>Net pay</h4><table class="statement-table"><tbody><tr><td><strong>Net pay</strong></td><td class="num"><strong style="font-size:16px">'+fmtMoney(p.net||0)+'</strong></td></tr>'+
-        (pays ? pays+'<tr><td>Balance</td><td class="num">'+fmtMoney(payslipRemaining(p))+'</td></tr>' : '<tr><td>Status</td><td class="num">Not yet paid</td></tr>')+'</tbody></table></div>'+
-      (p.note ? '<div class="statement-section"><h4>Note</h4><div>'+esc(p.note)+'</div></div>' : '')+
-      receiptSigsHtml([{role:'Employer'},{role:'Employee'}])+
-      '<div class="receipt-foot">Kenokip Farm &middot; Confidential &middot; Generated '+fmtDate(new Date())+'</div></div>';
+  function payBulk(fnName, ids, verb){
+    if(!ids.length){ toast('Nothing to '+verb+'.'); return; }
+    payrollCall(fnName, {ids:ids}, function(d){ var n = d.approved!=null ? d.approved : d.submitted; return n ? n+' payslip'+(n===1?'':'s')+' '+(verb==='approve'?'approved':'sent for approval')+'.' : 'Nothing changed — already done.'; });
   }
-  function payslipPdf(id){
-    var p = payslipsList.find(function(x){ return x.id===id; }) || myPayslips.find(function(x){ return x.id===id; });
-    if(!p){ toast('That payslip is no longer available.'); return; }
-    toast('Choose "Save as PDF" in the print window to download it.');
-    printReceiptNow(payslipDocHtml(p));
-  }
-  function payrollReportPdf(month){
-    var rep = payrollMonthReport(month);
-    var label = fmtDate(parseISO(month+'-01'), {month:'long', year:'numeric'});
-    var rows = rep.rows.map(function(r){ return '<tr><td>'+esc(r.name)+(r.jobTitle?' <span style="color:#777">· '+esc(r.jobTitle)+'</span>':'')+'</td><td class="num">'+fmtMoney(r.gross)+'</td><td class="num">'+fmtMoney(r.deductions)+'</td><td class="num">'+fmtMoney(r.net)+'</td><td class="num">'+fmtMoney(r.paid)+'</td></tr>'; }).join('');
-    var html = '<div class="receipt">'+receiptHeadHtml('PR-'+month.replace('-',''), dLong(todayISO()), 'Generated').replace('Receipt No.', 'Report No.')+
-      '<div class="receipt-title">PAYROLL REPORT — '+esc(label.toUpperCase())+'</div>'+
-      '<div class="statement-section"><table class="statement-table"><thead><tr><th>Employee</th><th class="num">Gross</th><th class="num">Deductions</th><th class="num">Net</th><th class="num">Paid</th></tr></thead><tbody>'+
-        (rows || '<tr><td colspan="5">No payslips due this month.</td></tr>')+
-        '<tr><td><strong>Total</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.gross)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.deductions)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.net)+'</strong></td><td class="num"><strong>'+fmtMoney(rep.tot.paid)+'</strong></td></tr></tbody></table></div>'+
-      '<div class="receipt-foot">Kenokip Farm &middot; Confidential payroll record &middot; Generated '+fmtDate(new Date())+'</div></div>';
-    toast('Choose "Save as PDF" in the print window to download it.');
-    printReceiptNow(html);
-  }
-  function payrollReportCsv(month){
-    var q = function(v){ var s = String(v==null?'':v); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
-    var lines = [['Employee','Job title','Period start','Period end','Due','Basic','Allowances','Overtime','Bonus','Gross','Deductions','Net','Paid','Status','Method','Reference'].join(',')];
-    payslipsList.filter(function(p){ return p.dueDate.slice(0,7)===month; }).sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).forEach(function(p){
-      lines.push([p.name, p.jobTitle, p.periodStart, p.periodEnd, p.dueDate, p.basic, p.allowancesTotal, p.overtimePay, p.bonus, p.gross, p.deductionsTotal, p.net, p.paidAmount, payslipStatus(p), PAY_METHOD_LABEL[p.method]||'', p.reference||''].map(q).join(','));
+
+  // ---- PDF (jsPDF, loaded only when needed) -------------------------------------
+  var PDF_C = { forest:[27,67,50], green:[45,106,79], gold:[233,185,73], cream:[251,248,239], ink:[31,42,36], grey:[107,122,112], line:[228,224,210], red:[178,59,59] };
+  function loadJsPdf(){
+    if(window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    return loadScriptOnce('js/jspdf.umd.min.js').then(function(){
+      if(!(window.jspdf && window.jspdf.jsPDF)) throw new Error('PDF tool did not load');
+      return window.jspdf.jsPDF;
     });
-    try{
-      var blob = new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv'});
-      var url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = 'Kenokip-payroll-'+month+'.csv'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
-      toast('Payroll downloaded — opens in Excel.');
-    }catch(e){ toast('Could not download the file.'); }
   }
-  // Settings → My payslips (only when the owner allows it).
-  function myPayslipsCardHTML(){
-    if(!currentUser || canManagePayrollUI() || !payslipSelfViewOn()) return '';
+  function pdfTxt(s){ return String(s==null?'':s).replace(/[−]/g,'-').replace(/[–—]/g,'-').replace(/[^\x00-\xFF]/g,'').trim(); }
+  function pdfFarm(){ var ps = payrollSettings || {}; return { phone:ps.farmPhone||'0706 801820', email:ps.farmEmail||'', loc:ps.farmLocation||'Marumbasi, Kericho County' }; }
+  function pdfHeader(doc, title, rightLines){
+    var c = PDF_C, F = pdfFarm();
+    doc.setFillColor.apply(doc, c.forest); doc.rect(0, 0, 210, 36, 'F');
+    doc.setFillColor.apply(doc, c.gold); doc.rect(0, 36, 210, 1.6, 'F');
+    try{ doc.setFillColor(255,255,255); doc.roundedRect(12, 7, 22, 22, 3, 3, 'F'); doc.addImage('data:image/png;base64,'+RECEIPT_LOGO_B64, 'PNG', 13, 8, 20, 20); }catch(e){}
+    doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('KENOKIP FARM', 39, 16);
+    doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.cream);
+    doc.text(pdfTxt(F.loc+' · Kenya'), 39, 22); doc.text(pdfTxt(['Tel '+F.phone, F.email].filter(Boolean).join('  ·  ')), 39, 27);
+    doc.setTextColor.apply(doc, c.gold); doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text(pdfTxt(title), 198, 16, {align:'right'});
+    doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.cream);
+    (rightLines||[]).forEach(function(l, i){ doc.text(pdfTxt(l), 198, 22+i*5, {align:'right'}); });
+    return 46;
+  }
+  function pdfFooter(doc, note){
+    var c = PDF_C, n = doc.getNumberOfPages();
+    for(var i=1;i<=n;i++){
+      doc.setPage(i);
+      doc.setDrawColor.apply(doc, c.gold); doc.setLineWidth(0.5); doc.line(14, 281, 196, 281);
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.forest);
+      doc.text('Thank you for being part of Kenokip Farm. Your dedication and contribution help us grow.', 105, 286, {align:'center'});
+      doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, c.grey);
+      doc.text(pdfTxt((note||'Confidential')+' · Generated '+fmtDate(new Date())+(n>1?' · Page '+i+' of '+n:'')), 105, 291, {align:'center'});
+    }
+  }
+  // cols: [{h, w (mm), align}], rows: arrays of strings. Returns the new y.
+  function pdfTable(doc, y, cols, rows, opt){
+    var c = PDF_C, x0 = (opt&&opt.x)||14, rowH = 7, totalW = cols.reduce(function(a,k){ return a+k.w; }, 0);
+    function head(){
+      doc.setFillColor.apply(doc, c.forest); doc.rect(x0, y, totalW, rowH+0.5, 'F');
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(255,255,255);
+      var x = x0; cols.forEach(function(k){ doc.text(pdfTxt(k.h), k.align==='right' ? x+k.w-2 : x+2, y+5, {align:k.align==='right'?'right':'left'}); x += k.w; });
+      y += rowH+0.5;
+    }
+    head();
+    rows.forEach(function(r, ri){
+      if(y > 268){ doc.addPage(); y = 18; head(); }
+      var isTot = opt && opt.totalLast && ri===rows.length-1;
+      if(isTot){ doc.setFillColor.apply(doc, c.cream); doc.rect(x0, y, totalW, rowH, 'F'); doc.setDrawColor.apply(doc, c.gold); doc.setLineWidth(0.4); doc.line(x0, y, x0+totalW, y); }
+      else if(ri%2===1){ doc.setFillColor(248,246,238); doc.rect(x0, y, totalW, rowH, 'F'); }
+      doc.setFont('helvetica', isTot?'bold':'normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.ink);
+      var x = x0; cols.forEach(function(k, i){
+        var t = pdfTxt(r[i]); var maxW = k.w-3;
+        while(t.length>2 && doc.getTextWidth(t) > maxW) t = t.slice(0,-2)+'…'.replace(/[^\x00-\xFF]/g,'.');
+        doc.text(t, k.align==='right' ? x+k.w-2 : x+2, y+4.8, {align:k.align==='right'?'right':'left'}); x += k.w; });
+      y += rowH;
+    });
+    doc.setDrawColor.apply(doc, c.line); doc.setLineWidth(0.3); doc.line(x0, y, x0+totalW, y);
+    return y+4;
+  }
+  function pdfDeliver(doc, filename, how){
+    if(how==='print'){
+      try{
+        doc.autoPrint();
+        var url = doc.output('bloburl'), w = window.open(url, '_blank');
+        if(w) return;
+      }catch(e){}
+      toast('Your browser blocked the print window — the PDF was downloaded instead.');
+    }
+    doc.save(filename);
+  }
+  function payFindSlip(id){ return payslipsList.find(function(x){ return x.id===id; }) || myPayslips.find(function(x){ return x.id===id; }); }
+  function payslipRefOf(p){ return p.ref || ('PS-'+String(p.periodKey||p.id||'').replace(/[^A-Za-z0-9]/g,'').slice(-10)); }
+  function buildPayslipPdf(JsPDF, p){
+    var c = PDF_C, doc = new JsPDF({unit:'mm', format:'a4'});
+    var last = (p.payments||[])[(p.payments||[]).length-1] || {};
+    var paidOn = p.status==='paid' || payslipRemaining(p)===0 ? (last.date || p.paidDate) : null;
+    var y = pdfHeader(doc, 'EMPLOYEE PAYSLIP', ['Payslip ref: '+payslipRefOf(p), 'Generated: '+fmtDate(new Date())]);
+    // Employee & period
+    doc.setFillColor.apply(doc, c.cream); doc.setDrawColor.apply(doc, c.line); doc.roundedRect(14, y, 182, 36, 3, 3, 'FD');
+    var info = function(x, yy, label, val){ doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor.apply(doc, c.grey); doc.text(pdfTxt(label).toUpperCase(), x, yy);
+      doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor.apply(doc, c.ink); doc.text(pdfTxt(val||'-'), x, yy+4.6); };
+    info(19, y+7, 'Employee name', p.name); info(80, y+7, 'Employee ID', p.employeeNo || '-'); info(138, y+7, 'Pay period', payPeriodLabel(p));
+    info(19, y+18, 'Job title', p.jobTitle); info(80, y+18, 'Department', p.department); info(138, y+18, 'Payment date', paidOn ? dLong(paidOn) : 'Due '+dLong(p.dueDate));
+    info(19, y+29, 'Pay basis', PAY_FREQ_LABEL[p.payFrequency]||'Monthly'); info(80, y+29, 'Payment method', p.paidAmount>0 ? (PAY_METHOD_LABEL[p.method]||'-') : '-'); info(138, y+29, 'Transaction ref', p.reference || '-');
+    y += 44;
+    // Earnings & deductions side by side
+    var earn = [['Basic salary'+(p.daysWorked?' ('+p.daysWorked+' days)':'')+(p.hoursWorked?' ('+p.hoursWorked+' h)':''), p.basic||0]];
+    PAY_ALLOW.forEach(function(a){ var v = (p.allowances||{})[a[0]]; if(v) earn.push([a[1], v]); });
+    if(p.overtimePay) earn.push(['Overtime'+(p.overtimeHours?' ('+p.overtimeHours+' h)':''), p.overtimePay]);
+    if(p.bonus) earn.push(['Bonus', p.bonus]); if(p.otherEarnings) earn.push(['Other earnings', p.otherEarnings]);
+    var ded = []; PAY_DEDUCT.forEach(function(a){ var v = (p.deductions||{})[a[0]]; if(v) ded.push([a[1], v]); });
+    var y1 = pdfTable(doc, y, [{h:'EARNINGS', w:58},{h:'KSh', w:30, align:'right'}], earn.map(function(r){ return [r[0], Math.round(r[1]).toLocaleString('en-KE')]; }).concat([['Gross pay', Math.round(p.gross||0).toLocaleString('en-KE')]]), {x:14, totalLast:true});
+    var y2 = pdfTable(doc, y, [{h:'DEDUCTIONS', w:58},{h:'KSh', w:30, align:'right'}], (ded.length ? ded : [['None', '0']]).map(function(r){ return [r[0], Math.round(r[1]).toLocaleString('en-KE')]; }).concat([['Total deductions', Math.round(p.deductionsTotal||0).toLocaleString('en-KE')]]), {x:108, totalLast:true});
+    y = Math.max(y1, y2) + 3;
+    // NET SALARY
+    doc.setFillColor.apply(doc, c.forest); doc.roundedRect(14, y, 182, 24, 3, 3, 'F');
+    doc.setFillColor.apply(doc, c.gold); doc.rect(14, y+4, 2.2, 16, 'F');
+    doc.setTextColor.apply(doc, c.gold); doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.text('NET SALARY', 22, y+10);
+    doc.setTextColor.apply(doc, c.cream); doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.text(pdfTxt('Gross '+kes(p.gross)+'  -  deductions '+kes(p.deductionsTotal)), 22, y+16.5);
+    doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(22); doc.text(pdfTxt(kes(p.net)), 190, y+15.5, {align:'right'});
+    y += 31;
+    // Status & payments
+    var es = payEmpStatus(p);
+    doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor.apply(doc, es.k==='paid' ? c.green : es.k==='failed' ? c.red : c.ink);
+    doc.text('Payment status: '+es.t.toUpperCase(), 14, y);
+    doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.ink);
+    var pays = (p.payments||[]).map(function(x){ return dLong(x.date)+' - '+(PAY_METHOD_LABEL[x.method]||'')+(x.reference?' ('+x.reference+')':'')+' - '+kes(x.amount); });
+    if(!pays.length) pays = [p.status==='paid' ? '' : 'Not yet paid'+(p.dueDate?' - due '+dLong(p.dueDate):'')];
+    if(payslipRemaining(p)>0 && (p.paidAmount||0)>0) pays.push('Balance still owed: '+kes(payslipRemaining(p)));
+    pays.forEach(function(l, i){ if(l) doc.text(pdfTxt(l), 14, y+5.5+i*4.6); });
+    y += 8 + pays.length*4.6;
+    // Approval & signatures
+    var ap = p.approval || {};
+    doc.setFontSize(8); doc.setTextColor.apply(doc, c.grey);
+    var apText = [ap.preparedByName ? 'Prepared by '+ap.preparedByName : '', ap.approvedByName ? 'Approved by '+ap.approvedByName+(ap.approvedAtMs?' on '+fmtDate(new Date(ap.approvedAtMs)):'') : (payApproval(p)==='approved' ? 'Authorised' : 'Not yet approved')].filter(Boolean).join('   ·   ');
+    doc.text(pdfTxt(apText), 14, y+2);
+    y += 14;
+    doc.setDrawColor.apply(doc, c.ink); doc.setLineWidth(0.3); doc.line(14, y, 84, y); doc.line(126, y, 196, y);
+    doc.setFontSize(8); doc.text('Authorised signature (Kenokip Farm)', 14, y+4); doc.text('Employee signature', 126, y+4);
+    y += 12;
+    // Appreciation
+    var msg = pdfTxt(payAppreciation());
+    if(y < 262){
+      doc.setFillColor.apply(doc, c.cream); doc.roundedRect(14, y, 182, 16, 3, 3, 'F'); doc.setFillColor.apply(doc, c.gold); doc.rect(14, y+3, 1.8, 10, 'F');
+      doc.setFont('helvetica','italic'); doc.setFontSize(9); doc.setTextColor.apply(doc, c.forest);
+      doc.text(doc.splitTextToSize(msg, 170).slice(0,2), 20, y+7);
+    }
+    if(p.note){ doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor.apply(doc, c.grey); doc.text(pdfTxt('Note: '+p.note).slice(0,140), 14, Math.min(y+22, 276)); }
+    pdfFooter(doc, 'Payslip '+payslipRefOf(p)+' · Confidential - for '+pdfTxt(p.name)+' only');
+    return doc;
+  }
+  function payslipPdf(id, how){
+    var p = payFindSlip(id);
+    if(!p){ toast('That payslip is no longer available.'); return; }
+    if(!canManagePayrollUI() && !payslipApproved(p)){ toast('This payslip is not ready yet.'); return; }
+    toast('Preparing the payslip…', {duration:1500});
+    loadJsPdf().then(function(J){
+      var doc = buildPayslipPdf(J, p);
+      pdfDeliver(doc, 'Kenokip-payslip-'+(p.employeeNo||'')+'-'+String(p.periodKey||p.periodStart||'').replace(/[^A-Za-z0-9-]/g,'')+'.pdf', how);
+      payAudit(how==='print'?'payslip-printed':'payslip-downloaded', (p.name||'')+' · '+payPeriodLabel(p));
+    }).catch(function(){ toast('Could not make the PDF — check your connection and try again.'); });
+  }
+  function payslipViewModal(id){
+    var p = payFindSlip(id);
+    if(!p){ toast('That payslip is no longer available.'); return; }
+    var line = function(l, v){ return v ? '<tr><td>'+esc(l)+'</td><td class="num">'+fmtMoney(v)+'</td></tr>' : ''; };
+    var earn = line('Basic salary', p.basic||0)+PAY_ALLOW.map(function(a){ return line(a[1], (p.allowances||{})[a[0]]); }).join('')+line('Overtime', p.overtimePay)+line('Bonus', p.bonus)+line('Other earnings', p.otherEarnings);
+    var ded = PAY_DEDUCT.map(function(a){ return line(a[1], (p.deductions||{})[a[0]]); }).join('');
+    var info = [['Employee', p.name], ['Employee ID', p.employeeNo||'—'], ['Job title', p.jobTitle||'—'], ['Department', p.department||'—'], ['Pay period', payPeriodLabel(p)], ['Pay date', dLong((p.paidDate)||p.dueDate)]];
+    openModal('<div class="modal-head"><h3>Payslip · '+esc(payPeriodLabel(p))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="payslip-view">'+
+        '<div class="psv-head"><div><div class="psv-farm">Kenokip Farm</div><div class="psv-title">Employee payslip</div></div><div class="psv-ref">'+esc(payslipRefOf(p))+'</div></div>'+
+        '<div class="psv-info">'+info.map(function(x){ return '<div><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>'; }).join('')+'</div>'+
+        '<div class="psv-cols"><div><h4>Earnings</h4><table>'+earn+'<tr class="tot"><td>Gross pay</td><td class="num">'+fmtMoney(p.gross||0)+'</td></tr></table></div>'+
+          '<div><h4>Deductions</h4><table>'+(ded||'<tr><td>None</td><td></td></tr>')+'<tr class="tot"><td>Total deductions</td><td class="num">'+fmtMoney(p.deductionsTotal||0)+'</td></tr></table></div></div>'+
+        '<div class="psv-net"><span>Net salary</span><strong>'+fmtMoney(p.net||0)+'</strong></div>'+
+        '<div class="psv-status">'+payEmpPill(p)+(p.paidAmount>0 ? ' <span class="hint">'+esc(PAY_METHOD_LABEL[p.method]||'')+(p.reference?' · '+esc(p.reference):'')+'</span>' : '')+'</div>'+
+        '<p class="psv-thanks">🌱 '+esc(payAppreciation())+'</p>'+
+      '</div>'+
+      '<div class="modal-foot"><button class="btn" data-action="payslip-print:'+p.id+'">Print</button><button class="btn primary" data-action="payslip-pdf:'+p.id+'">'+ICONS.download+'Download PDF</button></div>');
+    payAudit('payslip-viewed', (p.name||'')+' · '+payPeriodLabel(p));
+  }
+  // Salary statement for one employee over a range (PDF).
+  function payStatementSlips(empId, from, to){
+    var src = canManagePayrollUI() && empId!=='me' ? payslipsList.filter(function(p){ return p.employeeId===empId; }) : myPayslips.filter(payslipApproved);
+    return src.filter(function(p){ return p.dueDate>=from && p.dueDate<=to; }).sort(function(a,b){ return a.dueDate<b.dueDate?-1:1; });
+  }
+  function payStatementRange(range, from, to){
+    var t = todayISO();
+    if(range==='custom') return { from: from || t.slice(0,4)+'-01-01', to: to || t };
+    var n = Number(range)||3; return { from: payShiftMonth(t.slice(0,7), -(n-1))+'-01', to: t };
+  }
+  function payStatementPdf(empId, range, from, to){
+    var r = payStatementRange(range, from, to);
+    if(r.from > r.to){ toast('The start date is after the end date.'); return; }
+    var e = empId==='me' ? myEmployee : payrollEmployees.find(function(x){ return x.id===empId; });
+    var slips = payStatementSlips(empId, r.from, r.to);
+    var name = e ? e.name : (slips[0] && slips[0].name) || (currentUser && currentUser.name) || '';
+    loadJsPdf().then(function(J){
+      var doc = new J({unit:'mm', format:'a4'}), c = PDF_C;
+      var y = pdfHeader(doc, 'SALARY STATEMENT', [dLong(r.from)+' to '+dLong(r.to)]);
+      doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor.apply(doc, c.ink); doc.text(pdfTxt(name), 14, y);
+      doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor.apply(doc, c.grey);
+      doc.text(pdfTxt([e&&e.employeeNo, e&&e.jobTitle, e&&e.department].filter(Boolean).join('  ·  ')), 14, y+5.5);
+      y += 12;
+      var tot = {g:0, d:0, n:0, p:0};
+      var rows = slips.map(function(p){ tot.g += p.gross||0; tot.d += p.deductionsTotal||0; tot.n += p.net||0; tot.p += p.paidAmount||0;
+        var n = function(v){ return Math.round(v||0).toLocaleString('en-KE'); };
+        return [payPeriodLabel(p), n(p.gross), n(p.deductionsTotal), n(p.net), n(p.paidAmount), payEmpStatus(p).t, p.paidDate ? dShort(p.paidDate) : '-', p.reference||'-']; });
+      if(!rows.length) rows = [['No payslips in this period','','','','','','','']];
+      else rows.push(['Total', Math.round(tot.g).toLocaleString('en-KE'), Math.round(tot.d).toLocaleString('en-KE'), Math.round(tot.n).toLocaleString('en-KE'), Math.round(tot.p).toLocaleString('en-KE'), '', '', '']);
+      y = pdfTable(doc, y, [{h:'Period',w:38},{h:'Gross',w:22,align:'right'},{h:'Deductions',w:22,align:'right'},{h:'Net',w:22,align:'right'},{h:'Paid',w:22,align:'right'},{h:'Status',w:18},{h:'Paid on',w:17},{h:'Ref',w:21}], rows, {totalLast: slips.length>0});
+      if(slips.length){
+        doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor.apply(doc, c.forest);
+        doc.text(pdfTxt('Total net salary: '+kes(tot.n)+'   ·   Paid: '+kes(tot.p)+(tot.n-tot.p>0?'   ·   Outstanding: '+kes(tot.n-tot.p):'')), 14, Math.min(y+4, 270));
+      }
+      pdfFooter(doc, 'Salary statement · Confidential - for '+pdfTxt(name)+' only');
+      pdfDeliver(doc, 'Kenokip-salary-statement-'+r.from+'-to-'+r.to+'.pdf');
+      payAudit('salary-statement-downloaded', name+' · '+r.from+' to '+r.to);
+    }).catch(function(){ toast('Could not make the PDF — check your connection and try again.'); });
+  }
+  function payStatementModal(){
+    var emps = payrollEmployees;
+    if(!emps.length){ toast('Add an employee first.'); return; }
+    openModal('<div class="modal-head"><h3>Employee salary statement</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="pay-statement"><div class="field-grid">'+
+        '<div class="field-row"><label>Employee</label><select class="field" name="emp">'+emps.map(function(e){ return '<option value="'+e.id+'">'+esc((e.employeeNo?e.employeeNo+' · ':'')+e.name)+'</option>'; }).join('')+'</select></div>'+
+        payRangeFields()+
+      '</div><div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Download PDF</button></div></form>');
+  }
+  function payRangeFields(){
+    return '<div class="field-row"><label>Period</label><select class="field" name="range" data-change="pay-range"><option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="custom">Choose dates…</option></select></div>'+
+      '<div class="field-row pay-range-custom" hidden><label>From</label><input class="field" type="date" name="from" value="'+todayISO().slice(0,4)+'-01-01"></div>'+
+      '<div class="field-row pay-range-custom" hidden><label>To</label><input class="field" type="date" name="to" value="'+todayISO()+'" max="'+todayISO()+'"></div>';
+  }
+  function payReportExport(kind){
+    var today = todayISO(), type = ui.payRepType || 'monthly', month = ui.payRepMonth || today.slice(0,7), year = ui.payRepYear || today.slice(0,4);
+    var rep = payrollReportData(type, month, year);
+    var fmtV = function(c, v, ri){ return c.money && typeof v==='number' && !(rep.countRows && rep.countRows.indexOf(ri)!==-1) ? Math.round(v).toLocaleString('en-KE') : (v==null?'':String(v)); };
+    var fname = 'Kenokip-payroll-'+type+'-'+(['annual','methods'].indexOf(type)!==-1 ? year : type==='outstanding' ? today : month);
+    if(kind==='csv'){
+      var q = function(v){ var s = String(v==null?'':v); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
+      var lines = [q(rep.title+' - '+rep.sub), rep.cols.map(function(c){ return q(c.h+(c.money?' (KSh)':'')); }).join(',')];
+      rep.rows.forEach(function(r, ri){ lines.push(rep.cols.map(function(c, i){ return q(typeof r[i]==='number' ? r[i] : r[i]); }).join(',')); });
+      if(rep.total) lines.push(rep.cols.map(function(c, i){ return q(rep.total[i]); }).join(','));
+      try{
+        var blob = new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv'});
+        var url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = fname+'.csv'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+        toast('Report downloaded — opens in Excel.');
+        payAudit('payroll-report-downloaded', rep.title+' · '+rep.sub+' (CSV)');
+      }catch(e){ toast('Could not download the file.'); }
+      return;
+    }
+    loadJsPdf().then(function(J){
+      var doc = new J({unit:'mm', format:'a4'});
+      var y = pdfHeader(doc, 'PAYROLL REPORT', [rep.title, rep.sub]);
+      var scale = 182 / rep.cols.reduce(function(a,c){ return a+c.w; }, 0);
+      var cols = rep.cols.map(function(c){ return {h:c.h, w:c.w*scale, align:c.align}; });
+      var rows = rep.rows.map(function(r, ri){ return rep.cols.map(function(c, i){ return fmtV(c, r[i], ri); }); });
+      if(rep.total) rows.push(rep.cols.map(function(c, i){ return fmtV(c, rep.total[i]); }));
+      if(!rows.length) rows = [['Nothing to show for this period.'].concat(rep.cols.slice(1).map(function(){ return ''; }))];
+      pdfTable(doc, y, cols, rows, {totalLast: !!rep.total && rep.rows.length>0});
+      pdfFooter(doc, 'Kenokip Farm payroll · Confidential · Amounts in KSh');
+      pdfDeliver(doc, fname+'.pdf');
+      payAudit('payroll-report-downloaded', rep.title+' · '+rep.sub+' (PDF)');
+    }).catch(function(){ toast('Could not make the PDF — check your connection and try again.'); });
+  }
+
+  // ---- Employee portal: Salary & Benefits ----------------------------------------
+  function myPayLinkCardHTML(){
+    if(!canSeeMyPay()) return '';
+    return '<div class="card"><div class="card-title"><h3>My salary &amp; payslips</h3></div><p class="hint" style="margin:0 0 10px">Your payslips, payment history and statements are on their own page now.</p><button class="btn primary" data-action="nav:mypay">'+NAV_ICONS.payroll+'Open Salary &amp; Benefits</button></div>';
+  }
+  function myPayPanel(){
+    if(!canSeeMyPay()) return '<div class="empty">'+ICONS.empty+'<div>'+(isAdmin() ? 'This page is for employees. Your payroll is under <a href="#" data-action="nav:payroll">Salaries &amp; Payroll</a>.' : 'The farm owner has turned this page off.')+'</div></div>';
     ensurePayrollSync();
-    var rows = myPayslips.slice(0,24).map(function(p){
-      return '<tr><td>'+esc(payPeriodLabel(p))+'</td><td class="num">'+fmtMoney(p.net||0)+'</td><td>'+payslipPill(p)+'</td><td><button class="btn sm" data-action="payslip-pdf:'+p.id+'">Payslip</button></td></tr>';
+    if(!myPayLoaded) return '<div class="card"><div class="hint">Loading your salary details…</div></div>';
+    var slips = myPayslips.filter(payslipApproved);
+    var first = String((myEmployee && myEmployee.name) || (currentUser && currentUser.name) || '').split(' ')[0];
+    var hero = '<div class="pay-hero"><div class="pay-hero-text"><div class="pay-hero-kicker">Salary &amp; Benefits</div><h2>Hello'+(first?' '+esc(first):'')+' 🌱</h2>'+
+      '<p>'+esc(payAppreciation())+'</p></div><div class="pay-hero-art" aria-hidden="true">'+NAV_ICONS.payroll+'</div></div>';
+    if(!myEmployee && !slips.length){
+      return hero+'<div class="card"><div class="empty">'+ICONS.empty+'<div>You\'re not on the farm payroll yet. When the farm owner adds you, your salary, payslips and payment history appear here — only you can see them.</div></div></div>';
+    }
+    var latest = slips[0], lastPaid = slips.filter(function(p){ return (p.paidAmount||0)>0; }).sort(function(a,b){ return (b.paidDate||'').localeCompare(a.paidDate||''); })[0];
+    var openSlip = slips.filter(function(p){ return payslipStatus(p)!=='paid'; }).sort(function(a,b){ return a.dueDate<b.dueDate?-1:1; })[0];
+    var nextDay = openSlip ? openSlip.dueDate : payNextPayday(myEmployee);
+    var tiles = '<div class="fp-tiles pay-tiles pay-tiles-5">'+
+      statTile('Basic salary', myEmployee ? fmtMoney(myEmployee.rate||0) : '—', '<div class="hint">'+(myEmployee ? (myEmployee.payFrequency==='contract' ? 'Per contract' : 'Per '+PAY_FREQ_UNIT[myEmployee.payFrequency||'monthly']) : '')+'</div>', 'green')+
+      statTile('Latest net pay', latest ? fmtMoney(latest.net||0) : '—', '<div class="hint">'+(latest ? esc(payPeriodLabel(latest)) : 'No payslip yet')+'</div>', 'blue')+
+      statTile('Last payment', lastPaid ? dShort(lastPaid.paidDate) : '—', '<div class="hint">'+(lastPaid ? fmtMoney(((lastPaid.payments||[]).slice(-1)[0]||{}).amount||lastPaid.paidAmount)+' · '+esc(PAY_METHOD_LABEL[lastPaid.method]||'') : 'Nothing paid yet')+'</div>', 'teal')+
+      statTile('Next payday', nextDay ? dShort(nextDay) : '—', '<div class="hint">'+(nextDay ? (openSlip ? fmtMoney(payslipRemaining(openSlip))+' due' : 'Expected') : 'Paid as work is done')+'</div>', 'orange')+
+      '<div class="stat-tile"><div class="stat-label">Payment status</div><div class="stat-value" style="font-size:18px">'+(latest ? payEmpPill(latest) : '—')+'</div><div class="hint">'+(latest ? 'Latest payslip' : '')+'</div></div>'+
+    '</div>';
+    // Notifications (no .card-title → stays on Overview)
+    var notes = myNotifications.filter(function(n){ return n.link==='mypay'; }).slice(0,8), unread = notes.filter(function(n){ return !n.read; }).length;
+    var noteHtml = '<div class="card" style="margin-top:14px"><div class="pay-sub-head"><strong>🔔 Notifications'+(unread?' <span class="nav-badge" style="position:static">'+unread+'</span>':'')+'</strong>'+(unread?'<button class="btn sm ghost" data-action="pay-notes-read">Mark all read</button>':'')+'</div>'+
+      (notes.length ? '<ul class="pay-notes">'+notes.map(function(n){
+        return '<li class="'+(n.read?'':'unread')+'"><div><strong>'+esc(n.title)+'</strong><div class="hint">'+esc(n.body)+'</div></div><span class="hint">'+(n.atMs?fmtDate(new Date(n.atMs),{day:'numeric',month:'short'}):'')+'</span>'+(n.read?'':'<button class="icon-btn" data-action="pay-note-read:'+n.id+'" title="Mark read">✓</button>')+'</li>'; }).join('')+'</ul>'
+        : '<div class="hint">No notifications yet. You\'ll be told here when a payslip is ready or a payment is made.</div>')+'</div>';
+    // My payslips
+    var f = ui.myPayF = ui.myPayF || {year:'', month:''};
+    var years = {}; slips.forEach(function(p){ years[(p.dueDate||'').slice(0,4)] = 1; });
+    var shown = slips.filter(function(p){ return (!f.year || p.dueDate.slice(0,4)===f.year) && (!f.month || p.dueDate.slice(5,7)===f.month); });
+    var pg = paginate('my-payslips', shown);
+    var slipRows = pg.items.map(function(p){
+      return '<tr><td><strong>'+esc(payPeriodLabel(p))+'</strong><div class="hint pay-hide-sm">'+esc(payslipRefOf(p))+'</div><div class="pay-show-sm">'+payEmpPill(p)+'</div></td><td class="num"><strong>'+fmtMoney(p.net||0)+'</strong></td><td class="pay-hide-sm">'+payEmpPill(p)+'</td>'+
+        '<td><div class="row-actions"><button class="btn sm" data-action="payslip-view:'+p.id+'">View</button><button class="btn sm primary" data-action="payslip-pdf:'+p.id+'" aria-label="Download PDF">'+ICONS.download+'<span class="pay-hide-sm">PDF</span></button><button class="btn sm pay-hide-sm" data-action="payslip-print:'+p.id+'">Print</button></div></td></tr>';
     }).join('');
-    return '<div class="card"><div class="card-title"><h3>My payslips</h3><span class="hint">Only you can see these</span></div>'+
-      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Period</th><th class="num">Net pay</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No payslips yet.</div></div>')+'</div></div>';
+    var slipsCard = '<div class="card"><div class="card-title"><h3>My payslips</h3><span class="hint">🔒 Only you can see these</span></div>'+
+      '<div class="pay-filters"><select class="field" data-change="mypay-filter:year"><option value="">All years</option>'+Object.keys(years).filter(Boolean).sort().reverse().map(function(y){ return '<option value="'+y+'" '+(f.year===y?'selected':'')+'>'+y+'</option>'; }).join('')+'</select>'+
+        '<select class="field" data-change="mypay-filter:month"><option value="">All months</option>'+MONTHS_SHORT.map(function(m,i){ return '<option value="'+pad2(i+1)+'" '+(f.month===pad2(i+1)?'selected':'')+'>'+m+'</option>'; }).join('')+'</select></div>'+
+      '<div class="table-wrap">'+(slipRows ? '<table><thead><tr><th>Period</th><th class="num">Net pay</th><th class="pay-hide-sm">Status</th><th></th></tr></thead><tbody>'+slipRows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>'+(slips.length?'No payslips match.':'No payslips yet.')+'</div></div>')+'</div>'+
+      pagerHtml('my-payslips', pg.pageCount, pg.page)+'</div>';
+    // Payment history
+    var hist = [];
+    slips.forEach(function(p){
+      (p.payments||[]).forEach(function(x){ hist.push({date:x.date, p:p, amount:x.amount, method:x.method, ref:x.reference, s:{e:'🟢', t:'Paid', tone:'green'}}); });
+      var st = payslipStatus(p);
+      if(st==='processing') hist.push({date:todayISO(), p:p, amount:(p.pendingPayout||{}).amount, method:'mpesa', ref:'', s:{e:'⚪', t:'Processing', tone:'teal'}});
+      else if(st==='failed') hist.push({date:p.dueDate, p:p, amount:payslipRemaining(p), method:'mpesa', ref:'', s:{e:'🔴', t:'Failed', tone:'red'}});
+      else if(st!=='paid') hist.push({date:p.dueDate, p:p, amount:payslipRemaining(p), method:'', ref:'', s:{e:'🟡', t:'Pending', tone:'orange'}});
+    });
+    hist.sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
+    var hpg = paginate('my-pay-history', hist);
+    var histCard = '<div class="card"><div class="card-title"><h3>Payment history</h3><span class="hint">🟢 Paid · 🟡 Pending · 🔴 Failed · ⚪ Processing</span></div>'+
+      '<div class="table-wrap">'+(hist.length ? '<table><thead><tr><th>Date</th><th>For</th><th class="num">Amount</th><th class="pay-hide-sm">Method</th><th>Status</th></tr></thead><tbody>'+hpg.items.map(function(h){
+        return '<tr><td>'+(h.date?dShort(h.date):'—')+'</td><td>'+esc(payPeriodLabel(h.p))+'</td><td class="num">'+fmtMoney(h.amount||0)+'</td><td class="pay-hide-sm">'+esc(PAY_METHOD_LABEL[h.method]||'—')+(h.ref?'<div class="hint">'+esc(h.ref)+'</div>':'')+'</td><td><span class="cattle-pill tone-'+h.s.tone+'">'+h.s.e+' '+h.s.t+'</span></td></tr>'; }).join('')+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>No payments yet.</div></div>')+'</div>'+pagerHtml('my-pay-history', hpg.pageCount, hpg.page)+'</div>';
+    // Statements + salary history
+    var stmtCard = '<div class="card"><div class="card-title"><h3>Statements</h3></div>'+
+      '<p class="hint">Download a summary of your salary — useful for a bank, a loan or a SACCO.</p>'+
+      '<form data-form="my-statement"><div class="field-grid">'+payRangeFields()+'</div><div class="modal-foot" style="justify-content:flex-start"><button class="btn primary" type="submit">'+ICONS.download+'Download statement (PDF)</button></div></form>'+
+      '<h4 class="fp-sub">Salary history</h4>'+(mySalaryHistory===null ? '<div class="hint" id="my-sal-hist">Loading…</div>' : payHistoryTableHtml(mySalaryHistory))+'</div>';
+    if(mySalaryHistory===null && myEmployee){
+      payLoadHistory(myEmployee.id).then(function(l){ mySalaryHistory = l; if(ui.section==='mypay') render(); }).catch(function(){ mySalaryHistory = []; });
+    }
+    return hero+tiles+noteHtml+slipsCard+histCard+stmtCard;
   }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
@@ -11119,6 +11735,7 @@
     income:{ topbar:function(){ return topbarHTML(t('title.income','Income'),t('sub.income','Money coming in, by category'), currencySelectHTML()+addBtn('open-add-income','Add income'), PICS.income); }, panel:function(){ return moneyBreakdownPanel(state.incomes, state.settings.incomeCategories, 'income'); } },
     customers:{ topbar:function(){ return topbarHTML(t('title.customers','Sales & Customers'),t('sub.customers','Buyers, repeat and one-off, and what they bought'), addBtn('open-add-customer','Add customer'), PICS.customers); }, panel:customersPanel },
     payroll:{ topbar:function(){ return topbarHTML('Salaries &amp; Payroll', 'Confidential — employees, payslips and salary payments', '<button class="btn primary" data-action="open-payslip" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'New payslip</button>', NAV_ICONS.payroll); }, panel:payrollPanel },
+    mypay:{ topbar:function(){ return topbarHTML('Salary &amp; Benefits', 'Your salary, payslips and payments — private to you', '', NAV_ICONS.payroll); }, panel:myPayPanel },
     finance:{ topbar:function(){ return topbarHTML(t('title.finance','Finance'),t('sub.finance','Your poultry-only bank account'), financeTopbarActions(), PICS.finance); }, panel:financePanel },
     about:{ topbar:function(){ return topbarHTML(t('title.about','About'),t('sub.about','The story behind Kenokip Farm'), isAdminLevel() ? '<button class="btn" data-action="open-edit-about">'+ICONS.edit+'Edit</button>' : '', PICS.about); }, panel:aboutPanel },
     settings:{ topbar:function(){ return topbarHTML(t('title.settings','Settings'),t('sub.settings','Currencies, categories & backup'), readOnlyBadge(), PICS.settings); }, panel:settingsPanel },
@@ -12290,9 +12907,30 @@
       case 'open-payslip': if(!payrollEmployees.filter(function(e){ return e.active!==false; }).length){ toast('Add an employee first (Employees tab).'); break; } openModal(payslipFormHtml(a1||null)); (function(){ var f = document.querySelector('form[data-form="payslip"]'); if(f) updatePayslipPreview(f); })(); break;
       case 'open-pay-salary': openModal(paySalaryFormHtml(a1)); break;
       case 'payslip-pdf': payslipPdf(a1); break;
-      case 'payroll-report-pdf': payrollReportPdf(a1); break;
-      case 'payroll-report-csv': payrollReportCsv(a1); break;
-      case 'prepare-payslips': payrollCall('preparePayslips', {date: todayISO()}, function(d){ return d.made ? d.made+' payslip'+(d.made===1?'':'s')+' prepared.' : 'Everyone already has a payslip for this period.'; }); break;
+      case 'payslip-print': payslipPdf(a1, 'print'); break;
+      case 'payslip-view': payslipViewModal(a1); break;
+      case 'pay-report-pdf': payReportExport('pdf'); break;
+      case 'pay-report-csv': payReportExport('csv'); break;
+      case 'pay-statement-open': payStatementModal(); break;
+      case 'pay-history': payHistoryModal(a1); break;
+      case 'pay-filter-reset': ui.payF = {}; render(); break;
+      case 'pay-approve': payBulk('approvePayslips', [a1], 'approve'); break;
+      case 'pay-submit': payBulk('submitPayslips', [a1], 'submit'); break;
+      case 'pay-approve-all': confirmModal('Approve every payslip that is waiting? Check the figures first — approved payslips can be paid.', function(){
+        payBulk('approvePayslips', payslipsList.filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; }).map(function(p){ return p.id; }), 'approve'); }, {danger:false, title:'Approve payslips', confirmLabel:'Approve'}); break;
+      case 'pay-approve-shown': confirmModal('Approve the payslips shown? Check the figures first — approved payslips can be paid.', function(){
+        payBulk('approvePayslips', payFilteredSlips().filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; }).map(function(p){ return p.id; }), 'approve'); }, {danger:false, title:'Approve payslips', confirmLabel:'Approve'}); break;
+      case 'pay-submit-all': payBulk('submitPayslips', payslipsList.filter(function(p){ return payApproval(p)==='draft' && payslipStatus(p)!=='paid'; }).map(function(p){ return p.id; }), 'submit'); break;
+      case 'pay-submit-shown': payBulk('submitPayslips', payFilteredSlips().filter(function(p){ return payApproval(p)==='draft' && payslipStatus(p)!=='paid'; }).map(function(p){ return p.id; }), 'submit'); break;
+      case 'pay-resend': payrollCall('resendPayslipEmail', {id:a1}, function(d){ return d.status==='sent' ? 'Payslip email sent.' : d.status==='skipped' ? 'No email address for this employee — add one on the Employees tab.' : 'Email failed: '+(d.error||'unknown error'); }); break;
+      case 'pay-note-read': markNoticesRead(function(n){ return n.id===a1; }); render(); break;
+      case 'pay-notes-read': markNoticesRead(function(n){ return n.link==='mypay'; }); render(); break;
+      case 'pay-settings-defaults': (function(){ var f = document.querySelector('form[data-form="pay-settings"]'); if(!f) return;
+        var d = PAY_STAT_DEFAULT, set = function(n, v){ if(f.elements[n]) f.elements[n].value = v; };
+        set('nssfRate', 6); set('nssfLEL', d.nssfLEL); set('nssfUEL', d.nssfUEL); set('shifRate', 2.75); set('shifMin', d.shifMin); set('housingRate', 1.5); set('relief', d.relief);
+        for(var i=0;i<6;i++){ var b = d.bands[i]; set('bw'+i, b && b.w ? b.w : ''); set('br'+i, b ? Math.round(b.r*1000)/10 : ''); }
+        toast('2026 defaults filled in — tap Save settings to keep them.'); })(); break;
+      case 'prepare-payslips': payrollCall('preparePayslips', {date: todayISO()}, function(d){ return d.made ? d.made+' draft payslip'+(d.made===1?'':'s')+' prepared — check them, then '+(isAdmin()?'approve.':'submit for approval.') : 'Everyone already has a payslip for this period.'; }); break;
       case 'delete-payslip': confirmModal('Delete this unpaid payslip?', function(){ payrollCall('deletePayslip', {id:a1}, 'Payslip deleted.'); }); break;
       case 'undo-salary': confirmModal('Undo the payment(s) recorded on this payslip? It goes back to unpaid, and this month\'s wages in Expenses are corrected.', function(){
         payrollCall('undoSalaryPayment', {id:a1}, 'Payment undone.', function(d){ var ex = (state.expenses||[]).some(function(x){ return x.id==='exp_payroll_'+String(d.month||'').replace('-',''); }); if(ex) syncPayrollExpense(d.month, d.monthTotal); });
@@ -12961,7 +13599,11 @@
     if(name==='feed-plan-until'){ ui.feedPlanUntil = el.value; render(); return; }
     if(name==='import-file'){ importBackupFile(el.files[0]); el.value=''; return; }
     if(name==='profile-photo-file'){ uploadProfilePhoto(el.files[0]); el.value=''; return; }
-    if(name==='payroll-month'){ ui.payrollMonth = el.value; render(); return; }
+    if(name.indexOf('pay-filter:')===0){ payFilters()[name.slice(11)] = el.value; ui.pages && (ui.pages['payslips-list'] = 0); render(); return; }
+    if(name.indexOf('mypay-filter:')===0){ ui.myPayF = ui.myPayF || {}; ui.myPayF[name.slice(13)] = el.value; render(); return; }
+    if(name.indexOf('pay-rep:')===0){ var prk = name.slice(8); if(prk==='type') ui.payRepType = el.value; else if(prk==='month') ui.payRepMonth = el.value; else ui.payRepYear = el.value; render(); return; }
+    if(name==='pay-range'){ var prf = el.closest('form'); if(prf) Array.prototype.forEach.call(prf.querySelectorAll('.pay-range-custom'), function(x){ x.hidden = el.value!=='custom'; }); return; }
+    if(name==='payslip-auto'){ var paf = el.closest('form'); if(paf) updatePayslipPreview(paf); return; }
     if(name==='pay-mode'){
       var pmf = el.closest('form'); if(!pmf) return;
       var send = el.value==='send';
@@ -12970,15 +13612,16 @@
       var sb = pmf.querySelector('#pay-submit'); if(sb) sb.textContent = send ? 'Continue — '+fmtMoney(Number(pmf.elements.amount.value)||0) : 'Record payment';
       return;
     }
-    if(name==='payroll-report-month'){ ui.payrollReportMonth = el.value; render(); return; }
     if(name==='payslip-employee'){
       var pf = el.closest('form'), pe = payrollEmployees.find(function(x){ return x.id===el.value; });
       if(pf && pe){
         var setv = function(n, v){ if(pf.elements[n]) pf.elements[n].value = v ? v : ''; };
-        setv('basic', pe.payFrequency==='daily' ? pe.rate * Number((pf.elements.daysWorked||{}).value||1) : pe.rate); setv('overtimeRate', pe.overtimeRate);
+        setv('basic', pe.payFrequency==='daily' ? pe.rate * Number((pf.elements.daysWorked||{}).value||1) : pe.payFrequency==='hourly' ? pe.rate * Number((pf.elements.hoursWorked||{}).value||0) : pe.rate); setv('overtimeRate', pe.overtimeRate);
         PAY_ALLOW.forEach(function(a){ setv('al_'+a[0], (pe.allowances||{})[a[0]]); });
         PAY_DEDUCT.forEach(function(a){ setv('de_'+a[0], (pe.deductions||{})[a[0]]); });
+        if(pf.elements.autoStatutory) pf.elements.autoStatutory.checked = !!pe.statutory;
         var dr = pf.querySelector('#ps-days-row'); if(dr) dr.hidden = pe.payFrequency!=='daily';
+        var hr = pf.querySelector('#ps-hours-row'); if(hr) hr.hidden = pe.payFrequency!=='hourly';
         updatePayslipPreview(pf);
       }
       return;
@@ -13635,13 +14278,31 @@
       return;
     }
     if(name==='pay-employee'){
-      var pe = {}; ['id','name','uid','jobTitle','department','payFrequency','rate','payDay','overtimeRate','method','payTo','startDate'].forEach(function(k){ pe[k] = val(k)||''; });
-      pe.active = val('active')!=='0'; pe.allowances = {}; pe.deductions = {};
+      var pe = {}; ['id','name','uid','email','jobTitle','department','payFrequency','rate','payDay','overtimeRate','method','payTo','startDate','effectiveDate','changeReason'].forEach(function(k){ pe[k] = val(k)||''; });
+      pe.active = val('active')!=='0'; pe.statutory = !!(form.elements.statutory && form.elements.statutory.checked); pe.allowances = {}; pe.deductions = {};
       PAY_ALLOW.forEach(function(a){ pe.allowances[a[0]] = Number(val('al_'+a[0])||0); });
       PAY_DEDUCT.forEach(function(a){ pe.deductions[a[0]] = Number(val('de_'+a[0])||0); });
       payrollCall('savePayrollEmployee', pe, pe.id ? 'Employee updated.' : 'Employee added.', function(){ closeModal(); });
       return;
     }
+    if(name==='pay-settings'){
+      if(!isAdmin()){ toast('Only the farm owner can change payroll settings.'); return; }
+      var num = function(n){ var v = val(n); return v==='' || v==null ? null : Number(v); };
+      var bands = [];
+      for(var bi=0; bi<6; bi++){ var bw = num('bw'+bi), br = num('br'+bi); if(br!=null && br>0) bands.push({w: bw||0, r: br/100}); }
+      if(!bands.length){ toast('Add at least one PAYE band.'); return; }
+      if(bands.slice(0,-1).some(function(b){ return !b.w; })){ toast('Only the top PAYE band can have an empty width.'); return; }
+      var psBtn = form.querySelector('button[type="submit"]'); if(psBtn){ psBtn.disabled = true; psBtn.textContent = 'Saving…'; }
+      payrollCall('savePayrollSettings', {
+        requireApproval: !!(form.elements.requireApproval && form.elements.requireApproval.checked),
+        statutory: { nssfRate:(num('nssfRate')||0)/100, nssfLEL:num('nssfLEL'), nssfUEL:num('nssfUEL'), shifRate:(num('shifRate')||0)/100, shifMin:num('shifMin'), housingRate:(num('housingRate')||0)/100, relief:num('relief'), bands:bands, asOf:(val('asOf')||'').trim() },
+        appreciation:(val('appreciation')||'').trim(), farmEmail:(val('farmEmail')||'').trim(), farmPhone:(val('farmPhone')||'').trim(), farmLocation:(val('farmLocation')||'').trim()
+      }, 'Payroll settings saved.', function(){});
+      setTimeout(function(){ if(psBtn){ psBtn.disabled = false; psBtn.textContent = 'Save settings'; } }, 2500);
+      return;
+    }
+    if(name==='pay-statement'){ payStatementPdf(val('emp'), val('range'), val('from'), val('to')); closeModal(); return; }
+    if(name==='my-statement'){ payStatementPdf('me', val('range'), val('from'), val('to')); return; }
     if(name==='payslip'){
       var pv = payslipFormValues(form);
       payrollCall('savePayslip', pv, 'Payslip saved.', function(){ closeModal(); });

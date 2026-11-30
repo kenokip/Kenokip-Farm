@@ -329,8 +329,9 @@ service cloud.firestore {
     // ---- Salaries & Payroll (functions/payroll.js) -----------------------
     // Confidential. Readable only by the owner and the roles the owner has
     // allowed (meta/permissions.payrollManage: 'coadmin' / 'financial').
-    // A team member may read ONLY their own payslips, and only when the
-    // owner has turned on "team members can see their own payslips".
+    // Every team member may read ONLY their own employee record, salary
+    // history and payslips (Salary & Benefits) — unless the owner switches
+    // "team members can see their own payslips" off.
     // Nothing is ever written from the app — only the payroll functions.
     function payrollManager() {
       return request.auth != null && (request.auth.token.role == 'administrator' ||
@@ -340,12 +341,36 @@ service cloud.firestore {
             'financial' in get(/databases/$(database)/documents/meta/permissions).data.get('payrollManage', [])))));
     }
     function payslipSelfView() {
-      return exists(/databases/$(database)/documents/meta/permissions) &&
-        get(/databases/$(database)/documents/meta/permissions).data.get('payslipSelfView', false) == true;
+      return !exists(/databases/$(database)/documents/meta/permissions) ||
+        get(/databases/$(database)/documents/meta/permissions).data.get('payslipSelfView', true) == true;
     }
     match /payrollEmployees/{id} {
-      allow read: if payrollManager();
+      allow read: if payrollManager() ||
+        (isTeam() && resource.data.uid == request.auth.uid && payslipSelfView());
       allow write: if false;
+      // Salary change history (effective date, who authorised it).
+      match /salaryHistory/{h} {
+        allow read: if payrollManager() ||
+          (isTeam() && payslipSelfView() &&
+            get(/databases/$(database)/documents/payrollEmployees/$(id)).data.get('uid', '') == request.auth.uid);
+        allow write: if false;
+      }
+    }
+    // Statutory rates, approval rule, appreciation message. Owner changes
+    // them through savePayrollSettings; the team may read them (the app
+    // shows the rates used on payslips).
+    match /meta/payrollSettings {
+      allow read: if isTeam();
+      allow write: if false;
+    }
+    // In-app notifications (payslip ready, salary paid, …). Each person
+    // reads only their own and may only mark them read.
+    match /notifications/{id} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow update: if request.auth != null && resource.data.uid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read is bool;
+      allow create, delete: if false;
     }
     match /payslips/{id} {
       allow read: if payrollManager() ||

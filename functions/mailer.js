@@ -82,6 +82,27 @@ const templates = {
       text: o.title + '\n' + o.body + (o.url ? '\n' + o.url : ''),
     };
   },
+  // Salary paid. No attachment and no public link: the button opens the app,
+  // where only the employee (signed in) can see the payslip.
+  payslipPaid: function (o) {
+    const row = function (k, v) { return v ? '<tr><td style="padding:6px 0;color:' + C.grey + ';font-size:13px">' + k + '</td><td style="padding:6px 0;text-align:right;font-weight:700;font-size:14px">' + esc(v) + '</td></tr>' : ''; };
+    const money = 'KSh ' + Number(o.net || 0).toLocaleString('en-KE');
+    return {
+      subject: 'Your Salary Payslip \u2013 Kenokip Farm',
+      html: layout({
+        title: 'Your salary has been paid \uD83C\uDF31', preheader: 'Your payslip for ' + o.period + ' is ready in the Kenokip Farm app.',
+        bodyHtml: p('Hello ' + esc(o.name || '') + ',') +
+          p('Your salary payment for <strong>' + esc(o.period) + '</strong> has been processed successfully.') +
+          '<table role="presentation" width="100%" style="border-collapse:collapse;margin:4px 0 14px;border-top:1px solid #EEE9DA;border-bottom:1px solid #EEE9DA">' +
+          row('Net salary', money) + row('Payment date', o.date) + row('Payment method', o.method) + row('Reference', o.reference) + '</table>' +
+          p('Your payslip is ready in the Kenokip Farm app under <strong>Salary &amp; Benefits</strong>, where you can view, download or print it.') +
+          p('Thank you for your hard work, dedication, and contribution to the growth of Kenokip Farm. \uD83C\uDF31\uD83D\uDC13'),
+        buttonText: 'View my payslip', buttonUrl: o.url,
+        footer: o.appreciation || 'Thank you for being part of Kenokip Farm.',
+      }),
+      text: 'Hello ' + (o.name || '') + ',\n\nYour salary payment for ' + o.period + ' (' + money + ') has been processed successfully. Your payslip is ready in the Kenokip Farm app under Salary & Benefits: ' + o.url + '\n\nThank you for your hard work, dedication, and contribution to the growth of Kenokip Farm.',
+    };
+  },
   // Ready for the next stages (Careers & Contact Us).
   applicationReceived: function (o) {
     return {

@@ -1499,3 +1499,61 @@
 .pay-mode em{ font-style:normal; font-size:12px; color:var(--ink-2); }
 @media (max-width:520px){ .pay-mode{ grid-template-columns:minmax(0,1fr); } }
 .pay-send-only[hidden], .pay-record-only[hidden]{ display:none !important; }
+
+/* ---- Payroll v2: dashboard, filters, payslip view, Salary & Benefits ---- */
+.pay-tiles-6{ grid-template-columns:repeat(3, minmax(0,1fr)); }
+.pay-tiles-5{ grid-template-columns:repeat(5, minmax(0,1fr)); }
+@media (max-width:1100px){ .pay-tiles-5{ grid-template-columns:repeat(3, minmax(0,1fr)); } }
+@media (max-width:900px){ .pay-tiles-6, .pay-tiles-5{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
+.pay-approve-banner{ display:flex; gap:12px; align-items:center; flex-wrap:wrap; border-left:4px solid var(--gold); }
+.pay-filters{ display:flex; flex-wrap:wrap; gap:8px; margin:2px 0 10px; }
+.pay-filters .field{ width:auto; min-width:0; flex:0 1 auto; padding-top:7px; padding-bottom:7px; font-size:13px; }
+@media (max-width:520px){ .pay-filters .field{ flex:1 1 45%; } }
+.pay-bulk{ display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+.pay-id{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; white-space:nowrap; color:var(--forest-2); }
+.pay-bands{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
+.pay-bands > div{ display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr); gap:6px; align-items:center; padding:8px; border-radius:10px; background:var(--surface-2); }
+.pay-bands > div .hint{ grid-column:1/-1; }
+@media (max-width:700px){ .pay-bands{ grid-template-columns:minmax(0,1fr); } }
+.payslip-view{ border:1px solid var(--border-soft, var(--border)); border-radius:14px; overflow:hidden; background:var(--surface); }
+.psv-head{ display:flex; justify-content:space-between; align-items:center; gap:10px; padding:14px 16px; background:var(--forest); color:#fff; border-bottom:3px solid var(--gold); }
+.psv-farm{ font-weight:800; letter-spacing:.06em; text-transform:uppercase; font-size:15px; }
+.psv-title{ color:var(--gold); font-size:11.5px; letter-spacing:.12em; text-transform:uppercase; font-weight:700; }
+.psv-ref{ font-family:ui-monospace, Menlo, monospace; font-size:12px; opacity:.9; }
+.psv-info{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px 14px; padding:14px 16px; background:var(--gold-tint); }
+.psv-info span{ display:block; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-2); }
+.psv-info strong{ font-size:13.5px; }
+.psv-cols{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:14px; padding:14px 16px 4px; }
+.psv-cols h4{ margin:0 0 6px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--forest-2); }
+.psv-cols table{ width:100%; border-collapse:collapse; font-size:13px; }
+.psv-cols td{ padding:5px 0; border-bottom:1px solid var(--border-soft, var(--border)); }
+.psv-cols .tot td{ font-weight:700; border-bottom:none; border-top:2px solid var(--gold); }
+.psv-net{ margin:12px 16px; padding:14px 16px; border-radius:12px; background:var(--forest); color:#fff; display:flex; justify-content:space-between; align-items:center; border-left:5px solid var(--gold); }
+.psv-net span{ color:var(--gold); font-weight:700; letter-spacing:.08em; text-transform:uppercase; font-size:12px; }
+.psv-net strong{ font-size:26px; font-variant-numeric:tabular-nums; }
+.psv-status{ padding:0 16px; }
+.psv-thanks{ margin:12px 16px 16px; font-style:italic; color:var(--forest-2); font-size:13px; }
+@media (max-width:560px){ .psv-info{ grid-template-columns:repeat(2, minmax(0,1fr)); } .psv-cols{ grid-template-columns:minmax(0,1fr); } }
+.pay-hero{ display:flex; align-items:center; gap:16px; padding:20px 22px; margin-bottom:14px; border-radius:var(--radius, 16px); color:#fff;
+  background:linear-gradient(135deg, var(--forest) 0%, var(--forest-2) 70%, #3B7D5A 100%); border-bottom:3px solid var(--gold); box-shadow:var(--shadow-sm); }
+.pay-hero-text{ flex:1; min-width:0; }
+.pay-hero-kicker{ color:var(--gold); font-size:11.5px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+.pay-hero h2{ margin:4px 0 6px; font-size:22px; color:#fff; }
+.pay-hero p{ margin:0; opacity:.92; font-size:14px; max-width:60ch; }
+.pay-hero-art{ width:64px; height:64px; border-radius:50%; display:grid; place-items:center; background:rgba(233,185,73,.16); border:1px solid rgba(233,185,73,.45); color:var(--gold); flex:none; }
+.pay-hero-art svg{ width:32px; height:32px; }
+@media (max-width:520px){ .pay-hero{ padding:16px; } .pay-hero-art{ display:none; } }
+.pay-notes{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.pay-notes li{ display:flex; gap:10px; align-items:center; padding:10px 12px; border-radius:10px; background:var(--surface-2); }
+.pay-notes li > div{ flex:1; min-width:0; }
+.pay-notes li.unread{ background:var(--gold-tint); border-left:3px solid var(--gold); }
+:root[data-theme="dark"] .pay-notes li.unread, :root[data-theme="dark"] .psv-info{ background:color-mix(in srgb, var(--gold) 12%, var(--surface)); }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .pay-notes li.unread, :root:not([data-theme="light"]) .psv-info{ background:color-mix(in srgb, var(--gold) 12%, var(--surface)); } }
+.pay-notes .cattle-pill, td .cattle-pill{ white-space:nowrap; }
+@media (max-width:520px){
+  .pay-hide-sm{ display:none !important; }
+  [data-section="mypay"] .row-actions{ flex-wrap:wrap; justify-content:flex-end; }
+  [data-section="mypay"] .num .cattle-pill{ font-size:11px; }
+}
+.pay-show-sm{ display:none; }
+@media (max-width:520px){ .pay-show-sm{ display:block; margin-top:4px; } [data-section="mypay"] .row-actions{ flex-wrap:nowrap; } }

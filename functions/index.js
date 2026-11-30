@@ -65,7 +65,8 @@ const platform = require('./platform')(admin, db);
 Object.assign(exports, platform.triggers);
 Object.assign(exports, require('./sensors')(admin, db, platform.helpers).triggers);
 // Salaries & Payroll (stage 2).
-Object.assign(exports, require('./payroll')(admin, db, platform.helpers).triggers);
+const payrollMod = require('./payroll')(admin, db, platform.helpers);
+Object.assign(exports, payrollMod.triggers);
 
 // Team recognition ("Kudos") — congratulations + an optional reward note,
 // to one team member or everyone at once — see kudos.js.
@@ -950,6 +951,7 @@ exports.paySalaryViaMpesa = onCall({ secrets: B2C_SECRETS, region: 'us-central1'
   const amount = Math.round(Math.min(remaining, Number(d.amount) || remaining));
   if (remaining <= 0) throw new HttpsError('failed-precondition', 'This payslip is already fully paid.');
   if (amount < 10) throw new HttpsError('invalid-argument', 'M-Pesa can only send KSh 10 or more.');
+  if (!payrollMod.helpers.slipApproved(slip)) throw new HttpsError('failed-precondition', 'Approve this payslip first (Payroll → Payslips → Approve).');
 
   try { await financeGuard.helpers.verifyPayoutPin(request.auth.uid, pin); }
   catch (err) { await financeGuard.helpers.onFail(request, 'payout-pin', (err && err.message) || 'unknown'); throw err; }
@@ -1025,6 +1027,8 @@ async function settleSalaryPayout(originatorId, ok, info) {
       reference: pay.reference, pendingPayout: admin.firestore.FieldValue.delete(), payoutError: admin.firestore.FieldValue.delete(), updatedAtMs: Date.now() }, { merge: true });
   });
   await mapRef.set({ settled: ok ? 'paid' : 'failed', settledAtMs: Date.now(), receipt: info.receipt || null }, { merge: true });
+  // Employee: in-app notification + payslip email (email needs MAIL_SECRETS on the caller).
+  if (ok) await payrollMod.helpers.onPaid(m.payslipId, platform.helpers.mailCreds()).catch((e) => logger.error('payslip notify failed', e));
   await db.collection('auditLog').add({ atMs: Date.now(), uid: m.byUid || null, email: null, role: 'administrator', jobTitle: null,
     action: ok ? 'salary-mpesa-confirmed' : 'salary-mpesa-failed', detail: (m.name || '') + ' · KSh ' + m.amount + (info.receipt ? ' · ' + info.receipt : '') + (ok ? '' : ' · ' + (info.desc || '')), source: 'server' });
   return true;
@@ -1219,7 +1223,7 @@ exports.intasendSendMoneyWebhook = onRequest({ secrets: [INTASEND_WEBHOOK_SECRET
 // or not. Only a genuinely successful result (ResultCode 0) gets logged as
 // an approved withdrawal — same principle as deposits: nothing is counted
 // until Safaricom itself confirms it.
-exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
+exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET].concat(platform.helpers.MAIL_SECRETS) }, async (req, res) => {
   if (!checkWebhookSecret(req, res)) return;
   try {
     const result = req.body && req.body.Result;
@@ -1254,7 +1258,7 @@ exports.mpesaB2CResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (r
 
 // Safaricom calls this instead of mpesaB2CResult if the request timed out
 // before it could even be processed — nothing to log, just acknowledge it.
-exports.mpesaB2CTimeout = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
+exports.mpesaB2CTimeout = onRequest({ secrets: [MPESA_WEBHOOK_SECRET].concat(platform.helpers.MAIL_SECRETS) }, async (req, res) => {
   if (!checkWebhookSecret(req, res)) return;
   logger.info('B2C payout timed out', req.body);
   const r = req.body && req.body.Result;
