@@ -1084,6 +1084,8 @@
     expenses: lineIcon('<circle cx="12" cy="12" r="9"/><path d="M12 16.5v-9M8 11.5l4-4 4 4"/>'),
     finance: lineIcon('<path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>'),
     reports: lineIcon('<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-6"/><path d="M16 7h4v4"/>'),
+    careers: lineIcon('<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/><path d="M3 12.5h18"/><path d="M11 12.5v1.5h2v-1.5"/>'),
+    contact: lineIcon('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>'),
     payroll: lineIcon('<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><circle cx="8.5" cy="11" r="2.3"/><path d="M5 16.5c.6-1.7 2-2.6 3.5-2.6s2.9.9 3.5 2.6"/><path d="M14.5 10h4.5M14.5 13.5h3"/>'),
     team: lineIcon('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.6.8 2.7 2.6 3 5.2"/>'),
     directory: lineIcon('<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8M15 9.5h3.5M15 13h3.5"/>'),
@@ -1144,6 +1146,8 @@
       {key:'signoffs', label:'Pending signatures', icon:NAV_ICONS.signoffs}
     ]},
     {key:'about', label:'About the farm', icon:NAV_ICONS.about},
+    {key:'careers', label:'Careers', icon:NAV_ICONS.careers},
+    {key:'contact', label:'Contact us', icon:NAV_ICONS.contact},
     {key:'settings', label:'Settings', icon:NAV_ICONS.settings}
   ];
   // Phone bottom bar: a short list of the most-used destinations plus
@@ -1170,6 +1174,8 @@
     var pendingCount = pendingSignoffsForAdmin.filter(function(d){ return d.status==='pending'; }).length;
     function badgeFor(key){
       if(key==='mypay') return unreadPayNotices();
+      if(key==='careers') return newApplicationsCount();
+      if(key==='contact') return newMessagesCount();
       if(key==='payroll' || key==='money-group') return isAdmin() ? payslipsList.filter(function(p){ return payApproval(p)!=='approved' && payslipStatus(p)!=='paid'; }).length : 0;
       return key==='messages' ? unread : (key==='signoffs' ? pendingCount : 0);
     }
@@ -1317,6 +1323,7 @@
   function readOnlyBadge(){ return readOnly ? '<span class="pill">Read-only</span>' : ''; }
 
   function bannerHTML(){
+    if(readOnly && (ui.section==='careers' || ui.section==='contact')) return '';
     if(readOnly) return '<div class="banner bad">You\'re viewing a read-only copy of this ledger — changes here won\'t be saved.</div>';
     if(offlineSessionActive) return '<div class="banner">You\'re offline — signed in using your last saved session. Some things (Messages, Team Directory, Finance) may show stale data until you\'re back online.</div>';
     if(localMode && !cloudMode) return '<div class="banner">This device couldn\'t reach the shared farm database — changes are saved only here until it reconnects.</div>';
@@ -1538,7 +1545,7 @@
       return;
     }
     setAppChromeHidden(false);
-    if(pendingGoSection && currentUser && sectionAllowed(pendingGoSection)){ ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
+    if(pendingGoSection && (currentUser || guestMode) && sectionAllowed(pendingGoSection)){ ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
     if(!sectionAllowed(ui.section)){ ui.section = 'overview'; saveUIPref(); }
     renderNav();
     var sec = SECTIONS[ui.section] || SECTIONS.overview;
@@ -8131,6 +8138,7 @@
         '<h1>Kenokip Farm</h1><p class="hint">Poultry Keeping — sign in to your account, or continue as a guest to view the farm\'s records.</p>'+
         '<button class="btn primary" data-action="auth-gate-signin"><span class="inline-ico" style="width:18px; height:18px">'+ICONS.feather+'</span>Sign in</button>'+
         '<button class="btn" data-action="auth-gate-guest">Continue as Guest</button>'+
+        '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>'+
       '</div>';
     }
     return '<div class="auth-split">'+authGatePhotoPanelHtml()+'<div class="auth-form-panel">'+formHtml+'</div></div>';
@@ -8901,7 +8909,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -9880,6 +9888,325 @@
       payLoadHistory(myEmployee.id).then(function(l){ mySalaryHistory = l; if(ui.section==='mypay') render(); }).catch(function(){ mySalaryHistory = []; });
     }
     return hero+tiles+noteHtml+slipsCard+histCard+stmtCard;
+  }
+  /* ============================= CAREERS & CONTACT US ============================= */
+  // Public pages: anyone (signed in or a guest) can see open jobs, apply,
+  // and send the farm a message. Every submission goes through the careers
+  // Cloud Functions (functions/careers.js). Applications, CVs and messages
+  // are readable only by the owner and co-administrator (firestore.rules).
+  var jobsList = [], applicationsList = [], contactMsgs = [], contactInfo = null;
+  var jobsSyncMode = null, jobsUnsub = null, recruitSyncStarted = false, contactInfoSyncStarted = false, recruitLoaded = false;
+  var JOB_TYPE_LABEL = { 'full-time':'Full-time', 'part-time':'Part-time', casual:'Casual', contract:'Contract', internship:'Internship', attachment:'Attachment' };
+  var APP_STATUS = [['new','New','blue'],['reviewing','Reviewing','teal'],['shortlisted','Shortlisted','purple'],['interview','Interview','orange'],['offered','Offered','orange'],['hired','Hired','green'],['rejected','Not successful','red'],['withdrawn','Withdrawn','red']];
+  var CONTACT_CATS = [['general','General enquiry'],['eggs','Buying eggs'],['chicks','Buying chicks / birds'],['milk','Milk & dairy'],['animals','Buying animals'],['visit','Farm visit'],['partnership','Partnership / supply'],['job','Jobs'],['other','Other']];
+  var MSG_STATUS = { 'new':['New','blue'], read:['Read','teal'], replied:['Replied','green'], closed:['Closed','purple'] };
+  var EXPERIENCE_OPTS = ['No experience yet','Less than 1 year','1–2 years','3–5 years','More than 5 years'];
+  var EDUCATION_OPTS = ['Primary','Secondary (KCSE)','Certificate','Diploma','Degree','Other'];
+  var CONTACT_DEFAULTS = { phone:'0706 801820', whatsapp:'0706 801820', email:'', location:'Marumbasi, Kericho County, Kenya', hours:'Monday – Saturday, 7:00 am – 6:00 pm', directions:'', mapUrl:'' };
+  function appStatusInfo(k){ return APP_STATUS.find(function(s){ return s[0]===k; }) || APP_STATUS[0]; }
+  function cInfo(){ return Object.assign({}, CONTACT_DEFAULTS, contactInfo || {}); }
+  function waLink(phone){ var d = String(phone||'').replace(/\D/g,''); if(/^0[17]\d{8}$/.test(d)) d = '254'+d.slice(1); return d ? 'https://wa.me/'+d : ''; }
+  function telLink(phone){ return 'tel:'+String(phone||'').replace(/[^\d+]/g,''); }
+  function jobIsOpen(j){ return j.status==='open' && (!j.deadline || j.deadline >= todayISO()); }
+  function ensureCareersSync(){
+    if(!db) return;
+    if(!contactInfoSyncStarted){
+      contactInfoSyncStarted = true;
+      db.collection('meta').doc('contactInfo').onSnapshot(function(d){ contactInfo = d.exists ? d.data() : null; if(ui.section==='contact' || ui.section==='careers') render(); }, function(){ contactInfoSyncStarted = false; });
+    }
+    var mode = isAdminLevel() ? 'admin' : 'public';
+    if(jobsSyncMode !== mode){
+      if(jobsUnsub){ try{ jobsUnsub(); }catch(e){} }
+      jobsSyncMode = mode; jobsList = [];
+      var q = mode==='admin' ? db.collection('jobs') : db.collection('jobs').where('status','==','open');
+      jobsUnsub = q.onSnapshot(function(snap){
+        jobsList = []; snap.forEach(function(d){ jobsList.push(Object.assign({id:d.id}, d.data())); });
+        jobsList.sort(function(a,b){ return (b.createdAtMs||0)-(a.createdAtMs||0); });
+        if(ui.section==='careers') render();
+      }, function(){ jobsSyncMode = null; });
+    }
+    if(mode==='admin' && !recruitSyncStarted){
+      recruitSyncStarted = true;
+      db.collection('applications').orderBy('submittedAtMs','desc').limit(500).onSnapshot(function(snap){
+        applicationsList = []; snap.forEach(function(d){ applicationsList.push(Object.assign({id:d.id}, d.data())); });
+        recruitLoaded = true; if(ui.section==='careers') render(); else renderNav();
+      }, function(){ recruitSyncStarted = false; recruitLoaded = true; });
+      db.collection('contactMessages').orderBy('submittedAtMs','desc').limit(500).onSnapshot(function(snap){
+        contactMsgs = []; snap.forEach(function(d){ contactMsgs.push(Object.assign({id:d.id}, d.data())); });
+        if(ui.section==='contact') render(); else renderNav();
+      }, function(){ recruitSyncStarted = false; });
+    }
+    if(mode!=='admin'){ applicationsList = []; contactMsgs = []; }
+  }
+  function newApplicationsCount(){ return isAdminLevel() ? applicationsList.filter(function(a){ return a.status==='new'; }).length : 0; }
+  function newMessagesCount(){ return isAdminLevel() ? contactMsgs.filter(function(m){ return m.status==='new'; }).length : 0; }
+  function careersCall(name, data, okMsg, after, btn){
+    if(!(window.firebase && firebase.functions)){ toast('You\'re offline — try again when you\'re connected.'); return; }
+    var label = btn ? btn.innerHTML : null; if(btn){ btn.disabled = true; btn.textContent = 'Sending…'; }
+    return firebase.functions().httpsCallable(name)(data).then(function(r){
+      if(okMsg) toast(typeof okMsg==='function' ? okMsg(r.data||{}) : okMsg);
+      if(after) after(r.data||{});
+    }).catch(function(err){
+      toast((err && err.message && !/^internal$/i.test(err.message)) ? err.message : 'Could not send — check your connection and try again.', {duration:6000});
+    }).then(function(){ if(btn && document.body.contains(btn)){ btn.disabled = false; btn.innerHTML = label; } });
+  }
+  function honeypotHtml(){ return '<input type="text" name="website" tabindex="-1" autocomplete="off" class="hp-field" aria-hidden="true"><input type="hidden" name="startedAtMs" value="'+Date.now()+'">'; }
+  function sentModal(title, ref, body){
+    openModal('<div class="sent-modal"><div class="sent-icon">🌱</div><h3>'+esc(title)+'</h3>'+(ref?'<div class="sent-ref">Reference <strong>'+esc(ref)+'</strong></div>':'')+'<p>'+body+'</p>'+
+      '<button class="btn primary" data-action="close-modal">Done</button></div>');
+  }
+
+  // ---- Careers page -------------------------------------------------------------
+  function careersPanel(){
+    ensureCareersSync();
+    var ci = cInfo(), admin = isAdminLevel();
+    var open = jobsList.filter(jobIsOpen);
+    var jobCards = open.map(function(j){
+      return '<article class="job-card">'+
+        '<div class="job-card-head"><h4>'+esc(j.title)+'</h4><div class="job-pills">'+cattlePill('green', JOB_TYPE_LABEL[j.type]||'Job')+(j.department?cattlePill('teal', j.department):'')+'</div></div>'+
+        '<div class="job-meta"><span>📍 '+esc(j.location||'Marumbasi')+'</span>'+(j.salary?'<span>💰 '+esc(j.salary)+'</span>':'')+(j.deadline?'<span>🗓️ Apply by '+dShort(j.deadline)+'</span>':'')+(j.openings>1?'<span>👥 '+j.openings+' openings</span>':'')+'</div>'+
+        (j.summary||j.description ? '<p class="job-summary">'+esc(j.summary || String(j.description).slice(0,220)+(String(j.description).length>220?'…':''))+'</p>' : '')+
+        '<div class="job-actions"><button class="btn primary" data-action="job-open:'+j.id+'">View &amp; apply</button></div>'+
+      '</article>';
+    }).join('');
+    var publicCard = '<div class="card"><div class="card-title"><h3>Open positions</h3><span class="hint">'+open.length+' open</span></div>'+
+      '<div class="careers-hero"><div class="careers-hero-text"><div class="careers-kicker">Careers at Kenokip Farm</div><h2>Grow with us 🌱</h2>'+
+        '<p>'+esc(ci.careersIntro || 'We are a family poultry and dairy farm in Marumbasi, Kericho County. We look for honest, hard-working people who love animals and want to learn. Apply below — it takes about 5 minutes.')+'</p></div></div>'+
+      (open.length ? '<div class="job-grid">'+jobCards+'</div>'
+        : '<div class="empty">'+ICONS.empty+'<div>There are no open positions right now. Check back soon, or <a href="#" data-action="nav:contact">send us a message</a> and we\'ll keep your details.</div></div>')+
+    '</div>';
+    if(!admin) return publicCard;
+    // Owner / co-admin
+    var y0 = todayISO().slice(0,4);
+    var nNew = newApplicationsCount(), nShort = applicationsList.filter(function(a){ return a.status==='shortlisted' || a.status==='interview' || a.status==='offered'; }).length;
+    var nHired = applicationsList.filter(function(a){ return a.status==='hired' && String(new Date(a.submittedAtMs||0).getFullYear())===y0; }).length;
+    var tiles = '<div class="fp-tiles">'+
+      statTile('Open positions', String(open.length), '<div class="hint">'+jobsList.length+' job'+(jobsList.length===1?'':'s')+' in total</div>', 'green')+
+      statTile('New applications', String(nNew), '<div class="hint">Waiting to be looked at</div>', 'blue')+
+      statTile('In progress', String(nShort), '<div class="hint">Shortlisted, interview or offered</div>', 'orange')+
+      statTile('Hired in '+y0, String(nHired), '<div class="hint">From '+applicationsList.length+' application'+(applicationsList.length===1?'':'s')+'</div>', 'purple')+
+    '</div>';
+    return tiles+publicCard+applicationsCardHtml()+manageJobsCardHtml();
+  }
+  function applicationsCardHtml(){
+    var f = ui.appF = ui.appF || {};
+    var list = applicationsList.filter(function(a){
+      if(f.job && a.jobId!==f.job) return false;
+      if(f.status && a.status!==f.status) return false;
+      if(f.q){ var q = f.q.toLowerCase(); if(((a.name||'')+' '+(a.phone||'')+' '+(a.email||'')+' '+(a.ref||'')).toLowerCase().indexOf(q)===-1) return false; }
+      return true;
+    });
+    var jobOpts = {}; applicationsList.forEach(function(a){ jobOpts[a.jobId] = a.jobTitle; });
+    var pg = paginate('applications', list);
+    var rows = pg.items.map(function(a){
+      var s = appStatusInfo(a.status);
+      return '<tr class="'+(a.status==='new'?'row-new':'')+'"><td><strong>'+esc(a.name)+'</strong><div class="hint">'+esc(a.ref)+' · '+esc(a.phone||'')+'</div></td>'+
+        '<td>'+esc(a.jobTitle)+(a.cv?'<div class="hint">📎 CV</div>':'')+'</td><td>'+(a.submittedAtMs?dShort(toISO(new Date(a.submittedAtMs))):'—')+'</td>'+
+        '<td>'+cattlePill(s[2], s[1])+(a.rating?'<div class="hint">'+'★★★★★'.slice(0,a.rating)+'</div>':'')+'</td>'+
+        '<td><div class="row-actions"><button class="btn sm primary" data-action="app-open:'+a.id+'">Open</button></div></td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Applications</h3><span class="hint">🔒 Owner &amp; co-admin only</span></div>'+
+      '<div class="pay-filters">'+
+        '<select class="field" data-change="app-filter:job"><option value="">All jobs</option>'+Object.keys(jobOpts).map(function(k){ return '<option value="'+esc(k)+'" '+(f.job===k?'selected':'')+'>'+esc(jobOpts[k])+'</option>'; }).join('')+'</select>'+
+        '<select class="field" data-change="app-filter:status"><option value="">Any status</option>'+APP_STATUS.map(function(s){ return '<option value="'+s[0]+'" '+(f.status===s[0]?'selected':'')+'>'+s[1]+'</option>'; }).join('')+'</select>'+
+        '<input class="field" type="search" placeholder="Search name, phone, ref" value="'+esc(f.q||'')+'" data-change="app-filter:q">'+
+      '</div>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Applicant</th><th>Job</th><th>Applied</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>'+(applicationsList.length ? 'No applications match.' : 'No applications yet. Post a job on the Manage jobs tab — people apply from the Careers page.')+'</div></div>')+'</div>'+
+      pagerHtml('applications', pg.pageCount, pg.page)+'</div>';
+  }
+  function manageJobsCardHtml(){
+    var rows = jobsList.map(function(j){
+      var open = jobIsOpen(j), expired = j.status==='open' && !open;
+      return '<tr><td><strong>'+esc(j.title)+'</strong><div class="hint">'+esc([JOB_TYPE_LABEL[j.type], j.department].filter(Boolean).join(' · '))+'</div></td>'+
+        '<td>'+(j.deadline?dShort(j.deadline):'—')+'</td><td class="num">'+(j.applications||0)+'</td>'+
+        '<td>'+(open ? cattlePill('green','Open') : expired ? cattlePill('orange','Deadline passed') : cattlePill('purple','Closed'))+'</td>'+
+        '<td><div class="row-actions"><button class="icon-btn" data-action="job-edit:'+j.id+'" title="Edit">'+ICONS.edit+'</button>'+
+          '<button class="btn sm" data-action="job-toggle:'+j.id+'">'+(j.status==='open'?'Close':'Reopen')+'</button>'+
+          '<button class="icon-btn" data-action="job-delete:'+j.id+'" title="Delete">'+ICONS.trash+'</button></div></td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Manage jobs</h3><button class="btn sm primary" data-action="job-edit">'+ICONS.plus+'Post a job</button></div>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Job</th><th>Apply by</th><th class="num">Applications</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>No jobs posted yet.</div></div>')+'</div>'+
+      '<p class="hint" style="margin-top:10px">Open jobs appear on the public Careers page. Closing a job keeps its applications.</p></div>';
+  }
+  function jobFormHtml(id){
+    var j = id ? jobsList.find(function(x){ return x.id===id; }) : null;
+    j = j || { type:'full-time', location:'Marumbasi, Kericho County', openings:1, status:'open', askCv:true };
+    var ta = function(name, v, label, rows, ph){ return '<div class="field-row" style="grid-column:1/-1"><label>'+label+'</label><textarea class="field" name="'+name+'" rows="'+(rows||3)+'" placeholder="'+esc(ph||'')+'">'+esc(v||'')+'</textarea></div>'; };
+    return '<div class="modal-head"><h3>'+(j.id?'Edit job':'Post a job')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="job"><input type="hidden" name="id" value="'+esc(j.id||'')+'"><div class="field-grid">'+
+        '<div class="field-row"><label>Job title</label><input class="field" name="title" maxlength="80" value="'+esc(j.title||'')+'" required placeholder="e.g. Poultry attendant"></div>'+
+        '<div class="field-row"><label>Department</label><input class="field" name="department" maxlength="60" value="'+esc(j.department||'')+'" placeholder="e.g. Poultry, Dairy"></div>'+
+        '<div class="field-row"><label>Type</label><select class="field" name="type">'+Object.keys(JOB_TYPE_LABEL).map(function(k){ return '<option value="'+k+'" '+(j.type===k?'selected':'')+'>'+JOB_TYPE_LABEL[k]+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Location</label><input class="field" name="location" maxlength="80" value="'+esc(j.location||'')+'"></div>'+
+        '<div class="field-row"><label>Pay (optional)</label><input class="field" name="salary" maxlength="80" value="'+esc(j.salary||'')+'" placeholder="e.g. KSh 12,000 a month + housing"></div>'+
+        '<div class="field-row"><label>Openings</label><input class="field" type="number" min="1" max="50" name="openings" value="'+(j.openings||1)+'"></div>'+
+        '<div class="field-row"><label>Apply by (optional)</label><input class="field" type="date" name="deadline" value="'+esc(j.deadline||'')+'"></div>'+
+        '<div class="field-row"><label>Status</label><select class="field" name="status"><option value="open" '+(j.status!=='closed'?'selected':'')+'>Open — show on Careers</option><option value="closed" '+(j.status==='closed'?'selected':'')+'>Closed — hidden</option></select></div>'+
+        ta('summary', j.summary, 'Short summary (shown on the job card)', 2, 'One or two sentences')+
+        ta('description', j.description, 'What the job involves', 5, 'Daily duties…')+
+        ta('requirements', j.requirements, 'Requirements', 4, 'One per line, e.g. KCSE certificate, experience with layers…')+
+        ta('benefits', j.benefits, 'What we offer (optional)', 3, 'e.g. Housing, meals, training, NSSF & SHIF')+
+      '</div>'+
+      '<label class="perm-check" style="margin-top:8px"><input type="checkbox" name="askCv" value="1" '+(j.askCv!==false?'checked':'')+'> Let applicants attach a CV (optional for them)</label>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(j.id?'Save':'Post job')+'</button></div></form>';
+  }
+  function lines(txt){ return String(txt||'').split('\n').map(function(l){ return l.replace(/^[-•*]\s*/,'').trim(); }).filter(Boolean); }
+  function jobModalHtml(id){
+    var j = jobsList.find(function(x){ return x.id===id; });
+    if(!j) return '<div class="modal-head"><h3>Job</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">This job is no longer available.</p>';
+    var open = jobIsOpen(j);
+    var list = function(t){ var l = lines(t); return l.length>1 ? '<ul class="job-list">'+l.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>' : '<p>'+esc(t)+'</p>'; };
+    return '<div class="modal-head"><h3>'+esc(j.title)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="job-pills" style="margin-bottom:8px">'+cattlePill('green', JOB_TYPE_LABEL[j.type]||'Job')+(j.department?cattlePill('teal', j.department):'')+'</div>'+
+      '<div class="job-meta"><span>📍 '+esc(j.location||'')+'</span>'+(j.salary?'<span>💰 '+esc(j.salary)+'</span>':'')+(j.deadline?'<span>🗓️ Apply by '+dLong(j.deadline)+'</span>':'')+'</div>'+
+      (j.description ? '<h4 class="fp-sub">The job</h4>'+list(j.description) : '')+
+      (j.requirements ? '<h4 class="fp-sub">What you need</h4>'+list(j.requirements) : '')+
+      (j.benefits ? '<h4 class="fp-sub">What we offer</h4>'+list(j.benefits) : '')+
+      (open ? applyFormHtml(j) : '<div class="banner" style="margin-top:12px"><div>Applications for this job have closed.</div></div>');
+  }
+  function applyFormHtml(j){
+    var sel = function(name, opts, label){ return '<div class="field-row"><label>'+label+'</label><select class="field" name="'+name+'"><option value="">Choose…</option>'+opts.map(function(o){ return '<option>'+esc(o)+'</option>'; }).join('')+'</select></div>'; };
+    return '<form data-form="apply" class="apply-form"><h4 class="fp-sub">Apply for this job</h4><input type="hidden" name="jobId" value="'+esc(j.id)+'">'+honeypotHtml()+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Full name *</label><input class="field" name="name" maxlength="80" required autocomplete="name" value="'+esc((currentUser&&currentUser.name)||'')+'"></div>'+
+        '<div class="field-row"><label>Phone *</label><input class="field" type="tel" name="phone" maxlength="20" required autocomplete="tel" placeholder="07XX XXX XXX"></div>'+
+        '<div class="field-row"><label>Email (optional)</label><input class="field" type="email" name="email" maxlength="120" autocomplete="email" placeholder="We\'ll email you a confirmation"></div>'+
+        '<div class="field-row"><label>Where do you live?</label><input class="field" name="location" maxlength="80" placeholder="e.g. Kericho town"></div>'+
+        sel('experience', EXPERIENCE_OPTS, 'Farm experience')+sel('education', EDUCATION_OPTS, 'Highest education')+
+        '<div class="field-row"><label>When can you start?</label><input class="field" type="date" name="availableFrom" min="'+todayISO()+'"></div>'+
+        (j.askCv!==false ? '<div class="field-row"><label>CV (optional — PDF, Word or photo, max 3 MB)</label><input class="field" type="file" name="cv" accept=".pdf,.doc,.docx,image/jpeg,image/png"></div>' : '')+
+        '<div class="field-row" style="grid-column:1/-1"><label>Tell us about yourself</label><textarea class="field" name="message" rows="4" maxlength="2500" placeholder="Your experience with poultry, dairy or farm work, and why you\'d like this job"></textarea></div>'+
+      '</div>'+
+      '<label class="perm-check" style="margin-top:8px"><input type="checkbox" name="consent" value="1" required> I agree that Kenokip Farm may keep my details to consider my application. I can ask for them to be deleted at any time.</label>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Send application</button></div></form>';
+  }
+  function readCvFile(file){
+    return new Promise(function(resolve, reject){
+      if(!file) return resolve(null);
+      var okTypes = ['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/jpeg','image/png'];
+      var type = file.type || ({pdf:'application/pdf', doc:'application/msword', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})[String(file.name).split('.').pop().toLowerCase()] || '';
+      if(okTypes.indexOf(type)===-1) return reject(new Error('Your CV must be a PDF, Word document or photo (JPG/PNG).'));
+      if(file.size > 3*1024*1024) return reject(new Error('Your CV is bigger than 3 MB — try a PDF, or a smaller photo.'));
+      var r = new FileReader();
+      r.onload = function(){ resolve({ name:file.name, type:type, data:String(r.result).split(',')[1] }); };
+      r.onerror = function(){ reject(new Error('Could not read that file.')); };
+      r.readAsDataURL(file);
+    });
+  }
+  function applicationModalHtml(id){
+    var a = applicationsList.find(function(x){ return x.id===id; });
+    if(!a) return '<div class="modal-head"><h3>Application</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">No longer available.</p>';
+    var s = appStatusInfo(a.status), wa = waLink(a.phone);
+    var info = [['Phone', a.phone], ['Email', a.email], ['Lives in', a.location], ['Experience', a.experience], ['Education', a.education], ['Can start', a.availableFrom ? dLong(a.availableFrom) : ''], ['Applied', a.submittedAtMs ? fmtDate(new Date(a.submittedAtMs),{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '']].filter(function(x){ return x[1]; });
+    var hist = (a.history||[]).slice().reverse().map(function(h){ return '<li><strong>'+esc(appStatusInfo(h.status)[1])+'</strong> · '+esc(h.by||'')+' · '+(h.atMs?fmtDate(new Date(h.atMs),{day:'numeric',month:'short'}):'')+
+      (h.note?'<div class="hint">📝 '+esc(h.note)+'</div>':'')+(h.message?'<div class="hint">✉️ '+esc(h.message)+(h.emailed&&h.emailed!=='sent'?' (email '+esc(h.emailed)+')':'')+'</div>':'')+'</li>'; }).join('');
+    return '<div class="modal-head"><h3>'+esc(a.name)+' <span class="hint">'+esc(a.ref)+'</span></h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="hint" style="margin-bottom:8px">Applied for <strong>'+esc(a.jobTitle)+'</strong> · '+cattlePill(s[2], s[1])+'</div>'+
+      '<div class="contact-actions">'+(a.phone?'<a class="btn sm" href="'+telLink(a.phone)+'">📞 Call</a>':'')+(wa?'<a class="btn sm" href="'+wa+'" target="_blank" rel="noopener">💬 WhatsApp</a>':'')+(a.email?'<a class="btn sm" href="mailto:'+esc(a.email)+'">✉️ Email</a>':'')+
+        (a.cv?'<button class="btn sm primary" data-action="app-cv:'+a.id+'">📎 Open CV</button>':'')+'</div>'+
+      '<div class="psv-info" style="border-radius:12px; margin:10px 0">'+info.map(function(x){ return '<div><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>'; }).join('')+'</div>'+
+      (a.message ? '<h4 class="fp-sub">About them</h4><p class="app-message">'+esc(a.message)+'</p>' : '')+
+      '<form data-form="app-status"><input type="hidden" name="id" value="'+esc(a.id)+'"><h4 class="fp-sub">Update</h4><div class="field-grid">'+
+        '<div class="field-row"><label>Status</label><select class="field" name="status">'+APP_STATUS.map(function(x){ return '<option value="'+x[0]+'" '+(a.status===x[0]?'selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Your rating</label><select class="field" name="rating">'+[0,1,2,3,4,5].map(function(n){ return '<option value="'+n+'" '+((a.rating||0)===n?'selected':'')+'>'+(n?'★★★★★'.slice(0,n):'Not rated')+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><label>Private note (only you and the co-admin see it)</label><input class="field" name="note" maxlength="1000" placeholder="e.g. Good with layers, call references"></div>'+
+      '</div>'+
+      (a.email ? '<label class="perm-check" style="margin-top:6px"><input type="checkbox" name="notify" value="1" data-change="app-notify"> Email '+esc(a.name.split(' ')[0])+' about this update</label>'+
+        '<div class="field-row app-notify-msg" hidden style="margin-top:8px"><label>Message to the applicant</label><textarea class="field" name="message" rows="3" maxlength="2000" placeholder="e.g. Please come for an interview on Monday at 9 am at the farm."></textarea></div>'
+        : '<p class="hint">No email given — call or WhatsApp them to let them know.</p>')+
+      '<div class="modal-foot">'+(isAdmin()?'<button type="button" class="btn danger" data-action="app-delete:'+a.id+'">Delete</button>':'')+'<button type="button" class="btn" data-action="close-modal">Close</button><button class="btn primary" type="submit">Save update</button></div></form>'+
+      (hist ? '<h4 class="fp-sub">History</h4><ul class="app-history">'+hist+'</ul>' : '');
+  }
+  function openApplicationCv(id){
+    toast('Opening the CV…', {duration:1500});
+    firebase.functions().httpsCallable('getApplicationCv')({id:id}).then(function(r){
+      var d = r.data || {}, bin = atob(d.data||''), arr = new Uint8Array(bin.length);
+      for(var i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
+      var url = URL.createObjectURL(new Blob([arr], {type:d.type||'application/octet-stream'}));
+      var viewable = /pdf|image/.test(d.type||'');
+      var w = viewable ? window.open(url, '_blank') : null;
+      if(!w){ var a = document.createElement('a'); a.href = url; a.download = d.name || 'cv'; document.body.appendChild(a); a.click(); document.body.removeChild(a); }
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+    }).catch(function(err){ toast((err && err.message) || 'Could not open the CV.'); });
+  }
+
+  // ---- Contact us page ----------------------------------------------------------------
+  function contactPanel(){
+    ensureCareersSync();
+    var ci = cInfo(), wa = waLink(ci.whatsapp || ci.phone);
+    var details = '<div class="contact-details">'+
+      '<a class="contact-line" href="'+telLink(ci.phone)+'"><span class="cl-ico">📞</span><span><strong>Call us</strong><em>'+esc(ci.phone)+'</em></span></a>'+
+      (wa ? '<a class="contact-line" href="'+wa+'" target="_blank" rel="noopener"><span class="cl-ico">💬</span><span><strong>WhatsApp</strong><em>'+esc(ci.whatsapp || ci.phone)+'</em></span></a>' : '')+
+      (ci.email ? '<a class="contact-line" href="mailto:'+esc(ci.email)+'"><span class="cl-ico">✉️</span><span><strong>Email</strong><em>'+esc(ci.email)+'</em></span></a>' : '')+
+      '<'+(ci.mapUrl?'a href="'+esc(ci.mapUrl)+'" target="_blank" rel="noopener"':'div')+' class="contact-line"><span class="cl-ico">📍</span><span><strong>Visit the farm</strong><em>'+esc(ci.location)+'</em>'+(ci.directions?'<em>'+esc(ci.directions)+'</em>':'')+(ci.mapUrl?'<em class="cl-link">Open in Maps →</em>':'')+'</span></'+(ci.mapUrl?'a':'div')+'>'+
+      '<div class="contact-line"><span class="cl-ico">🕐</span><span><strong>Opening hours</strong><em>'+esc(ci.hours)+'</em></span></div>'+
+    '</div>';
+    var form = '<form data-form="contact" class="contact-form">'+honeypotHtml()+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Your name *</label><input class="field" name="name" maxlength="80" required autocomplete="name" value="'+esc((currentUser&&currentUser.name)||'')+'"></div>'+
+        '<div class="field-row"><label>Phone</label><input class="field" type="tel" name="phone" maxlength="20" autocomplete="tel" placeholder="07XX XXX XXX"></div>'+
+        '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" maxlength="120" autocomplete="email" value="'+esc((currentUser&&currentUser.email)||'')+'"></div>'+
+        '<div class="field-row"><label>What is it about?</label><select class="field" name="category">'+CONTACT_CATS.map(function(c){ return '<option value="'+c[0]+'">'+esc(c[1])+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><label>Subject</label><input class="field" name="subject" maxlength="120" placeholder="e.g. 5 trays of eggs every week"></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><label>Message *</label><textarea class="field" name="message" rows="5" maxlength="3000" required></textarea></div>'+
+      '</div><p class="hint">Give a phone number or an email so we can reply.</p>'+
+      '<div class="modal-foot" style="justify-content:flex-start"><button class="btn primary" type="submit">Send message</button></div></form>';
+    var main = '<div class="card"><div class="card-title"><h3>Contact us</h3><span class="hint">We usually reply within a day</span></div>'+
+      '<div class="contact-grid"><div>'+details+'</div><div><h4 class="fp-sub" style="margin-top:0">Send us a message</h4>'+form+'</div></div></div>';
+    if(!isAdminLevel()) return main;
+    return main+messagesCardHtml()+contactInfoCardHtml();
+  }
+  function messagesCardHtml(){
+    var f = ui.msgF = ui.msgF || {};
+    var list = contactMsgs.filter(function(m){ return (!f.status || m.status===f.status) && (!f.cat || m.category===f.cat); });
+    var catLabel = {}; CONTACT_CATS.forEach(function(c){ catLabel[c[0]] = c[1]; });
+    var pg = paginate('contact-msgs', list);
+    var rows = pg.items.map(function(m){
+      var st = MSG_STATUS[m.status] || MSG_STATUS['new'];
+      return '<tr class="'+(m.status==='new'?'row-new':'')+'"><td><strong>'+esc(m.name)+'</strong><div class="hint">'+esc([m.phone, m.email].filter(Boolean).join(' · '))+'</div></td>'+
+        '<td><strong>'+esc(m.subject)+'</strong><div class="hint">'+esc(catLabel[m.category]||'')+' · '+esc(String(m.message||'').slice(0,70))+(String(m.message||'').length>70?'…':'')+'</div></td>'+
+        '<td>'+(m.submittedAtMs?dShort(toISO(new Date(m.submittedAtMs))):'—')+'</td><td>'+cattlePill(st[1], st[0])+'</td>'+
+        '<td><button class="btn sm primary" data-action="msg-open:'+m.id+'">Open</button></td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Messages</h3><span class="hint">🔒 Owner &amp; co-admin only</span></div>'+
+      '<div class="pay-filters">'+
+        '<select class="field" data-change="msg-filter:status"><option value="">Any status</option>'+Object.keys(MSG_STATUS).map(function(k){ return '<option value="'+k+'" '+(f.status===k?'selected':'')+'>'+MSG_STATUS[k][0]+'</option>'; }).join('')+'</select>'+
+        '<select class="field" data-change="msg-filter:cat"><option value="">All topics</option>'+CONTACT_CATS.map(function(c){ return '<option value="'+c[0]+'" '+(f.cat===c[0]?'selected':'')+'>'+esc(c[1])+'</option>'; }).join('')+'</select>'+
+      '</div>'+
+      '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>From</th><th>Message</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+        : '<div class="empty">'+ICONS.empty+'<div>'+(contactMsgs.length?'No messages match.':'No messages yet.')+'</div></div>')+'</div>'+
+      pagerHtml('contact-msgs', pg.pageCount, pg.page)+'</div>';
+  }
+  function messageModalHtml(id){
+    var m = contactMsgs.find(function(x){ return x.id===id; });
+    if(!m) return '<div class="modal-head"><h3>Message</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div><p class="hint">No longer available.</p>';
+    var catLabel = (CONTACT_CATS.find(function(c){ return c[0]===m.category; })||[])[1] || '';
+    var wa = waLink(m.phone);
+    var replies = (m.replies||[]).map(function(r){ return '<li><div class="hint">'+esc(r.by||'')+' · '+(r.atMs?fmtDate(new Date(r.atMs),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')+'</div>'+esc(r.message)+'</li>'; }).join('');
+    return '<div class="modal-head"><h3>'+esc(m.subject)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="hint" style="margin-bottom:8px">'+esc(m.ref)+' · '+esc(catLabel)+' · '+(m.submittedAtMs?fmtDate(new Date(m.submittedAtMs),{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'</div>'+
+      '<div><strong>'+esc(m.name)+'</strong> '+esc([m.phone, m.email].filter(Boolean).join(' · '))+'</div>'+
+      '<div class="contact-actions" style="margin-top:8px">'+(m.phone?'<a class="btn sm" href="'+telLink(m.phone)+'">📞 Call</a>':'')+(wa?'<a class="btn sm" href="'+wa+'" target="_blank" rel="noopener">💬 WhatsApp</a>':'')+'</div>'+
+      '<p class="app-message">'+esc(m.message)+'</p>'+
+      (replies ? '<h4 class="fp-sub">Your replies</h4><ul class="app-history">'+replies+'</ul>' : '')+
+      (m.email ? '<form data-form="msg-reply"><input type="hidden" name="id" value="'+esc(m.id)+'"><div class="field-row"><label>Reply by email to '+esc(m.email)+'</label><textarea class="field" name="message" rows="4" maxlength="4000" required></textarea></div>'+
+          '<div class="modal-foot">'+(isAdmin()?'<button type="button" class="btn danger" data-action="msg-delete:'+m.id+'">Delete</button>':'')+
+          '<button type="button" class="btn" data-action="msg-status:'+m.id+':'+(m.status==='closed'?'read':'closed')+'">'+(m.status==='closed'?'Reopen':'Mark done')+'</button><button class="btn primary" type="submit">Send reply</button></div></form>'
+        : '<p class="hint">No email given — call or WhatsApp them.</p><div class="modal-foot">'+(isAdmin()?'<button type="button" class="btn danger" data-action="msg-delete:'+m.id+'">Delete</button>':'')+
+          '<button type="button" class="btn primary" data-action="msg-status:'+m.id+':'+(m.status==='closed'?'read':'closed')+'">'+(m.status==='closed'?'Reopen':'Mark done')+'</button></div>');
+  }
+  function contactInfoCardHtml(){
+    var ci = cInfo();
+    var inp = function(name, v, label, type, ph){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(v||'')+'" placeholder="'+esc(ph||'')+'"></div>'; };
+    return '<div class="card"><div class="card-title"><h3>Edit details</h3><span class="hint">Shown to everyone on Contact us and Careers</span></div>'+
+      '<form data-form="contact-info"><div class="field-grid">'+
+        inp('phone', ci.phone, 'Phone')+inp('whatsapp', ci.whatsapp, 'WhatsApp number')+inp('email', ci.email, 'Email', 'email', 'Shown publicly')+
+        inp('location', ci.location, 'Location')+inp('hours', ci.hours, 'Opening hours')+inp('mapUrl', ci.mapUrl, 'Google Maps link (optional)', 'url', 'https://maps.app.goo.gl/…')+
+        '<div class="field-row" style="grid-column:1/-1"><label>Directions (optional)</label><input class="field" name="directions" maxlength="400" value="'+esc(ci.directions||'')+'" placeholder="e.g. 2 km from Marumbasi shopping centre, after the tea collection centre"></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><label>Careers page introduction</label><textarea class="field" name="careersIntro" rows="3" maxlength="600">'+esc(ci.careersIntro||'')+'</textarea></div>'+
+      '</div><div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save details</button></div></form></div>';
   }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
@@ -11783,6 +12110,8 @@
     income:{ topbar:function(){ return topbarHTML(t('title.income','Income'),t('sub.income','Money coming in, by category'), currencySelectHTML()+addBtn('open-add-income','Add income'), PICS.income); }, panel:function(){ return moneyBreakdownPanel(state.incomes, state.settings.incomeCategories, 'income'); } },
     customers:{ topbar:function(){ return topbarHTML(t('title.customers','Sales & Customers'),t('sub.customers','Buyers, repeat and one-off, and what they bought'), addBtn('open-add-customer','Add customer'), PICS.customers); }, panel:customersPanel },
     payroll:{ topbar:function(){ return topbarHTML('Salaries &amp; Payroll', 'Confidential — employees, payslips and salary payments', '<button class="btn primary" data-action="open-payslip" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'New payslip</button>', NAV_ICONS.payroll); }, panel:payrollPanel },
+    careers:{ topbar:function(){ return topbarHTML('Careers', 'Work with us at Kenokip Farm', isAdminLevel() ? '<button class="btn primary" data-action="job-edit">'+ICONS.plus+'Post a job</button>' : '', NAV_ICONS.careers); }, panel:careersPanel },
+    contact:{ topbar:function(){ return topbarHTML('Contact us', 'Questions, orders, visits — we\'d love to hear from you', '', NAV_ICONS.contact); }, panel:contactPanel },
     mypay:{ topbar:function(){ return topbarHTML('Salary &amp; Benefits', 'Your salary, payslips and payments — private to you', '', NAV_ICONS.payroll); }, panel:myPayPanel },
     finance:{ topbar:function(){ return topbarHTML(t('title.finance','Finance'),t('sub.finance','Your poultry-only bank account'), financeTopbarActions(), PICS.finance); }, panel:financePanel },
     about:{ topbar:function(){ return topbarHTML(t('title.about','About'),t('sub.about','The story behind Kenokip Farm'), isAdminLevel() ? '<button class="btn" data-action="open-edit-about">'+ICONS.edit+'Edit</button>' : '', PICS.about); }, panel:aboutPanel },
@@ -12500,6 +12829,9 @@
               }
               currentUser = null;
               subscribeFarm('public');
+              // A shared link to the public Careers / Contact us page (?go=careers)
+              // opens it straight away for visitors, without the sign-in screen.
+              if(pendingGoSection==='careers' || pendingGoSection==='contact'){ guestMode = true; readOnly = true; ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
               financePortalUnlocked = false;
               stopFinancePortalTimer();
               readOnly = guestMode;
@@ -12601,6 +12933,17 @@
       case 'kem-ai-open': closeNavDrawer(); kemAiOpenPanel(); break;
       case 'view-photo': openPhotoLightbox(a1); break;
       case 'close-photo-lightbox': closePhotoLightbox(); break;
+      case 'job-open': openModal(jobModalHtml(a1)); break;
+      case 'job-edit': if(!isAdminLevel()) break; openModal(jobFormHtml(a1||null)); break;
+      case 'job-toggle': (function(){ var tj = jobsList.find(function(x){ return x.id===a1; }); if(!tj) return;
+        careersCall('saveJob', Object.assign({}, tj, {status: tj.status==='open' ? 'closed' : 'open'}), tj.status==='open' ? 'Job closed — hidden from Careers.' : 'Job reopened.'); })(); break;
+      case 'job-delete': confirmModal('Delete this job? Its applications are kept.', function(){ careersCall('deleteJob', {id:a1}, 'Job deleted.'); }); break;
+      case 'app-open': openModal(applicationModalHtml(a1)); break;
+      case 'app-cv': openApplicationCv(a1); break;
+      case 'app-delete': confirmModal('Delete this application and its CV for good? Do this when the applicant asks, or once the job is filled.', function(){ careersCall('deleteApplication', {id:a1}, 'Application deleted.'); }); break;
+      case 'msg-open': (function(){ var mm = contactMsgs.find(function(x){ return x.id===a1; }); openModal(messageModalHtml(a1)); if(mm && mm.status==='new'){ mm.status = 'read'; careersCall('setContactStatus', {id:a1, status:'read'}); } })(); break;
+      case 'msg-status': careersCall('setContactStatus', {id:a1, status:a2}, a2==='closed' ? 'Marked as done.' : 'Reopened.', function(){ closeModal(); }); break;
+      case 'msg-delete': confirmModal('Delete this message for good?', function(){ careersCall('setContactStatus', {id:a1, delete:true}, 'Message deleted.'); }); break;
       case 'push-app-update': if(!isAdminLevel()){ toast('Only the administrator or co-administrator can push updates.'); break; } openModal(pushUpdateFormHtml()); break;
       case 'push-select': Array.prototype.forEach.call(document.querySelectorAll('form[data-form="push-update"] input[name="uids"]'), function(x){ x.checked = a1==='all'; }); break;
       // "← Back to Overview" link on a partitioned section's sub-page
@@ -13195,6 +13538,7 @@
       case 'auth-gate-signin': authGateMode = 'signin'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-forgot': authGateMode = 'forgot'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-back': authGateMode = 'welcome'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
+      case 'auth-gate-public': guestMode = true; readOnly = true; ui.section = (a1==='contact' ? 'contact' : 'careers'); navHistory = []; saveUIPref(); startIdleTimer(); render(); break;
       case 'auth-gate-guest': guestMode = true; readOnly = true; ui.section = 'overview'; navHistory = []; saveUIPref(); startIdleTimer(); render(); toast('Viewing as a guest — read-only, Finance hidden.'); break;
       case 'open-add-finance':
         if(!canProposeFinance()){ toast('Sign in as the administrator or financial staff to add Finance entries.'); break; }
@@ -13656,6 +14000,9 @@
     if(name.indexOf('mypay-filter:')===0){ ui.myPayF = ui.myPayF || {}; ui.myPayF[name.slice(13)] = el.value; render(); return; }
     if(name.indexOf('pay-rep:')===0){ var prk = name.slice(8); if(prk==='type') ui.payRepType = el.value; else if(prk==='month') ui.payRepMonth = el.value; else ui.payRepYear = el.value; render(); return; }
     if(name==='pay-range'){ var prf = el.closest('form'); if(prf) Array.prototype.forEach.call(prf.querySelectorAll('.pay-range-custom'), function(x){ x.hidden = el.value!=='custom'; }); return; }
+    if(name.indexOf('app-filter:')===0){ ui.appF = ui.appF || {}; ui.appF[name.slice(11)] = el.value; if(ui.pages) ui.pages['applications'] = 0; render(); return; }
+    if(name.indexOf('msg-filter:')===0){ ui.msgF = ui.msgF || {}; ui.msgF[name.slice(11)] = el.value; if(ui.pages) ui.pages['contact-msgs'] = 0; render(); return; }
+    if(name==='app-notify'){ var anf = el.closest('form'); var anm = anf && anf.querySelector('.app-notify-msg'); if(anm) anm.hidden = !el.checked; return; }
     if(name==='push-target'){
       var ptf = el.closest('form'); if(!ptf) return;
       var some = el.value==='some';
@@ -14343,6 +14690,50 @@
       PAY_ALLOW.forEach(function(a){ pe.allowances[a[0]] = Number(val('al_'+a[0])||0); });
       PAY_DEDUCT.forEach(function(a){ pe.deductions[a[0]] = Number(val('de_'+a[0])||0); });
       payrollCall('savePayrollEmployee', pe, pe.id ? 'Employee updated.' : 'Employee added.', function(){ closeModal(); });
+      return;
+    }
+    if(name==='job'){
+      var jb = {}; ['id','title','department','type','location','salary','openings','deadline','status','summary','description','requirements','benefits'].forEach(function(k){ jb[k] = val(k)||''; });
+      jb.askCv = !!(form.elements.askCv && form.elements.askCv.checked);
+      careersCall('saveJob', jb, jb.id ? 'Job saved.' : '🌱 Job posted — it\'s on the Careers page now.', function(){ closeModal(); }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='apply'){
+      var apBtn = form.querySelector('button[type="submit"]');
+      if(!(form.elements.consent && form.elements.consent.checked)){ toast('Please tick the box to agree to us keeping your details.'); return; }
+      var ap = {}; ['jobId','name','phone','email','location','experience','education','availableFrom','message','website','startedAtMs'].forEach(function(k){ ap[k] = (val(k)||'').trim(); });
+      ap.consent = true;
+      readCvFile(form.elements.cv && form.elements.cv.files ? form.elements.cv.files[0] : null).then(function(cv){
+        if(cv) ap.cv = cv;
+        careersCall('submitApplication', ap, null, function(d){
+          var jt = (jobsList.find(function(x){ return x.id===ap.jobId; })||{}).title || 'the job';
+          sentModal('Application sent!', d.ref, 'Thank you for applying for <strong>'+esc(jt)+'</strong>. '+(ap.email ? 'We\'ve emailed you a confirmation. ' : '')+'We\'ll call shortlisted candidates on <strong>'+esc(ap.phone)+'</strong>. Good luck! 🍀');
+        }, apBtn);
+      }).catch(function(e){ toast(e.message); });
+      return;
+    }
+    if(name==='app-status'){
+      var notify = !!(form.elements.notify && form.elements.notify.checked);
+      careersCall('setApplicationStatus', { id:val('id'), status:val('status'), rating:val('rating'), note:(val('note')||'').trim(), notify:notify, message:(val('message')||'').trim() },
+        function(d){ return d.email==='sent' ? 'Saved — email sent to the applicant.' : d.email ? 'Saved, but the email was not sent ('+d.email+').' : 'Saved.'; }, function(){ closeModal(); }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='contact'){
+      var ct = {}; ['name','phone','email','category','subject','message','website','startedAtMs'].forEach(function(k){ ct[k] = (val(k)||'').trim(); });
+      if(!ct.phone && !ct.email){ toast('Give us a phone number or an email so we can reply.'); return; }
+      careersCall('submitContact', ct, null, function(d){
+        form.reset();
+        sentModal('Message sent!', d.ref, 'Thank you, '+esc(ct.name.split(' ')[0])+'. We\'ll get back to you '+(ct.email ? 'by email' : 'by phone')+' as soon as we can.'+(ct.email ? ' We\'ve sent you a confirmation email.' : ''));
+      }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='msg-reply'){
+      careersCall('replyContact', { id:val('id'), message:(val('message')||'').trim() }, '✉️ Reply sent.', function(){ closeModal(); }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='contact-info'){
+      var ciD = {}; ['phone','whatsapp','email','location','hours','mapUrl','directions','careersIntro'].forEach(function(k){ ciD[k] = (val(k)||'').trim(); });
+      careersCall('saveContactInfo', ciD, 'Contact details saved.', null, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='push-update'){

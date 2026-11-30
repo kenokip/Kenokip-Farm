@@ -103,26 +103,76 @@ const templates = {
       text: 'Hello ' + (o.name || '') + ',\n\nYour salary payment for ' + o.period + ' (' + money + ') has been processed successfully. Your payslip is ready in the Kenokip Farm app under Salary & Benefits: ' + o.url + '\n\nThank you for your hard work, dedication, and contribution to the growth of Kenokip Farm.',
     };
   },
-  // Ready for the next stages (Careers & Contact Us).
+  // ---- Careers & Contact Us ----
   applicationReceived: function (o) {
     return {
-      subject: 'We received your application — ' + o.position,
-      html: layout({ title: 'Thank you for applying', bodyHtml: p('Dear ' + esc(o.name) + ',') + p('We have received your application for <strong>' + esc(o.position) + '</strong> at Kenokip Farm. We will contact you if you are shortlisted.') + p('Reference: <strong>' + esc(o.ref) + '</strong>') }),
-      text: 'We received your application for ' + o.position + '. Reference: ' + o.ref,
+      subject: 'We received your application – ' + o.position,
+      html: layout({
+        title: 'Thank you for applying 🌱', preheader: 'Your application for ' + o.position + ' has reached Kenokip Farm.',
+        bodyHtml: p('Dear ' + esc(o.name) + ',') +
+          p('Thank you for your interest in working with Kenokip Farm. We have received your application for <strong>' + esc(o.position) + '</strong>.') +
+          p('Your reference number is <strong>' + esc(o.ref) + '</strong>. Please quote it if you contact us about this application.') +
+          p('We review every application carefully and will contact shortlisted candidates by phone or email.'),
+        footer: 'You are receiving this because you applied for a job at Kenokip Farm.',
+      }),
+      text: 'Dear ' + o.name + ',\nWe have received your application for ' + o.position + '. Reference: ' + o.ref + '. We will contact shortlisted candidates.',
     };
   },
   applicationStatus: function (o) {
     return {
-      subject: 'Update on your application — ' + o.position,
-      html: layout({ title: 'Application update', bodyHtml: p('Dear ' + esc(o.name) + ',') + p('Your application for <strong>' + esc(o.position) + '</strong> is now: <strong>' + esc(o.status) + '</strong>.') + (o.message ? p(esc(o.message)) : '') }),
-      text: 'Your application for ' + o.position + ' is now: ' + o.status + (o.message ? '\n' + o.message : ''),
+      subject: 'Update on your application – ' + o.position,
+      html: layout({
+        title: 'Application update', preheader: 'An update on your application for ' + o.position + '.',
+        bodyHtml: p('Dear ' + esc(o.name) + ',') +
+          p('Your application for <strong>' + esc(o.position) + '</strong> (ref ' + esc(o.ref) + ') is now: <strong>' + esc(o.status) + '</strong>.') +
+          (o.message ? '<div style="margin:0 0 12px;padding:12px 14px;border-left:3px solid ' + C.gold + ';background:' + C.cream + ';white-space:pre-wrap">' + esc(o.message) + '</div>' : '') +
+          p('Thank you for your interest in Kenokip Farm.'),
+      }),
+      text: 'Your application for ' + o.position + ' (ref ' + o.ref + ') is now: ' + o.status + (o.message ? '\n\n' + o.message : ''),
+    };
+  },
+  newApplication: function (o) {
+    return {
+      subject: 'New job application: ' + o.position + ' – ' + o.name,
+      html: layout({ title: 'New job application', preheader: o.name + ' applied for ' + o.position,
+        bodyHtml: p('<strong>' + esc(o.name) + '</strong> applied for <strong>' + esc(o.position) + '</strong> (ref ' + esc(o.ref) + ').') +
+          p('Phone: ' + esc(o.phone || '—') + (o.email ? '<br>Email: ' + esc(o.email) : '') + (o.hasCv ? '<br>CV attached in the app.' : '')) +
+          p('Open the app → Careers → Applications to review it.'),
+        buttonText: 'Open applications', buttonUrl: o.url }),
+      text: o.name + ' applied for ' + o.position + ' (ref ' + o.ref + '). Phone ' + (o.phone || '-') + '. Open the app: ' + o.url,
     };
   },
   contactReceived: function (o) {
     return {
-      subject: 'New message: ' + o.subject,
-      html: layout({ title: 'New message from the website', bodyHtml: p('<strong>' + esc(o.name) + '</strong> (' + esc(o.contact) + ') — ' + esc(o.category)) + p(esc(o.message)) }),
-      text: o.name + ' (' + o.contact + '): ' + o.message,
+      subject: 'New message: ' + o.subject + ' (' + o.category + ')',
+      html: layout({ title: 'New message from the website', preheader: o.name + ': ' + o.subject,
+        bodyHtml: p('<strong>' + esc(o.name) + '</strong> · ' + esc(o.contact) + ' · ' + esc(o.category) + ' · ref ' + esc(o.ref)) +
+          p('<strong>' + esc(o.subject) + '</strong>') +
+          '<div style="margin:0 0 12px;padding:12px 14px;border-left:3px solid ' + C.gold + ';background:' + C.cream + ';white-space:pre-wrap">' + esc(o.message) + '</div>' +
+          p('Reply from the app → Contact us → Messages.'),
+        buttonText: 'Open messages', buttonUrl: o.url }),
+      text: o.name + ' (' + o.contact + ') — ' + o.category + '\n' + o.subject + '\n\n' + o.message,
+    };
+  },
+  contactAck: function (o) {
+    return {
+      subject: 'We received your message – Kenokip Farm',
+      html: layout({ title: 'Thank you for contacting us 🌱', preheader: 'We have received your message and will get back to you soon.',
+        bodyHtml: p('Dear ' + esc(o.name) + ',') + p('Thank you for reaching out to Kenokip Farm. We have received your message about <strong>' + esc(o.subject) + '</strong> and will get back to you as soon as we can.') +
+          p('Your reference number is <strong>' + esc(o.ref) + '</strong>.') + p('For anything urgent, call or WhatsApp us on <strong>' + esc(o.phone || '0706 801820') + '</strong>.') }),
+      text: 'Thank you for contacting Kenokip Farm. We received your message (' + o.subject + '). Reference ' + o.ref + '.',
+    };
+  },
+  contactReply: function (o) {
+    return {
+      subject: 'Re: ' + o.subject + ' – Kenokip Farm',
+      html: layout({ title: 'Reply from Kenokip Farm', preheader: String(o.message).slice(0, 90),
+        bodyHtml: p('Dear ' + esc(o.name) + ',') +
+          '<div style="margin:0 0 14px;white-space:pre-wrap">' + esc(o.message) + '</div>' +
+          p('Kind regards,<br>' + esc(o.by || 'Kenokip Farm')) +
+          '<div style="margin-top:14px;padding-top:10px;border-top:1px solid #EEE9DA;font-size:12px;color:' + C.grey + '">Your message (ref ' + esc(o.ref) + '):<br><span style="white-space:pre-wrap">' + esc(String(o.original || '').slice(0, 600)) + '</span></div>',
+        footer: 'You can reply to this email directly.' }),
+      text: 'Dear ' + o.name + ',\n\n' + o.message + '\n\nKind regards,\n' + (o.by || 'Kenokip Farm'),
     };
   },
 };
@@ -153,7 +203,7 @@ module.exports = function (admin, db) {
     try {
       const nodemailer = require('nodemailer');
       const transport = nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
-      const info = await transport.sendMail({ from: '"' + FARM + '" <' + user + '>', to, subject: tpl.subject, html: tpl.html, text: tpl.text, replyTo: user });
+      const info = await transport.sendMail({ from: '"' + FARM + '" <' + user + '>', to, subject: tpl.subject, html: tpl.html, text: tpl.text, replyTo: tpl.replyTo || user });
       await log({ type, to: maskEmail(to), status: 'sent', messageId: String(info.messageId || '').slice(0, 120) });
       return { status: 'sent' };
     } catch (e) {

@@ -384,6 +384,28 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- Careers & Contact Us (functions/careers.js) ----------------------
+    // Open jobs are public (the Careers page works for visitors who aren't
+    // signed in); closed ones only for the owner / co-admin. Applications
+    // and messages hold personal details — owner / co-admin only. Nothing is
+    // written from the app; the careers functions do every write.
+    match /jobs/{id} {
+      allow read: if resource.data.status == 'open' || isAdminLevel();
+      allow write: if false;
+    }
+    match /applications/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /contactMessages/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /meta/contactInfo {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // Deny everything else by default.
     match /{document=**} {
       allow read, write: if false;

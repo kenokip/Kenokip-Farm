@@ -66,6 +66,7 @@ Object.assign(exports, platform.triggers);
 Object.assign(exports, require('./sensors')(admin, db, platform.helpers).triggers);
 // Salaries & Payroll (stage 2).
 const payrollMod = require('./payroll')(admin, db, platform.helpers);
+Object.assign(exports, require('./careers')(admin, db, platform.helpers).triggers);
 Object.assign(exports, payrollMod.triggers);
 
 // Team recognition ("Kudos") — congratulations + an optional reward note,

@@ -288,6 +288,6 @@ module.exports = function (admin, db) {
 
   return {
     triggers: { requestPasswordReset, sendTestEmail, sendTeamInvite, setPermissions, publishPublicFarm, pushAppUpdate },
-    helpers: { audit, canManageSensors, getPerms, JOB_TITLES, MAIL_SECRETS, mailer, mailCreds: credsOf },
+    helpers: { audit, canManageSensors, getPerms, JOB_TITLES, MAIL_SECRETS, mailer, mailCreds: credsOf, allow, requireAdminLevel, requireOwner },
   };
 };
