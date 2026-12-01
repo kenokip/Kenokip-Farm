@@ -1134,7 +1134,7 @@
 >    shared — cropped to just the mark itself (dropped the "Tech" wordmark
 >    and tagline, since this is the farm, not the robotics venture) with a
 >    softened edge so it sits cleanly on a printed page. The original image
->    is also saved as `icons/kenokip-emblem.png` if you want it elsewhere.
+>    is also saved as `brand/kenokip-farm-logo.png` if you want it elsewhere.
 >    Tell me if you'd rather it look different — a farm-specific mark, a
 >    different crop, colors — and I'll redo it.
 > 2. **A sale — Flock or Eggs — records itself as Income automatically.**

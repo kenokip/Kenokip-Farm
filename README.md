@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icons/logo-mark.png" alt="Kenokip Farm logo" width="96">
+<img src="brand/kenokip-farm-logo-420.png" alt="Kenokip Farm logo" width="240">
 
 # Kenokip Farm
 

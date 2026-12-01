@@ -10,6 +10,9 @@
 const logger = require('firebase-functions/logger');
 
 const FARM = 'Kenokip Farm';
+// Hosted brand logo for email headers (brand/ folder of the web app).
+const APP_URL = 'https://kenokipfarm.netlify.app/';
+const LOGO_PATH = 'brand/kenokip-farm-logo-420.png';
 const C = { forest: '#1B4332', green: '#2D6A4F', fresh: '#40916C', gold: '#E9B949', cream: '#FBF8EF', ink: '#1F2A24', grey: '#6B7A70' };
 
 function esc(s) {
@@ -29,7 +32,8 @@ function layout(o) {
     '<span style="display:none;max-height:0;overflow:hidden">' + esc(o.preheader || '') + '</span>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.cream + ';padding:24px 12px"><tr><td align="center">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E4E0D2">' +
-    '<tr><td style="background:' + C.forest + ';padding:20px 32px;font-family:Arial,sans-serif;color:#ffffff;font-size:18px;font-weight:700">%%FARM%%' +
+    '<tr><td style="background:' + C.forest + ';padding:18px 32px 20px;font-family:Arial,sans-serif;color:#ffffff;font-size:18px;font-weight:700">' +
+    '<img src="%%LOGOURL%%" width="132" height="102" alt="%%FARM%%" style="display:block;border:0;outline:none;width:132px;height:auto;margin:0 0 8px">%%FARM%%' +
     '<div style="color:' + C.gold + ';font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin-top:2px">%%PLACE%%</div></td></tr>' +
     '<tr><td style="padding:26px 32px 8px;font-family:Arial,sans-serif;color:' + C.ink + '"><h1 style="margin:0 0 12px;font-size:20px;color:' + C.forest + '">' + esc(o.title) + '</h1>' +
     '<div style="font-size:15px;line-height:1.55">' + o.bodyHtml + '</div></td></tr>' + btn +
@@ -215,7 +219,8 @@ module.exports = function (admin, db) {
   let brand = null, brandAt = 0;
   async function brandInfo() {
     if (brand && Date.now() - brandAt < 5 * 60 * 1000) return brand;
-    const b = { name: FARM, place: 'Marumbasi · Kericho County', foot: FARM + ', Marumbasi, Kericho County, Kenya · 0706 801820' };
+    const b = { name: FARM, place: 'Marumbasi · Kericho County', foot: FARM + ', Marumbasi, Kericho County, Kenya · 0706 801820', logoUrl: APP_URL + LOGO_PATH };
+    try { const ps = await db.collection('meta').doc('payrollSettings').get(); const u = ps.exists && ps.data().appUrl; if (u && /^https:\/\//.test(u)) b.logoUrl = u.replace(/\/?$/, '/') + LOGO_PATH; } catch (e) {}
     try {
       const s = await db.collection('meta').doc('farmProfile').get();
       if (s.exists) {
@@ -228,7 +233,7 @@ module.exports = function (admin, db) {
     brand = b; brandAt = Date.now();
     return b;
   }
-  function brandHtml(html, b) { return String(html || '').split('%%FARM%%').join(esc(b.name)).split('%%PLACE%%').join(esc(b.place)).split('%%FOOT%%').join(esc(b.foot)); }
+  function brandHtml(html, b) { return String(html || '').split('%%LOGOURL%%').join(esc(b.logoUrl)).split('%%FARM%%').join(esc(b.name)).split('%%PLACE%%').join(esc(b.place)).split('%%FOOT%%').join(esc(b.foot)); }
 
   // Sends one email. Returns { status:'sent'|'skipped'|'failed', error? }.
   // Never throws: callers decide what a failure means for them.
@@ -254,5 +259,5 @@ module.exports = function (admin, db) {
     }
   }
 
-  return { send, templates, log, maskEmail };
+  return { send, templates, log, maskEmail, brandInfo, brandHtml };
 };

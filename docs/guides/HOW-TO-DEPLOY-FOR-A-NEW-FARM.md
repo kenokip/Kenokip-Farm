@@ -68,8 +68,8 @@ some reason).
      the top of `app.js`) — Kenokip Farm's actual chicken/coop photos.
      A new farmer keeping different animals will want their own
      photos here regardless.
-   - The **logo** (`icons/logo-mark.png`) and app icons
-     (`icons/icon-*.png`) — swap these image files for the new farm's
+   - The **logo** (`brand/kenokip-farm-logo*` and `brand/kenokip-app-icon.png`; see BRAND in app.js) and app icons
+     (`brand/pwa-*.png`, `brand/favicon*`, `brand/apple-touch-icon.png`) — swap these image files for the new farm's
      own branding.
    - Scattered mentions of "Kenokip" in page subtitles (e.g. Finance's
      "Your poultry-only bank account" doesn't name the farm, but a few

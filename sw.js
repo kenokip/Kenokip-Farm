@@ -2,7 +2,7 @@
 // Minimal cache-first app shell so Chrome will treat this as an installable,
 // offline-capable PWA. Bump CACHE_NAME whenever you replace these files on
 // the server so returning visitors pick up the update instead of a stale copy.
-var CACHE_NAME = 'kenokip-farm-v106';
+var CACHE_NAME = 'kenokip-farm-v107';
 var APP_SHELL = [
   './',
   './index.html',
@@ -11,13 +11,16 @@ var APP_SHELL = [
   './farm.config.js',
   './js/qrcode-lib.js',
   './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
-  './icons/favicon-32.png',
-  './icons/favicon-16.png',
-  './icons/logo-mark.png',
+  './brand/kenokip-app-icon.png',
+  './brand/pwa-192x192.png',
+  './brand/pwa-maskable-512x512.png',
+  './brand/apple-touch-icon.png',
+  './brand/favicon.ico',
+  './brand/favicon-32x32.png',
+  './brand/favicon-16x16.png',
+  './brand/kenokip-farm-logo.webp',
+  './brand/kenokip-farm-logo-420.webp',
+  './brand/kenokip-farm-logo-420.png',
   // Precache the Firebase SDK itself too, so a phone that has opened the app
   // at least once while online can still load it — and use its offline
   // write queue — with zero signal.
@@ -54,7 +57,8 @@ try{
     var n = payload.notification || {};
     self.registration.showNotification(n.title || 'Kenokip Farm', {
       body: n.body || '',
-      icon: './icons/icon-192.png',
+      icon: './brand/pwa-192x192.png',
+      badge: './brand/favicon-32x32.png',
       tag: 'kenokip-push-' + Date.now(),
       requireInteraction: true
     });

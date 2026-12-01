@@ -1,18 +1,33 @@
 {
-  "name": "Kenokip Farm - Poultry Keeping",
+  "name": "Kenokip Farm",
   "short_name": "Kenokip Farm",
-  "description": "Track flock inventory, egg production, expenses, income and profit for your poultry farm.",
+  "description": "Manage livestock, production, finances and farm operations — all in one place.",
   "start_url": "./index.html",
   "scope": "./",
   "id": "./index.html",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#F8F7F0",
+  "background_color": "#0B1712",
   "theme_color": "#1B4332",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "brand/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "brand/kenokip-app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "brand/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
     {
@@ -20,14 +35,26 @@
       "short_name": "Log eggs",
       "description": "Jump straight to logging today's eggs",
       "url": "./index.html?shortcut=log-eggs",
-      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "brand/pwa-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Log feed",
       "short_name": "Log feed",
       "description": "Jump straight to logging feed used today",
       "url": "./index.html?shortcut=log-feed",
-      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "brand/pwa-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }
