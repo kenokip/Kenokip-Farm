@@ -7866,7 +7866,7 @@
   function sectionAllowedUngated(key){
     // Guests only ever get the public copy of the farm record — no money,
     // buyers or customers — so those pages are hidden for them entirely.
-    if(!currentUser && (key==='expenses' || key==='income' || key==='customers')) return false;
+    if(!currentUser && (key==='expenses' || key==='income' || key==='customers' || key==='sensors')) return false;
     if(key==='finance') return canSeeFinance();
     if(key==='payroll') return !!currentUser && canManagePayrollUI();
     if(key==='mypay') return canSeeMyPay();
@@ -8085,73 +8085,83 @@
   // and a short line about the farm, styled like a testimonial) on one side,
   // the actual sign-in form on the other. The photo side hides on narrow
   // screens (see .auth-photo-panel media query) so the form is never cramped.
+  // Login page, left side: the founder and the farm. Real photos, framed
+  // as two cards; small WebP versions load on phones.
+  function authPhotoHtml(base, alt, pos, priority){
+    return '<picture><source media="(max-width: 900px)" srcset="images/'+base+'-sm.webp" type="image/webp">'+
+      '<img src="images/'+base+'.jpg" alt="'+esc(alt)+'" style="object-position:'+pos+'" decoding="async"'+(priority?' fetchpriority="high"':' loading="eager"')+'></picture>';
+  }
   function authGatePhotoPanelHtml(){
-    return '<div class="auth-photo-panel">'+
-      '<div class="auth-photo-half portrait-half" style="background-image:url(\''+FARM_PHOTOS.portraitHalf+'\')">'+
-        '<div class="auth-photo-caption"><strong>Enock Kiplangat</strong><span>Founder, Kenokip Farm</span></div>'+
-      '</div>'+
-      '<div class="auth-photo-half" style="background-image:url(\''+FARM_PHOTOS.heroHalf+'\')">'+
-        '<div class="auth-photo-quote"><p>"I built Kenokip Farm to keep track of my own flock, eggs, and finances — properly, every day."</p></div>'+
-      '</div>'+
-    '</div>';
+    return '<aside class="auth-photo-panel" aria-label="Kenokip Farm">'+
+      '<figure class="auth-photo auth-photo-founder">'+authPhotoHtml('portraitHalf', 'Enock Kiplangat, founder of Kenokip Farm', '50% 18%', true)+
+        '<figcaption class="auth-founder"><span class="auth-founder-tag">Founder</span><strong>Enock Kiplangat</strong><span>Founder, Kenokip Farm</span></figcaption>'+
+      '</figure>'+
+      '<figure class="auth-photo auth-photo-farm">'+authPhotoHtml('heroHalf', 'Hens in the poultry house at Kenokip Farm', '50% 45%', false)+
+        '<blockquote class="auth-quote"><span class="auth-quote-mark" aria-hidden="true">“</span><p>Built Kenokip Farm to keep track of my own flock, eggs, and finances — properly, every day.</p><cite>Enock Kiplangat</cite></blockquote>'+
+      '</figure>'+
+    '</aside>';
+  }
+  function authLogoHtml(){ return '<div class="auth-logo"><img src="'+esc(brandLogoSrc())+'" alt="'+esc(profileName())+' logo"></div>'; }
+  function authBannerHtml(kind, text){ return text ? '<div class="auth-banner '+kind+'" role="'+(kind==='bad'?'alert':'status')+'">'+esc(text)+'</div>' : ''; }
+  function authFieldHtml(o){
+    return '<div class="auth-field"><label for="'+o.id+'">'+o.label+'</label><div class="auth-input">'+
+      '<input class="field" id="'+o.id+'" type="'+o.type+'" name="'+o.name+'" autocomplete="'+o.ac+'"'+(o.value?' value="'+esc(o.value)+'"':'')+(o.min?' minlength="'+o.min+'"':'')+(o.ph?' placeholder="'+esc(o.ph)+'"':'')+' required'+(o.focus?' autofocus':'')+'>'+
+      (o.type==='password' ? '<button type="button" class="auth-eye" data-action="auth-toggle-password:'+o.id+'" aria-label="Show password" title="Show password">'+ICONS.eye+'</button>' : '')+
+    '</div></div>';
   }
   function authGateHtml(){
-    var brandMark = '<img class="brand-mark" src="'+esc(brandLogoSrc())+'" alt="'+esc(profileName())+'">';
-    var formHtml;
+    var back = '<button type="button" class="auth-back" data-action="auth-gate-back">'+lineIcon('<path d="M19 12H5M11 18l-6-6 6-6"/>')+'Back</button>';
+    var card;
     if(authGateMode==='reset'){
       var rBody;
       if(resetState==='invalid'){
-        rBody = '<div class="banner bad" style="text-align:left; margin-bottom:14px">This reset link has expired or was already used. Links work once, for about an hour.</div>'+
-          '<button class="btn primary" style="width:100%" data-action="auth-gate-forgot">Send me a new link</button>';
+        rBody = authBannerHtml('bad', 'This reset link has expired or was already used. Links work once, for about an hour.')+
+          '<button class="btn auth-primary" data-action="auth-gate-forgot">Send me a new link</button>';
       } else if(resetState==='ready'){
-        rBody = (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
-          '<form data-form="reset-password" style="text-align:left">'+
-            '<div class="field-row"><label>New password</label><input class="field" type="password" name="new1" minlength="8" autocomplete="new-password" required autofocus placeholder="At least 8 characters"></div>'+
-            '<div class="field-row" style="margin-top:12px"><label>Type it again</label><input class="field" type="password" name="new2" minlength="8" autocomplete="new-password" required></div>'+
-            '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">Save new password</button>'+
+        rBody = authBannerHtml('bad', authGateError)+
+          '<form data-form="reset-password" class="auth-form">'+
+            authFieldHtml({id:'auth-new1', label:'New password', type:'password', name:'new1', ac:'new-password', min:8, ph:'At least 8 characters', focus:true})+
+            authFieldHtml({id:'auth-new2', label:'Type it again', type:'password', name:'new2', ac:'new-password', min:8})+
+            '<button class="btn auth-primary" type="submit">Save new password</button>'+
           '</form>';
       } else {
-        rBody = '<p class="hint">Checking your link…</p>';
+        rBody = '<div class="auth-loading"><span class="btn-spinner"></span>Checking your link…</div>';
       }
-      formHtml = '<div class="auth-card">'+brandMark+
-        '<h1>Choose a new password</h1>'+(resetEmail ? '<p class="hint">For <strong>'+esc(resetEmail)+'</strong></p>' : '')+
-        rBody+
-        '<button class="btn ghost" data-action="auth-gate-back">Back</button>'+
-      '</div>';
+      card = authLogoHtml()+'<h1>Choose a new password</h1>'+(resetEmail ? '<p class="auth-sub">For <strong>'+esc(resetEmail)+'</strong></p>' : '<p class="auth-sub">Pick something you don\'t use anywhere else.</p>')+rBody+back;
     } else if(authGateMode==='forgot'){
-      formHtml = '<div class="auth-card">'+brandMark+
-        '<h1>Reset your password</h1><p class="hint">Enter your account email — if it has an account, we\'ll send a link to set a new password.</p>'+
-        (authGateNotice ? '<div class="banner" style="text-align:left; margin-bottom:14px">'+esc(authGateNotice)+'</div>' : '')+
-        (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
-        '<form data-form="forgot-password" style="text-align:left">'+
-          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" value="'+esc(forgotLastEmail)+'" required autofocus></div>'+
-          '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">'+(authGateNotice ? 'Send again' : 'Send reset link')+'</button>'+
+      card = authLogoHtml()+'<h1>Reset your password</h1><p class="auth-sub">Enter your account email. If it has an account, we\'ll send a link to set a new password.</p>'+
+        authBannerHtml('good', authGateNotice)+authBannerHtml('bad', authGateError)+
+        '<form data-form="forgot-password" class="auth-form">'+
+          authFieldHtml({id:'auth-forgot-email', label:'Email', type:'email', name:'email', ac:'username', value:forgotLastEmail, ph:'you@example.com', focus:true})+
+          '<button class="btn auth-primary" type="submit">'+(authGateNotice ? 'Send again' : 'Send reset link')+'</button>'+
         '</form>'+
-        (authGateNotice ? '<p class="hint" style="text-align:left; margin-top:12px">The email comes from <strong>Kenokip Farm</strong> (or from <em>noreply@…firebaseapp.com</em>). Look in <strong>Spam</strong> and <strong>Promotions</strong> too. Nothing after 5 minutes? Tap <strong>Send again</strong>, or ask the administrator to send you a reset link from the Team page.</p>' : '')+
-        '<button class="btn ghost" data-action="auth-gate-back">Back</button>'+
-      '</div>';
+        (authGateNotice ? '<p class="auth-note">The email comes from <strong>'+esc(profileName())+'</strong> (or from <em>noreply@…firebaseapp.com</em>). Look in <strong>Spam</strong> and <strong>Promotions</strong> too. Nothing after 5 minutes? Tap <strong>Send again</strong>, or ask the administrator to send you a reset link from the Team page.</p>' : '')+back;
     } else if(authGateMode==='signin'){
-      formHtml = '<div class="auth-card">'+brandMark+
-        '<h1>Sign in</h1><p class="hint">Administrator and employee accounts only — guests don\'t need a password.</p>'+
-        (authGateNotice ? '<div class="banner good" style="text-align:left; margin-bottom:14px">'+esc(authGateNotice)+'</div>' : '')+
-        (authGateError ? '<div class="banner bad" style="text-align:left; margin-bottom:14px">'+esc(authGateError)+'</div>' : '')+
-        '<form data-form="signin" style="text-align:left">'+
-          '<div class="field-row"><label>Email</label><input class="field" type="email" name="email" autocomplete="username" value="'+esc(resetEmail||'')+'" required '+(resetEmail?'':'autofocus')+'></div>'+
-          '<div class="field-row" style="margin-top:12px"><label>Password</label><input class="field" type="password" name="password" autocomplete="current-password" required '+(resetEmail?'autofocus':'')+'></div>'+
-          '<button class="btn primary" type="submit" style="width:100%; margin-top:16px">Sign in</button>'+
-        '</form>'+
-        '<button class="btn ghost" data-action="auth-gate-forgot">Forgot password?</button>'+
-        '<button class="btn ghost" data-action="auth-gate-back">Back</button>'+
-      '</div>';
+      card = authLogoHtml()+'<h1>Welcome back</h1><p class="auth-sub">Sign in with your Kenokip Farm account.</p>'+
+        authBannerHtml('good', authGateNotice)+authBannerHtml('bad', authGateError)+
+        '<form data-form="signin" class="auth-form">'+
+          authFieldHtml({id:'auth-email', label:'Email', type:'email', name:'email', ac:'username', value:resetEmail||'', ph:'you@example.com', focus:!resetEmail})+
+          authFieldHtml({id:'auth-password', label:'Password', type:'password', name:'password', ac:'current-password', ph:'Your password', focus:!!resetEmail})+
+          '<div class="auth-row"><button type="button" class="auth-link" data-action="auth-gate-forgot">Forgot password?</button></div>'+
+          '<button class="btn auth-primary" type="submit">Sign in'+NAV_ICONS.arrowRight+'</button>'+
+        '</form>'+back;
     } else {
-      formHtml = '<div class="auth-card">'+brandMark+
-        '<h1>Kenokip Farm</h1><p class="hint">Poultry Keeping — sign in to your account, or continue as a guest to view the farm\'s records.</p>'+
-        '<button class="btn primary" data-action="auth-gate-signin"><span class="inline-ico" style="width:18px; height:18px">'+ICONS.feather+'</span>Sign in</button>'+
-        '<button class="btn" data-action="auth-gate-guest">Continue as Guest</button>'+
-        '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>'+
-      '</div>';
+      card = authLogoHtml()+
+        '<div class="auth-kicker">Farm management</div>'+
+        '<h1>'+esc(profileName())+'</h1>'+
+        '<p class="auth-sub">Manage your livestock, production, finances, and farm operations — all in one place.</p>'+
+        '<button class="btn auth-primary" data-action="auth-gate-signin">Sign in'+NAV_ICONS.arrowRight+'</button>'+
+        '<button class="btn auth-secondary" data-action="auth-gate-guest">'+ICONS.eye+'Continue as Guest</button>'+
+        '<p class="auth-guest-note">'+lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')+'Guests get a read-only view. Salaries, finances, staff records and private messages stay hidden.</p>'+
+        '<div class="auth-divider"></div>'+
+        '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>';
     }
-    return '<div class="auth-split">'+authGatePhotoPanelHtml()+'<div class="auth-form-panel">'+formHtml+'</div></div>';
+    var fp = farmProfile || {};
+    return '<div class="auth-split">'+authGatePhotoPanelHtml()+
+      '<main class="auth-form-panel"><div class="auth-glow" aria-hidden="true"></div>'+
+        '<div class="auth-card'+(authGateMode==='welcome'||!authGateMode?' auth-card-welcome':'')+'">'+card+'</div>'+
+        '<footer class="auth-foot">© '+new Date().getFullYear()+' '+esc(profileName())+(fp.location?' · '+esc(fp.location):' · Marumbasi, Kericho County')+'</footer>'+
+      '</main></div>';
   }
 
   /* ---- Inactivity / offline sign-out, for every signed-in role AND guests
@@ -14236,6 +14246,8 @@
         break;
       }
       case 'guest-signin': guestMode = false; readOnly = false; authGateMode = 'welcome'; authGateError=''; render(); break;
+      case 'auth-toggle-password': (function(){ var pi = document.getElementById(a1); if(!pi) return; var show = pi.type==='password'; pi.type = show ? 'text' : 'password';
+        var eb = document.querySelector('[data-action="auth-toggle-password:'+a1+'"]'); if(eb){ eb.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); eb.title = show ? 'Hide password' : 'Show password'; eb.classList.toggle('on', show); } pi.focus(); })(); break;
       case 'auth-gate-signin': authGateMode = 'signin'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-forgot': authGateMode = 'forgot'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-back': authGateMode = 'welcome'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
@@ -16022,7 +16034,7 @@
       var sgEmail = (val('email')||'').trim(), sgPassword = val('password')||'';
       if(!(window.firebase && firebase.auth)){ authGateError = 'Sign-in isn\'t available right now — check your connection.'; updateAuthGate(); return; }
       var signinBtn = form.querySelector('button[type="submit"]');
-      if(signinBtn){ signinBtn.disabled = true; signinBtn.textContent = 'Signing in…'; }
+      if(signinBtn){ signinBtn.disabled = true; signinBtn.innerHTML = '<span class="btn-spinner"></span>Signing in…'; }
       firebase.auth().signInWithEmailAndPassword(sgEmail, sgPassword).then(function(){
         authGateError = '';
       }).catch(function(err){
@@ -16069,7 +16081,7 @@
         authGateError = 'Please wait a minute before sending another link.'; updateAuthGate(); return;
       }
       var fpBtn = form.querySelector('button[type="submit"]');
-      if(fpBtn){ fpBtn.disabled = true; fpBtn.textContent = 'Sending…'; }
+      if(fpBtn){ fpBtn.disabled = true; fpBtn.innerHTML = '<span class="btn-spinner"></span>Sending…'; }
       var fpDone = function(){
         forgotLastEmail = fpEmail; forgotLastAt = Date.now();
         // Same message either way — never reveal whether the email has an account.
