@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /order-admin.html
+
+Sitemap: https://kenokipfarm.netlify.app/sitemap.xml

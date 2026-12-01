@@ -8245,7 +8245,8 @@
         '<p class="auth-sub">Manage your livestock, production, finances, and farm operations — all in one place.</p>'+
         '<button class="btn auth-primary" data-action="auth-gate-signin">Sign in'+NAV_ICONS.arrowRight+'</button>'+
         '<button class="btn auth-secondary" data-action="auth-gate-guest">'+ICONS.eye+'Continue as Guest</button>'+
-        '<p class="auth-guest-note">'+lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')+'Guests get a read-only view. Salaries, finances, staff records and private messages stay hidden.</p>'+
+        '<p class="auth-guest-note">'+lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')+'Guests can read about the farm, see open jobs and contact us. Farm records are for the team only.</p>'+
+        '<p class="auth-public-link"><a href="about.html">About Kenokip Farm — founded by Enock Kiplangat Kemoi</a></p>'+
         '<div class="auth-divider"></div>'+
         '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>';
     }

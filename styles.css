@@ -1848,3 +1848,6 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .guest-locked p{ margin:0 auto 18px; max-width:440px; color:var(--muted, #9aa8a0); line-height:1.5; }
 .guest-locked-actions{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
 @media (max-width:600px){ .guest-locked{ padding:26px 16px; } .guest-locked-actions .btn{ flex:1 1 45%; justify-content:center; } }
+.auth-gate .auth-public-link{ margin:10px 0 0; text-align:center; font-size:13px; }
+.auth-gate .auth-public-link a{ color:#40916C; font-weight:600; text-decoration:none; }
+.auth-gate .auth-public-link a:hover{ text-decoration:underline; }
