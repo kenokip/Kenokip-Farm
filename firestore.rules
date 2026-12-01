@@ -411,6 +411,29 @@ service cloud.firestore {
       allow read: if isAdminLevel();
       allow write: if false;
     }
+    // Farm Settings (functions/farmsettings.js). Profile is public (name,
+    // logo, contacts used on public pages); KRA PIN etc. team-only; backup
+    // settings and archive index owner / co-admin. Functions write all.
+    match /meta/farmProfile {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /meta/farmProfilePrivate {
+      allow read: if isTeam();
+      allow write: if false;
+    }
+    match /meta/securitySettings {
+      allow read: if isTeam();
+      allow write: if false;
+    }
+    match /meta/backupSettings {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /archives/{year} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
     match /meta/contactInfo {
       allow read: if true;
       allow write: if false;

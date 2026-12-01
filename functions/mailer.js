@@ -29,12 +29,12 @@ function layout(o) {
     '<span style="display:none;max-height:0;overflow:hidden">' + esc(o.preheader || '') + '</span>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.cream + ';padding:24px 12px"><tr><td align="center">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E4E0D2">' +
-    '<tr><td style="background:' + C.forest + ';padding:20px 32px;font-family:Arial,sans-serif;color:#ffffff;font-size:18px;font-weight:700">' + FARM +
-    '<div style="color:' + C.gold + ';font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin-top:2px">Marumbasi · Kericho County</div></td></tr>' +
+    '<tr><td style="background:' + C.forest + ';padding:20px 32px;font-family:Arial,sans-serif;color:#ffffff;font-size:18px;font-weight:700">%%FARM%%' +
+    '<div style="color:' + C.gold + ';font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin-top:2px">%%PLACE%%</div></td></tr>' +
     '<tr><td style="padding:26px 32px 8px;font-family:Arial,sans-serif;color:' + C.ink + '"><h1 style="margin:0 0 12px;font-size:20px;color:' + C.forest + '">' + esc(o.title) + '</h1>' +
     '<div style="font-size:15px;line-height:1.55">' + o.bodyHtml + '</div></td></tr>' + btn +
     '<tr><td style="padding:16px 32px 22px;border-top:1px solid #EEE9DA;font-family:Arial,sans-serif;font-size:12px;color:' + C.grey + '">' + (o.footer ? esc(o.footer) + '<br>' : '') +
-    FARM + ', Marumbasi, Kericho County, Kenya · 0706 801820</td></tr>' +
+    '%%FOOT%%</td></tr>' +
     '</table></td></tr></table></body></html>';
 }
 
@@ -210,6 +210,26 @@ module.exports = function (admin, db) {
     } catch (e) { logger.error('emailLog write failed', e); }
   }
 
+  // Farm name and contacts for the email header/footer come from Farm
+  // Settings (meta/farmProfile), cached for 5 minutes.
+  let brand = null, brandAt = 0;
+  async function brandInfo() {
+    if (brand && Date.now() - brandAt < 5 * 60 * 1000) return brand;
+    const b = { name: FARM, place: 'Marumbasi · Kericho County', foot: FARM + ', Marumbasi, Kericho County, Kenya · 0706 801820' };
+    try {
+      const s = await db.collection('meta').doc('farmProfile').get();
+      if (s.exists) {
+        const d = s.data();
+        b.name = d.name || FARM;
+        b.place = d.location || b.place;
+        b.foot = [b.name, d.location || 'Marumbasi, Kericho County, Kenya', d.phone || '0706 801820'].filter(Boolean).join(' · ');
+      }
+    } catch (e) {}
+    brand = b; brandAt = Date.now();
+    return b;
+  }
+  function brandHtml(html, b) { return String(html || '').split('%%FARM%%').join(esc(b.name)).split('%%PLACE%%').join(esc(b.place)).split('%%FOOT%%').join(esc(b.foot)); }
+
   // Sends one email. Returns { status:'sent'|'skipped'|'failed', error? }.
   // Never throws: callers decide what a failure means for them.
   async function send(creds, to, tpl, type) {
@@ -222,7 +242,8 @@ module.exports = function (admin, db) {
     try {
       const nodemailer = require('nodemailer');
       const transport = nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
-      const info = await transport.sendMail({ from: '"' + FARM + '" <' + user + '>', to, subject: tpl.subject, html: tpl.html, text: tpl.text, replyTo: tpl.replyTo || user });
+      const b = await brandInfo();
+      const info = await transport.sendMail({ from: '"' + b.name.replace(/["<>]/g, '') + '" <' + user + '>', to, subject: tpl.subject, html: brandHtml(tpl.html, b), text: tpl.text, replyTo: tpl.replyTo || user, attachments: tpl.attachments || undefined });
       await log({ type, to: maskEmail(to), status: 'sent', messageId: String(info.messageId || '').slice(0, 120) });
       return { status: 'sent' };
     } catch (e) {

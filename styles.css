@@ -1647,3 +1647,15 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .ent-unassigned{ margin-top:12px; }
 .ent-unassigned summary{ cursor:pointer; font-weight:600; font-size:13.5px; color:var(--accent); }
 .ent-unassigned select.field{ padding-top:5px; padding-bottom:5px; font-size:13px; }
+
+/* ---- Farm Settings ---- */
+.profile-logo-row{ display:flex; gap:14px; align-items:center; margin-bottom:14px; }
+.profile-logo{ width:72px; height:72px; object-fit:contain; border-radius:16px; background:#fff; border:1px solid var(--border-soft, var(--border)); padding:6px; flex:none; }
+.vax-table input.field{ padding-top:6px; padding-bottom:6px; font-size:13.5px; }
+.vax-table .vax-day{ width:72px; }
+.vax-table td{ vertical-align:middle; }
+.size-meter{ margin-bottom:6px; }
+.size-meter-bar{ height:10px; border-radius:999px; background:var(--surface-2); overflow:hidden; margin-bottom:6px; border:1px solid var(--border-soft, var(--border)); }
+.size-meter-bar i{ display:block; height:100%; border-radius:999px; }
+.backup-settings{ display:flex; flex-direction:column; gap:6px; }
+@media (max-width:520px){ .vax-table th:nth-child(3), .vax-table td:nth-child(3){ display:none; } }

@@ -223,7 +223,7 @@ module.exports = function (admin, db) {
   // money, buyers, customers and prices removed. Rebuilt on every save.
   const DROP_TOP = ['expenses', 'incomes', 'customers', 'trash', 'feedPlan'];
   const ZERO_KEYS = new Set(['cost', 'amount', 'saleAmount', 'acquisitionCost', 'price', 'unitPrice', 'pricePerUnit', 'totalCost', 'salePrice', 'fee']);
-  const DROP_KEYS = new Set(['buyer', 'buyerPhone', 'customerId', 'customerName', 'phone', 'email', 'linkedExpenseId', 'linkedAcqExpenseId', 'linkedIncomeId', 'receiptUrl', 'mpesaRef', 'ownerPhone']);
+  const DROP_KEYS = new Set(['buyer', 'buyerPhone', 'customerId', 'customerName', 'phone', 'email', 'linkedExpenseId', 'linkedAcqExpenseId', 'linkedIncomeId', 'receiptUrl', 'mpesaRef', 'ownerPhone', 'kraPin', 'enterprise', 'archivedYears']);
   function sanitize(v, depth) {
     if (depth > 12 || v === null || typeof v !== 'object') return v;
     if (Array.isArray(v)) return v.map(function (x) { return sanitize(x, depth + 1); });

@@ -318,9 +318,18 @@
       prevStart = startOfMonth(addDays(start,-1)); prevEnd = endOfMonth(prevStart);
       label = fmtDate(start,{month:'long',year:'numeric'});
     } else {
-      start = startOfYear(ref); end = endOfYear(ref);
-      prevStart = new Date(start.getFullYear()-1,0,1); prevEnd = new Date(start.getFullYear()-1,11,31);
-      label = String(start.getFullYear());
+      // Follows the financial year in Settings → Farm rules (January = calendar year).
+      var fy = (state && state.settings && state.settings.rules && Number(state.settings.rules.fyStartMonth)) || 1;
+      if(fy===1){
+        start = startOfYear(ref); end = endOfYear(ref);
+        prevStart = new Date(start.getFullYear()-1,0,1); prevEnd = new Date(start.getFullYear()-1,11,31);
+        label = String(start.getFullYear());
+      } else {
+        var fyY = ref.getMonth() >= fy-1 ? ref.getFullYear() : ref.getFullYear()-1;
+        start = new Date(fyY, fy-1, 1); end = new Date(fyY+1, fy-1, 0);
+        prevStart = new Date(fyY-1, fy-1, 1); prevEnd = new Date(fyY, fy-1, 0);
+        label = 'FY '+fyY+'/'+String(fyY+1).slice(2);
+      }
     }
     return { start:start, end:end, label:label, startISO:toISO(start), endISO:toISO(end), prevStartISO:toISO(prevStart), prevEndISO:toISO(prevEnd) };
   }
@@ -1238,7 +1247,7 @@
 
     rail.innerHTML =
       '<div class="brand">'+
-        '<img class="brand-mark" src="icons/logo-mark.png" alt="'+esc(FARM_NAME)+'">'+
+        '<img class="brand-mark" src="'+esc(brandLogoSrc())+'" alt="'+esc(FARM_NAME)+'">'+
         '<div class="brand-text"><h1>'+esc(FARM_NAME)+'</h1><span>'+esc(brandTagline())+'</span></div>'+
         '<button type="button" class="rail-close" data-action="close-nav-drawer" aria-label="Close menu">'+NAV_ICONS.close+'</button>'+
       '</div>'+
@@ -6048,8 +6057,8 @@
   // any other — this just saves typing in the common case.
   function queueVaccinationSchedule(s, batchId, birthDateISO){
     s.healthRecords = s.healthRecords || [];
-    VACCINATION_SCHEDULE.forEach(function(item){
-      var dueISO = toISO(addDays(parseISO(birthDateISO), item.days));
+    vaccineSchedule().forEach(function(item){
+      var dueISO = toISO(addDays(parseISO(birthDateISO), Number(item.days)||0));
       s.healthRecords.push({
         id:uid('health'), date:dueISO, type:'vaccination', title:item.title, species:'poultry', batchId:batchId,
         nextDueDate:dueISO, note:(item.note||'')+(item.note?' ':'')+'(Added from the standard vaccination schedule.)',
@@ -6331,8 +6340,8 @@
       '<div id="report-print-area" class="print-area">'+
         '<div class="card" style="border-top:6px solid var(--accent-strong, #8F590A)">'+
           '<div style="display:flex; align-items:center; gap:14px">'+
-            '<img src="icons/logo-mark.png" alt="" style="width:48px; height:48px">'+
-            '<div><h2 style="margin:0">Kenokip Farm</h2><div class="hint" style="margin-top:2px">Poultry Keeping — Monthly Report</div></div>'+
+            '<img src="'+esc(brandLogoSrc())+'" alt="" style="width:48px; height:48px; border-radius:10px">'+
+            '<div><h2 style="margin:0">'+esc(profileName())+'</h2><div class="hint" style="margin-top:2px">Poultry Keeping — Monthly Report</div></div>'+
           '</div>'+
           '<div class="card-title" style="margin-top:14px"><h3>'+r.label+'</h3><span class="hint">Generated '+fmtDate(new Date(),{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</span></div>'+
         '</div>'+
@@ -6579,8 +6588,8 @@
   // either document, so there's one place that renders each of them.
   function receiptHeadHtml(receiptNo, date, dateLabel){
     return '<div class="receipt-head">'+
-      '<img class="receipt-logo" src="data:image/png;base64,'+RECEIPT_LOGO_B64+'" alt="Kenokip Farm">'+
-      '<div class="receipt-head-text"><h2>Kenokip Farm</h2><div class="hint">Poultry Keeping</div></div>'+
+      '<img class="receipt-logo" src="'+esc(receiptLogoSrc())+'" alt="'+esc(profileName())+'">'+
+      '<div class="receipt-head-text"><h2>'+esc(profileName())+'</h2><div class="hint">'+esc(profileTagline())+(farmProfilePrivate && farmProfilePrivate.kraPin ? ' · KRA PIN '+esc(farmProfilePrivate.kraPin) : '')+'</div></div>'+
       '<div class="receipt-meta"><div><strong>Receipt No.</strong> '+esc(receiptNo)+'</div><div><strong>'+esc(dateLabel||'Date')+'</strong> '+esc(date)+'</div></div>'+
     '</div>';
   }
@@ -7655,7 +7664,8 @@
 
     var lang = (state.settings.language)||'en';
     var trashCount = visibleTrashItems().length;
-    return (currentUser ? accountCardHTML() : guestAccountCardHTML())+myPayLinkCardHTML()+
+    if(isAdminLevel()) initAdminLogsSync();
+    return (currentUser ? accountCardHTML() : guestAccountCardHTML())+myPayLinkCardHTML()+farmSettingsCardsHtml()+
     (isAdminLevel() ? '<div class="card"><div class="card-title"><div class="card-title-lead"><div class="pic-badge clickable" data-action="view-photo:farmhouse" title="View photo"><img src="'+FARM_PHOTOS.banners.farmhouse+'" alt="Kenokip farmhouse" loading="lazy"></div><h3>Farm Setup</h3></div><span class="hint">Which livestock &amp; crops this farm tracks</span></div>'+
       '<div class="hint" style="margin-bottom:10px">Currently: '+esc(farmSetupSummaryText())+'</div>'+
       '<button class="btn" data-action="reopen-farm-setup">Edit Farm Setup</button>'+
@@ -7684,13 +7694,13 @@
       '<div class="card"><div class="card-title"><h3>Expense categories</h3></div>'+categoryListHTML('expense')+'</div>'+
       '<div class="card"><div class="card-title"><h3>Income categories</h3></div>'+categoryListHTML('income')+'</div>'+
     '</div>'+
-    '<div class="card"><div class="card-title"><h3>Backup</h3><span class="hint">Keep a copy of your records</span></div>'+
+    (isAdminLevel() ? '' : '<div class="card"><div class="card-title"><h3>Backup</h3><span class="hint">Keep a copy of your records</span></div>'+
       '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center">'+
         '<button class="btn" data-action="export-backup">Download backup (.json)</button>'+
         '<label class="btn" style="margin:0">Restore from backup<input type="file" accept="application/json" data-change="import-file" style="display:none"></label>'+
       '</div>'+
       '<p class="hint" style="margin-top:10px">Restoring replaces everything currently in the app with the contents of the backup file.</p>'+
-    '</div>'+
+    '</div>')+
     '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
       '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
       '<p class="hint" style="margin-top:8px">When a new version is published, you\'ll see an "Update available" notice with a Refresh button the next time you open the app — refreshing always gets you the latest build.</p>'+
@@ -8086,7 +8096,7 @@
     '</div>';
   }
   function authGateHtml(){
-    var brandMark = '<img class="brand-mark" src="icons/logo-mark.png" alt="Kenokip Farm">';
+    var brandMark = '<img class="brand-mark" src="'+esc(brandLogoSrc())+'" alt="'+esc(profileName())+'">';
     var formHtml;
     if(authGateMode==='reset'){
       var rBody;
@@ -8169,8 +8179,13 @@
      overlay: tell the person what happened instead of leaving them
      wondering why they're suddenly looking at a login screen. */
   function idleTimeoutApplies(){ return !!currentUser || guestMode; }
-  function sessionLimitMs(){ return (isAdminLevel() || isFinancialStaffUser()) ? SESSION_LIMIT_MS : OTHER_ROLES_SESSION_LIMIT_MS; }
-  function sessionLimitLabel(){ return (isAdminLevel() || isFinancialStaffUser()) ? '10 minutes' : '15 minutes'; }
+  // Owner can change both in Settings → Team security (meta/securitySettings).
+  function sessionLimitMinutes(){
+    var ss = securitySettings || {};
+    return (isAdminLevel() || isFinancialStaffUser()) ? (ss.sessionMinutesAdmin || SESSION_LIMIT_MS/60000) : (currentUser && ss.sessionMinutesOther ? ss.sessionMinutesOther : OTHER_ROLES_SESSION_LIMIT_MS/60000);
+  }
+  function sessionLimitMs(){ return sessionLimitMinutes()*60000; }
+  function sessionLimitLabel(){ var m = sessionLimitMinutes(); return m<60 ? m+' minutes' : (m/60)+' hour'+(m>60?'s':''); }
   function sessionKeyId(){ return currentUser ? currentUser.uid : 'guest'; }
   function lastActivityKey(uid){ return 'kenokip-last-activity-'+uid; }
   function offlineSinceKey(uid){ return 'kenokip-offline-since-'+uid; }
@@ -8787,6 +8802,7 @@
   /* ============== PLATFORM STAGE 1: permissions, email, activity ============== */
   function initFarmPermsSync(){
     initAppUpdateForSync();
+    initFarmSecuritySync();
     if(farmPermsSyncStarted || !db || !currentUser) return;
     farmPermsSyncStarted = true;
     db.collection('meta').doc('permissions').onSnapshot(function(snap){
@@ -8909,7 +8925,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'announce':1, 'summary-settings':1, 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'farm-profile':1, 'security-settings':1, 'backup-settings':1, 'announce':1, 'summary-settings':1, 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -9383,7 +9399,7 @@
   // ---- Forms ------------------------------------------------------------------
   function payEmployeeFormHtml(id){
     var e = id ? payrollEmployees.find(function(x){ return x.id===id; }) : null;
-    e = e || {payFrequency:'monthly', method:'mpesa', allowances:{}, deductions:{}, active:true, statutory:false};
+    e = e || {payFrequency:'monthly', method:'mpesa', allowances:{}, deductions:{}, active:true, statutory:false, payDay: farmRules().payDay || null};
     var used = {}; payrollEmployees.forEach(function(x){ if(x.uid && (!e.id || x.id!==e.id)) used[x.uid] = 1; });
     var teamOpts = '<option value="">Not on the app (e.g. casual worker)</option>'+teamUsers.filter(function(u){ return !used[u.uid] && u.role!=='administrator'; }).map(function(u){
       return '<option value="'+esc(u.uid)+'" '+(e.uid===u.uid?'selected':'')+'>'+esc((u.name||u.email||'')+' — '+roleLabel(u))+'</option>';
@@ -9577,15 +9593,15 @@
     });
   }
   function pdfTxt(s){ return String(s==null?'':s).replace(/[−]/g,'-').replace(/[–—]/g,'-').replace(/[^\x00-\xFF]/g,'').trim(); }
-  function pdfFarm(){ var ps = payrollSettings || {}; return { phone:ps.farmPhone||'0706 801820', email:ps.farmEmail||'', loc:ps.farmLocation||'Marumbasi, Kericho County' }; }
+  function pdfFarm(){ var ps = payrollSettings || {}, fp = farmProfile || {}; return { phone:fp.phone||ps.farmPhone||'0706 801820', email:fp.email||ps.farmEmail||'', loc:fp.location||ps.farmLocation||'Marumbasi, Kericho County', kra:(farmProfilePrivate&&farmProfilePrivate.kraPin)||'' }; }
   function pdfHeader(doc, title, rightLines){
     var c = PDF_C, F = pdfFarm();
     doc.setFillColor.apply(doc, c.forest); doc.rect(0, 0, 210, 36, 'F');
     doc.setFillColor.apply(doc, c.gold); doc.rect(0, 36, 210, 1.6, 'F');
-    try{ doc.setFillColor(255,255,255); doc.roundedRect(12, 7, 22, 22, 3, 3, 'F'); doc.addImage('data:image/png;base64,'+RECEIPT_LOGO_B64, 'PNG', 13, 8, 20, 20); }catch(e){}
-    doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('KENOKIP FARM', 39, 16);
+    try{ var lg = receiptLogoSrc(); doc.setFillColor(255,255,255); doc.roundedRect(12, 7, 22, 22, 3, 3, 'F'); doc.addImage(lg, /^data:image\/jpe?g/.test(lg) ? 'JPEG' : 'PNG', 13, 8, 20, 20); }catch(e){}
+    doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text(pdfTxt(profileName()).toUpperCase(), 39, 16);
     doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.cream);
-    doc.text(pdfTxt(F.loc+' · Kenya'), 39, 22); doc.text(pdfTxt(['Tel '+F.phone, F.email].filter(Boolean).join('  ·  ')), 39, 27);
+    doc.text(pdfTxt(F.loc+' · Kenya'+(F.kra?'  ·  KRA PIN '+F.kra:'')), 39, 22); doc.text(pdfTxt(['Tel '+F.phone, F.email].filter(Boolean).join('  ·  ')), 39, 27);
     doc.setTextColor.apply(doc, c.gold); doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text(pdfTxt(title), 198, 16, {align:'right'});
     doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, c.cream);
     (rightLines||[]).forEach(function(l, i){ doc.text(pdfTxt(l), 198, 22+i*5, {align:'right'}); });
@@ -9904,7 +9920,13 @@
   var EDUCATION_OPTS = ['Primary','Secondary (KCSE)','Certificate','Diploma','Degree','Other'];
   var CONTACT_DEFAULTS = { phone:'0706 801820', whatsapp:'0706 801820', email:'', location:'Marumbasi, Kericho County, Kenya', hours:'Monday – Saturday, 7:00 am – 6:00 pm', directions:'', mapUrl:'' };
   function appStatusInfo(k){ return APP_STATUS.find(function(s){ return s[0]===k; }) || APP_STATUS[0]; }
-  function cInfo(){ return Object.assign({}, CONTACT_DEFAULTS, contactInfo || {}); }
+  function cInfo(){
+    var fp = farmProfile || {}, base = Object.assign({}, CONTACT_DEFAULTS);
+    if(fp.phone) base.phone = fp.phone; if(fp.whatsapp || fp.phone) base.whatsapp = fp.whatsapp || fp.phone; if(fp.email) base.email = fp.email; if(fp.location) base.location = fp.location;
+    var ci = contactInfo || {}, out = Object.assign({}, base);
+    Object.keys(ci).forEach(function(k){ if(ci[k]) out[k] = ci[k]; });
+    return out;
+  }
   function waLink(phone){ var d = String(phone||'').replace(/\D/g,''); if(/^0[17]\d{8}$/.test(d)) d = '254'+d.slice(1); return d ? 'https://wa.me/'+d : ''; }
   function telLink(phone){ return 'tel:'+String(phone||'').replace(/[^\d+]/g,''); }
   function jobIsOpen(j){ return j.status==='open' && (!j.deadline || j.deadline >= todayISO()); }
@@ -10591,6 +10613,269 @@
       pdfDeliver(doc, 'Kenokip-monthly-report-'+md.ym+'.pdf');
       payAudit('monthly-report-downloaded', md.label);
     }).catch(function(){ toast('Could not make the PDF — check your connection and try again.'); });
+  }
+  /* ============================= FARM SETTINGS (stage 4) ============================= */
+  // Farm profile & branding (meta/farmProfile, public), farm rules &
+  // defaults (state.settings), team security (meta/securitySettings) and
+  // backups / archives (functions/farmsettings.js).
+  var farmProfile = null, farmProfilePrivate = null, securitySettings = null, backupSettingsDoc = null, archivesList = [], cloudBackups = null;
+  var farmProfileStarted = false, farmSecStarted = false, ownUserDocUid = null, backupAdminStarted = false;
+  var DELETE_WHO_LABEL = { owner:'Only me (the owner)', admins:'Owner and co-administrator', supervisors:'Owner, co-administrator and supervisors', everyone:'Anyone who can edit the records' };
+  var FARM_RECORD_DELETES = { 'delete-egg':1, 'delete-eggloss':1, 'delete-livestock-herd':1, 'delete-livestock-removal':1, 'delete-cattle-animal':1, 'delete-cattle-record':1, 'delete-cattle-service':1, 'delete-cattle-calving':1,
+    'delete-livestock-journal':1, 'delete-crop':1, 'delete-flock':1, 'delete-removal':1, 'delete-brooding':1, 'delete-feed-plan-batch':1, 'delete-feed':1, 'delete-inventory':1, 'delete-breeding':1, 'delete-health':1,
+    'delete-customer':1, 'delete-expense':1, 'delete-income':1 };
+  var MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  function profileName(){ return (farmProfile && farmProfile.name) || FARM_NAME || 'Kenokip Farm'; }
+  function profileTagline(){ return (farmProfile && farmProfile.tagline) || 'Poultry Keeping'; }
+  function brandLogoSrc(){ return (farmProfile && farmProfile.logo) || 'icons/logo-mark.png'; }
+  function receiptLogoSrc(){ return (farmProfile && farmProfile.logo) || ('data:image/png;base64,'+RECEIPT_LOGO_B64); }
+  function farmRules(){ return (state.settings && state.settings.rules) || {}; }
+  function vaccineSchedule(){ var v = state.settings && state.settings.vaccineSchedule; return Array.isArray(v) && v.length ? v : VACCINATION_SCHEDULE; }
+  function applyBranding(){
+    if(farmProfile && farmProfile.name){ FARM_NAME = farmProfile.name; try{ document.title = farmProfile.name; }catch(e){} }
+    Array.prototype.forEach.call(document.querySelectorAll('img.brand-mark'), function(img){ if(img.getAttribute('src')!==brandLogoSrc()) img.setAttribute('src', brandLogoSrc()); });
+  }
+  function initFarmProfileSync(){
+    if(farmProfileStarted || !db) return;
+    farmProfileStarted = true;
+    db.collection('meta').doc('farmProfile').onSnapshot(function(d){ farmProfile = d.exists ? d.data() : null; applyBranding(); render(); }, function(){ farmProfileStarted = false; });
+  }
+  // Team-only: KRA PIN, security settings, and "signed out of all devices".
+  function initFarmSecuritySync(){
+    if(!db || !currentUser) return;
+    if(!farmSecStarted){
+      farmSecStarted = true;
+      db.collection('meta').doc('farmProfilePrivate').onSnapshot(function(d){ farmProfilePrivate = d.exists ? d.data() : null; }, function(){});
+      db.collection('meta').doc('securitySettings').onSnapshot(function(d){ securitySettings = d.exists ? d.data() : null; if(ui.section==='settings') render(); }, function(){ farmSecStarted = false; });
+    }
+    if(ownUserDocUid !== currentUser.uid){
+      ownUserDocUid = currentUser.uid;
+      var startKey = 'kenokip-session-start-'+currentUser.uid;
+      try{ if(!localStorage.getItem(startKey)) localStorage.setItem(startKey, String(Date.now())); }catch(e){}
+      db.collection('users').doc(currentUser.uid).onSnapshot(function(d){
+        var f = d.exists && d.data().forceSignOutAtMs; if(!f || !currentUser) return;
+        var started = 0; try{ started = Number(localStorage.getItem(startKey)||0); }catch(e){}
+        if(started && f > started){
+          try{ localStorage.removeItem(startKey); }catch(e){}
+          ownUserDocUid = null;
+          endTimedSession('The farm owner signed your account out of all devices. Please sign in again.');
+        }
+      }, function(){});
+    }
+  }
+  function canDeleteRecords(){
+    var who = (securitySettings && securitySettings.deleteWho) || 'everyone';
+    if(isAdmin()) return true;
+    if(who==='owner') return false;
+    if(who==='admins') return isCoAdmin();
+    if(who==='supervisors') return isCoAdmin() || isSupervisorUser();
+    return true;
+  }
+  function initBackupAdminSync(){
+    if(backupAdminStarted || !db || !isAdminLevel()) return;
+    backupAdminStarted = true;
+    db.collection('meta').doc('backupSettings').onSnapshot(function(d){ backupSettingsDoc = d.exists ? d.data() : {}; if(ui.section==='settings') render(); }, function(){});
+    db.collection('archives').onSnapshot(function(snap){ archivesList = []; snap.forEach(function(d){ archivesList.push(d.data()); }); archivesList.sort(function(a,b){ return b.year-a.year; }); if(ui.section==='settings') render(); }, function(){});
+  }
+  function fsCall(name, data, okMsg, after, btn){ return careersCall(name, data, okMsg, after, btn); }
+
+  // ---- Cards -------------------------------------------------------------------------
+  function farmSettingsCardsHtml(){
+    if(!isAdminLevel()) return '';
+    initBackupAdminSync();
+    return farmProfileCardHtml()+farmRulesCardHtml()+vaccineCardHtml()+teamSecurityCardHtml()+backupDataCardHtml();
+  }
+  function farmProfileCardHtml(){
+    var p = farmProfile || {}, pr = farmProfilePrivate || {}, own = isAdmin() && !readOnly, dis = own ? '' : ' disabled';
+    var inp = function(name, v, label, type, ph, max){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(v||'')+'" placeholder="'+esc(ph||'')+'" maxlength="'+(max||120)+'"'+dis+'></div>'; };
+    return '<div class="card"><div class="card-title"><h3>Farm profile</h3><span class="hint">'+(own?'Used on receipts, payslips, reports, emails and public pages':'Only the farm owner can change this')+'</span></div>'+
+      '<form data-form="farm-profile">'+
+        '<div class="profile-logo-row"><img class="profile-logo" id="profile-logo-preview" src="'+esc(brandLogoSrc())+'" alt="Farm logo">'+
+          '<div><strong>Logo</strong><div class="hint">Square PNG or JPG works best. It is resized to 256 px.</div>'+
+          (own ? '<div class="contact-actions" style="margin-top:8px"><label class="btn sm" style="margin:0">Upload logo<input type="file" accept="image/png,image/jpeg,image/webp" data-change="profile-logo" style="display:none"></label>'+(p.logo?'<button type="button" class="btn sm ghost" data-action="profile-logo-remove">Use default logo</button>':'')+'</div>' : '')+
+          '<input type="hidden" name="logo" value=""></div></div>'+
+        '<div class="field-grid">'+
+          inp('name', p.name || FARM_NAME, 'Farm name', 'text', 'Kenokip Farm', 60)+inp('tagline', p.tagline || 'Poultry Keeping', 'Tagline', 'text', 'e.g. Poultry & Dairy', 80)+
+          inp('ownerName', p.ownerName, 'Owner', 'text', 'e.g. Enock Kiplangat Kemoi', 80)+inp('location', p.location || 'Marumbasi, Kericho County', 'Location', 'text', '', 120)+
+          inp('phone', p.phone || '0706 801820', 'Phone', 'tel', '', 40)+inp('whatsapp', p.whatsapp, 'WhatsApp', 'tel', 'If different', 40)+
+          inp('email', p.email, 'Email', 'email', 'Farm email shown to customers', 120)+inp('website', p.website, 'Website', 'url', 'https://…', 200)+
+          inp('kraPin', pr.kraPin, 'KRA PIN (private)', 'text', 'e.g. A012345678B', 20)+inp('businessReg', pr.businessReg, 'Business registration no. (private)', 'text', 'Optional', 40)+
+        '</div>'+
+        '<p class="hint">The KRA PIN and registration number are only shown to the team and printed on receipts and payslips — never on public pages.</p>'+
+        (own ? '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save profile</button></div>' : '')+
+      '</form></div>';
+  }
+  function farmRulesCardHtml(){
+    var r = farmRules(), tray = state.settings.traySize || 30, dis = readOnly ? ' disabled' : '';
+    var num = function(name, v, label, step, ph, hint){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="number" min="0" step="'+(step||'1')+'" name="'+name+'" value="'+(v==null||v===''?'':v)+'" placeholder="'+esc(ph||'')+'"'+dis+'>'+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'; };
+    return '<div class="card"><div class="card-title"><h3>Farm rules</h3><span class="hint">Defaults the app uses everywhere</span></div>'+
+      '<form data-form="farm-rules"><div class="field-grid">'+
+        num('traySize', tray, 'Eggs per tray', '1', '30')+
+        num('eggPriceTray', r.eggPriceTray, 'Usual egg price (KSh per tray)', '1', 'e.g. 450', 'Fills in the amount when you record an egg sale')+
+        num('eggPricePiece', r.eggPricePiece, 'Egg price (KSh per egg)', '0.5', r.eggPriceTray ? String(Math.round(r.eggPriceTray/tray*10)/10) : 'e.g. 15', 'Leave empty to work it out from the tray price')+
+        num('milkPriceLitre', r.milkPriceLitre, 'Milk price (KSh per litre)', '1', 'e.g. 60')+
+        '<div class="field-row"><label>Financial year starts in</label><select class="field" name="fyStartMonth"'+dis+'>'+MONTH_NAMES.map(function(m, i){ return '<option value="'+(i+1)+'" '+((r.fyStartMonth||1)===i+1?'selected':'')+'>'+m+'</option>'; }).join('')+'</select><div class="hint">"Year" in reports follows this</div></div>'+
+        num('payDay', r.payDay, 'Usual monthly pay day', '1', 'e.g. 30', 'Default for new employees in Payroll')+
+      '</div>'+
+      (readOnly ? '' : '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save rules</button></div>')+'</form></div>';
+  }
+  function vaccineCardHtml(){
+    var list = vaccineSchedule(), custom = Array.isArray(state.settings.vaccineSchedule) && state.settings.vaccineSchedule.length, dis = readOnly ? ' disabled' : '';
+    var rows = list.map(function(v, i){
+      return '<tr><td><input class="field vax-day" type="number" min="0" max="730" name="vd'+i+'" value="'+(v.days||0)+'"'+dis+'></td>'+
+        '<td><input class="field" name="vt'+i+'" maxlength="80" value="'+esc(v.title||'')+'"'+dis+'></td><td><input class="field" name="vn'+i+'" maxlength="160" value="'+esc(v.note||'')+'" placeholder="Optional"'+dis+'></td>'+
+        '<td>'+(readOnly?'':'<button type="button" class="icon-btn" data-action="vax-remove:'+i+'" title="Remove">'+ICONS.trash+'</button>')+'</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Vaccination schedule</h3><span class="hint">'+(custom?'Your own schedule':'Standard schedule')+' · '+list.length+' steps</span></div>'+
+      '<p class="hint" style="margin-top:-4px">Used when you tick "add the vaccination schedule" for a new batch of chicks. Day = age in days. Check with your vet or supplier (e.g. KALRO) and adjust.</p>'+
+      '<form data-form="vaccines"><input type="hidden" name="count" value="'+list.length+'"><div class="table-wrap"><table class="vax-table"><thead><tr><th>Day</th><th>Vaccine / task</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      (readOnly ? '' : '<div class="modal-foot" style="justify-content:space-between; flex-wrap:wrap"><div class="contact-actions"><button type="button" class="btn sm" data-action="vax-add">'+ICONS.plus+'Add step</button>'+(custom?'<button type="button" class="btn sm ghost" data-action="vax-reset">Use standard schedule</button>':'')+'</div><button class="btn primary" type="submit">Save schedule</button></div>')+
+      '</form></div>';
+  }
+  function teamSecurityCardHtml(){
+    var ss = securitySettings || {}, own = isAdmin() && !readOnly, dis = own ? '' : ' disabled';
+    var last = {}; (accessLogs||[]).forEach(function(l){ if(l.uid && !last[l.uid]) last[l.uid] = l; });
+    var devRows = teamUsers.slice().sort(function(a,b){ return (a.name||a.email||'').localeCompare(b.name||b.email||''); }).map(function(u){
+      var l = last[u.uid], when = l && l.at && l.at.toDate ? l.at.toDate() : null;
+      return '<tr><td><strong>'+esc(u.name||u.email||'')+'</strong><div class="hint">'+esc(roleLabel(u))+(u.disabled?' · disabled':'')+'</div></td>'+
+        '<td>'+(l ? esc(l.device||'Unknown device')+(l.place?'<div class="hint">📍 '+esc(l.place)+'</div>':'') : '<span class="hint">No sign-ins recorded</span>')+'</td>'+
+        '<td>'+(when ? relTime(when.getTime()) : '—')+'</td>'+
+        '<td>'+(own && u.uid!==currentUser.uid ? '<button class="btn sm" data-action="force-signout:'+u.uid+'">Sign out everywhere</button>' : (u.uid===currentUser.uid?'<span class="hint">You</span>':''))+'</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Team security</h3>'+(own?'':'<span class="hint">Only the farm owner can change these</span>')+'</div>'+
+      '<form data-form="security-settings"><div class="field-grid">'+
+        '<div class="field-row"><label>Auto sign-out — owner, co-admin &amp; Financial Staff</label><select class="field" name="sessionMinutesAdmin"'+dis+'>'+[5,10,15,30,60,120].map(function(m){ return '<option value="'+m+'" '+((ss.sessionMinutesAdmin||10)===m?'selected':'')+'>After '+(m<60?m+' minutes':(m/60)+' hour'+(m>60?'s':''))+' without activity</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Auto sign-out — everyone else</label><select class="field" name="sessionMinutesOther"'+dis+'>'+[15,30,60,120,240,480,720].map(function(m){ return '<option value="'+m+'" '+((ss.sessionMinutesOther||15)===m?'selected':'')+'>After '+(m<60?m+' minutes':(m/60)+' hour'+(m>60?'s':''))+' without activity</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><label>Who can delete farm records</label><select class="field" name="deleteWho"'+dis+'>'+Object.keys(DELETE_WHO_LABEL).map(function(k){ return '<option value="'+k+'" '+((ss.deleteWho||'everyone')===k?'selected':'')+'>'+DELETE_WHO_LABEL[k]+'</option>'; }).join('')+'</select>'+
+          '<div class="hint">Eggs, feed, flock, health, animals, sales, expenses… Deleted records go to Trash for 30 days either way.</div></div>'+
+      '</div>'+(own ? '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save security</button></div>' : '')+'</form>'+
+      '<h4 class="fp-sub">Devices &amp; sign-ins</h4>'+
+      '<div class="table-wrap"><table><thead><tr><th>Team member</th><th>Last device</th><th>Last sign-in</th><th></th></tr></thead><tbody>'+devRows+'</tbody></table></div>'+
+      '<p class="hint" style="margin-top:8px">"Sign out everywhere" signs that person out on every phone and computer straight away — use it for a lost phone or someone who has left. To stop them signing back in, also disable their account on the Team page. The Finance portal keeps its own PIN and lock (Team → Finance security).</p></div>';
+  }
+  function farmRecordBytes(){ try{ return new Blob([JSON.stringify(state)]).size; }catch(e){ return JSON.stringify(state).length; } }
+  var ARCHIVE_LISTS = ['eggs','eggLosses','feedLogs','incomes','expenses','healthRecords'];
+  // Records from a finished year that can move to an archive: date-based
+  // records only, and never one another kept record still points at.
+  function archiveCandidates(year){
+    var keep = {}, y0 = year+'-01-01', y1 = year+'-12-31';
+    var walk = function(o, d){ if(!o || typeof o!=='object' || d>7) return; if(Array.isArray(o)){ o.forEach(function(x){ walk(x, d+1); }); return; } ['linkedExpenseId','linkedAcqExpenseId','linkedIncomeId','linkedBatchId','linkedRestockId'].forEach(function(k){ if(o[k]) keep[o[k]] = 1; }); Object.keys(o).forEach(function(k){ if(o[k] && typeof o[k]==='object') walk(o[k], d+1); }); };
+    var out = {}, ids = {};
+    ARCHIVE_LISTS.forEach(function(k){ out[k] = (state[k]||[]).filter(function(x){ return x.date>=y0 && x.date<=y1 && !(k==='healthRecords' && x.nextDueDate && x.nextDueDate>y1 && !x.resolved); }); out[k].forEach(function(x){ ids[x.id] = 1; }); });
+    // Links from records that stay (flock, animals, other years…) keep their targets live.
+    Object.keys(state).forEach(function(k){
+      if(ARCHIVE_LISTS.indexOf(k)!==-1){ (state[k]||[]).forEach(function(x){ if(!ids[x.id]) walk(x, 0); }); }
+      else if(k!=='settings') walk(state[k], 0);
+    });
+    ARCHIVE_LISTS.forEach(function(k){ out[k] = out[k].filter(function(x){ return !keep[x.id]; }); });
+    return out;
+  }
+  function backupDataCardHtml(){
+    var own = isAdmin() && !readOnly, bytes = farmRecordBytes(), pct = Math.round(bytes*100/1048576);
+    var bs = backupSettingsDoc || {}, thisYear = Number(todayISO().slice(0,4));
+    var years = {}; ARCHIVE_LISTS.forEach(function(k){ (state[k]||[]).forEach(function(x){ var y = Number(String(x.date||'').slice(0,4)); if(y && y<thisYear) years[y] = (years[y]||0)+1; }); });
+    var yearRows = Object.keys(years).sort().reverse().map(function(y){
+      var archived = archivesList.find(function(a){ return String(a.year)===y && !a.restored; });
+      return '<tr><td><strong>'+y+'</strong></td><td class="num">'+years[y].toLocaleString()+'</td><td>'+(archived ? cattlePill('purple','Partly archived') : '')+'</td><td>'+(own ? '<button class="btn sm" data-action="archive-year:'+y+'">Archive '+y+'</button>' : '')+'</td></tr>';
+    }).join('');
+    var archRows = archivesList.filter(function(a){ return !a.restored; }).map(function(a){
+      var n = Object.keys(a.counts||{}).reduce(function(s,k){ return s+(a.counts[k]||0); }, 0);
+      return '<tr><td><strong>'+a.year+'</strong></td><td class="num">'+n.toLocaleString()+' records</td><td>'+relTime(a.atMs)+'</td><td><div class="row-actions">'+(own?'<button class="btn sm" data-action="archive-download:'+a.year+'">Download</button><button class="btn sm" data-action="archive-restore:'+a.year+'">Put back</button>':'')+'</div></td></tr>';
+    }).join('');
+    var cb = cloudBackups;
+    var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+'</td><td class="num">'+b.kb+' KB</td>'+
+      '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'">Restore</button></div></td></tr>'; }).join('') : '';
+    return '<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
+      '<div class="size-meter"><div class="size-meter-bar"><i style="width:'+Math.min(100, pct)+'%;background:'+(pct>80?'var(--bad)':pct>60?'var(--gold)':'var(--fresh)')+'"></i></div>'+
+        '<div class="hint">Farm record size: <strong>'+Math.round(bytes/1024).toLocaleString()+' KB</strong> of about 1,000 KB the database allows ('+pct+'%).'+(pct>60?' Archive finished years below to make room.':' Plenty of room.')+'</div></div>'+
+      '<h4 class="fp-sub">Automatic backups</h4>'+
+      (own ? '<form data-form="backup-settings" class="backup-settings">'+
+          '<label class="perm-check"><input type="checkbox" name="weekly" value="1" '+(bs.weekly!==false?'checked':'')+'> Back up everything every Sunday night (kept for about 6 months)</label>'+
+          '<label class="perm-check"><input type="checkbox" name="email" value="1" '+(bs.email===true?'checked':'')+'> Also email me the backup file</label>'+
+          '<div class="contact-actions"><button class="btn sm primary" type="submit">Save</button><button type="button" class="btn sm" data-action="backup-now">Back up now</button><button type="button" class="btn sm" data-action="cloud-backups-list">'+(cb?'Refresh list':'Show saved backups')+'</button></div>'+
+        '</form>' : '<p class="hint">The farm owner manages automatic backups.</p>')+
+      (cb ? (cbRows ? '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Made</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>'+cbRows+'</tbody></table></div>' : '<p class="hint">No saved backups yet — tap "Back up now".</p>') : '')+
+      '<h4 class="fp-sub">On this device</h4>'+
+      '<div class="contact-actions"><button class="btn sm" data-action="export-backup">Download backup (.json)</button>'+
+        (own ? '<label class="btn sm" style="margin:0">Restore from a file<input type="file" accept="application/json,.json,.gz" data-change="import-file" style="display:none"></label>' : '')+
+        '<button class="btn sm" data-action="nav:reports">Excel exports (Reports)</button></div>'+
+      '<p class="hint">Restoring replaces the farm records in the app with the backup. A safety copy is made first.</p>'+
+      '<h4 class="fp-sub">Archive finished years</h4>'+
+      '<p class="hint" style="margin-top:-4px">Moves eggs, feed, sales, expenses and health records from a finished year into a safe archive file, keeping the app fast and the record small. Flock batches, animals and anything still linked stay. You can download an archive or put it back any time. Archived years don\'t show in reports until put back.</p>'+
+      (yearRows ? '<div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Records</th><th></th><th></th></tr></thead><tbody>'+yearRows+'</tbody></table></div>' : '<p class="hint">Nothing to archive yet — only years that have ended can be archived.</p>')+
+      (archRows ? '<h4 class="fp-sub">Archived years</h4><div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Records</th><th>Archived</th><th></th></tr></thead><tbody>'+archRows+'</tbody></table></div>' : '')+
+    '</div>';
+  }
+  // ---- Actions -----------------------------------------------------------------------
+  function resizeLogo(file){
+    return new Promise(function(resolve, reject){
+      if(!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) return reject(new Error('Choose a PNG or JPG image.'));
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function(){
+        var s = Math.min(1, 256/Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width*s)); c.height = Math.max(1, Math.round(img.height*s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        var out = c.toDataURL('image/png'); if(out.length > 200000) out = c.toDataURL('image/jpeg', 0.85);
+        if(out.length > 270000) return reject(new Error('That image is too detailed — try a simpler logo.'));
+        resolve(out);
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); reject(new Error('Could not read that image.')); };
+      img.src = url;
+    });
+  }
+  function restoreFarmData(data, label){
+    if(!data || !data.settings || !Array.isArray(data.flock)){ toast('That doesn\'t look like a Kenokip Farm backup.'); return; }
+    confirmModal('Restore '+(label||'this backup')+'? It replaces the farm records in the app (eggs, flock, feed, sales, expenses, animals…). A safety copy of what\'s there now is made first.', function(){
+      var go = function(){
+        var merged = migrateState(data);
+        mutate(function(s){ Object.keys(s).forEach(function(k){ delete s[k]; }); Object.assign(s, merged); });
+        toast('Backup restored.');
+      };
+      if(isAdmin() && window.firebase && firebase.functions) firebase.functions().httpsCallable('backupNow')({}).then(go).catch(function(){ confirmModal('A safety copy could not be made right now. Restore anyway?', go, {confirmLabel:'Restore anyway'}); });
+      else go();
+    }, {confirmLabel:'Restore'});
+  }
+  function parseBackupText(text){
+    var d = JSON.parse(text);
+    var revive = function(v){ if(v && typeof v==='object'){ if(Array.isArray(v)) return v.map(revive); if(v._ts!=null && Object.keys(v).length===1) return v._ts; var o = {}; Object.keys(v).forEach(function(k){ o[k] = revive(v[k]); }); return o; } return v; };
+    return d && d.kind==='kenokip-backup' ? revive(d.farm) : d;
+  }
+  function gunzipText(buf){
+    if(typeof DecompressionStream==='undefined') return Promise.reject(new Error('This browser can\'t open .gz files — use the .json download instead.'));
+    return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
+  function archiveYear(year){
+    year = Number(year);
+    var c = archiveCandidates(year), n = ARCHIVE_LISTS.reduce(function(s,k){ return s+c[k].length; }, 0);
+    if(!n){ toast('Nothing from '+year+' can be archived (it\'s all linked to records that stay).'); return; }
+    confirmModal('Archive '+n.toLocaleString()+' records from '+year+'? They move into a safe archive file and leave the app (and its reports) until you put them back. A full backup is made first.', function(){
+      toast('Archiving '+year+'…', {duration:3000});
+      firebase.functions().httpsCallable('saveArchive')({ year:year, data:c }).then(function(){
+        var ids = {}; ARCHIVE_LISTS.forEach(function(k){ c[k].forEach(function(x){ ids[x.id] = 1; }); });
+        mutate(function(s){ ARCHIVE_LISTS.forEach(function(k){ s[k] = (s[k]||[]).filter(function(x){ return !ids[x.id]; }); }); s.archivedYears = (s.archivedYears||[]).filter(function(y){ return y!==year; }).concat([year]); });
+        toast('📦 '+year+' archived — '+n.toLocaleString()+' records moved.');
+      }).catch(function(err){ toast((err && err.message) || 'Could not archive — nothing was changed.'); });
+    }, {danger:false, confirmLabel:'Archive '+year, title:'Archive '+year});
+  }
+  function archiveFetch(year, restore){
+    toast(restore ? 'Putting '+year+' back…' : 'Preparing the archive…', {duration:2000});
+    firebase.functions().httpsCallable('getArchive')({ year:Number(year), markRestored:!!restore }).then(function(r){
+      var d = JSON.parse(r.data.json);
+      if(!restore){ downloadBlob(new Blob([JSON.stringify(d, null, 1)], {type:'application/json'}), 'Kenokip-archive-'+year+'.json'); return; }
+      var added = 0;
+      mutate(function(s){ ARCHIVE_LISTS.forEach(function(k){ var have = {}; (s[k]=s[k]||[]).forEach(function(x){ have[x.id] = 1; }); (d.data[k]||[]).forEach(function(x){ if(!have[x.id]){ s[k].push(x); added++; } }); }); s.archivedYears = (s.archivedYears||[]).filter(function(y){ return y!==Number(year); }); });
+      toast('↩️ '+year+' is back — '+added.toLocaleString()+' records restored.');
+    }).catch(function(err){ toast((err && err.message) || 'Could not open the archive.'); });
+  }
+  function eggSaleAutoAmount(form){
+    var r = farmRules(), tray = state.settings.traySize || 30;
+    var piece = r.eggPricePiece || (r.eggPriceTray ? r.eggPriceTray/tray : 0);
+    if(!piece || !form) return;
+    var reason = form.elements.reason && form.elements.reason.value, amt = form.elements.saleAmount, count = Number(form.elements.count && form.elements.count.value)||0;
+    if(reason!=='sold' || !amt || !count) return;
+    if(amt.value && amt.dataset.auto!=='1') return;
+    if(form.elements.saleCurrency && form.elements.saleCurrency.value!=='KES') return;
+    amt.value = Math.round(count*piece); amt.dataset.auto = '1';
   }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
@@ -13184,6 +13469,7 @@
           }
         }, function(){ /* best-effort — offline is fine, the service-worker-based check still works */ });
       })();
+      initFarmProfileSync();
       if(firebase.auth){
         // Sign-ins are remembered on this device (Firebase's normal
         // default), so reloading the page — or closing the app and
@@ -13290,25 +13576,21 @@
     if(!file) return;
     var reader = new FileReader();
     reader.onload = function(){
-      var data;
-      try{ data = JSON.parse(reader.result); }catch(e){ toast('Could not read that file.'); return; }
-      if(!data || !data.settings || !Array.isArray(data.flock)){ toast('That file doesn\'t look like a Kenokip Farm backup.'); return; }
-      confirmModal('This will replace everything currently in the app with this backup. Continue?', function(){
-        var merged = migrateState(data);
-        mutate(function(s){
-          Object.keys(s).forEach(function(k){ delete s[k]; });
-          Object.assign(s, merged);
-        });
-        toast('Backup restored.');
-      }, {confirmLabel:'Restore'});
+      var buf = new Uint8Array(reader.result);
+      var textP = (buf[0]===0x1f && buf[1]===0x8b) ? gunzipText(buf) : Promise.resolve(new TextDecoder().decode(buf));
+      textP.then(function(text){
+        var data; try{ data = parseBackupText(text); }catch(e){ toast('Could not read that file.'); return; }
+        restoreFarmData(data, 'the backup "'+file.name+'"');
+      }).catch(function(e){ toast((e && e.message) || 'Could not read that file.'); });
     };
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   }
 
   /* ============================= ACTIONS / FORMS ============================= */
   function handleAction(action){
     var parts = action.split(':');
     var verb = parts[0], a1 = parts[1], a2 = parts[2], a3 = parts[3];
+    if(FARM_RECORD_DELETES[verb] && !canDeleteRecords()){ toast('Only '+({owner:'the farm owner', admins:'the owner and co-administrator', supervisors:'the owner, co-administrator and supervisors'})[(securitySettings&&securitySettings.deleteWho)||'everyone']+' can delete records (Settings → Team security).'); return; }
     if(/^(delete-|restore-|empty-trash|cattle-calf-weaned)/.test(verb)) markActivity(verb, a1 ? 'record '+a1 : '');
     switch(verb){
       case 'nav': closeNavDrawer(); goToSection(a1); break;
@@ -13317,6 +13599,29 @@
       case 'kem-ai-open': closeNavDrawer(); kemAiOpenPanel(); break;
       case 'view-photo': openPhotoLightbox(a1); break;
       case 'close-photo-lightbox': closePhotoLightbox(); break;
+      case 'profile-logo-remove': (function(){ var f = document.querySelector('form[data-form="farm-profile"]'); if(!f) return; f.elements.logo.value = '__remove__'; var pv = document.getElementById('profile-logo-preview'); if(pv) pv.src = 'icons/logo-mark.png'; toast('Default logo will be used — tap Save profile.'); })(); break;
+      case 'vax-add': case 'vax-remove': case 'vax-reset': (function(){
+        if(readOnly) return;
+        var f = document.querySelector('form[data-form="vaccines"]'), list = [];
+        if(verb!=='vax-reset' && f){ var n = Number(f.elements.count.value)||0; for(var i=0;i<n;i++){ if(verb==='vax-remove' && String(i)===a1) continue; list.push({ days:Number(f.elements['vd'+i].value)||0, title:f.elements['vt'+i].value, note:f.elements['vn'+i].value }); } }
+        if(verb==='vax-add') list.push({ days: list.length ? list[list.length-1].days+7 : 1, title:'', note:'' });
+        mutate(function(s){ s.settings.vaccineSchedule = verb==='vax-reset' ? null : list; });
+        if(verb==='vax-reset') toast('Standard schedule restored.');
+      })(); break;
+      case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
+      case 'backup-now': fsCall('backupNow', {}, function(d){ return '💾 Backup saved ('+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
+      case 'cloud-backups-list': if(!(window.firebase && firebase.functions)) break; firebase.functions().httpsCallable('listBackups')({}).then(function(r){ cloudBackups = (r.data && r.data.backups) || []; render(); }).catch(function(err){ toast((err&&err.message)||'Could not load the backups.'); }); break;
+      case 'cloud-backup-download': case 'cloud-backup-restore': (function(){
+        var bname = parts.slice(1).join(':'); toast('Fetching the backup…', {duration:2000});
+        firebase.functions().httpsCallable('getBackup')({name:bname}).then(function(r){
+          if(verb==='cloud-backup-download'){ downloadBlob(new Blob([r.data.json], {type:'application/json'}), 'Kenokip-backup-'+bname.replace(/^backups\//,'').replace(/\.gz$/,'')); return; }
+          var data; try{ data = parseBackupText(r.data.json); }catch(e){ toast('That backup could not be read.'); return; }
+          restoreFarmData(data, 'the backup from '+bname.replace(/^backups\//,'').slice(0,10));
+        }).catch(function(err){ toast((err&&err.message)||'Could not fetch the backup.'); });
+      })(); break;
+      case 'archive-year': archiveYear(a1); break;
+      case 'archive-download': archiveFetch(a1, false); break;
+      case 'archive-restore': confirmModal('Put '+a1+' back into the app? Its records return to reports and lists.', function(){ archiveFetch(a1, true); }, {danger:false, confirmLabel:'Put back', title:'Put '+a1+' back'}); break;
       case 'open-notices': ensurePayrollSync(); openModal(noticesModalHtml()); break;
       case 'notice-open': (function(){ var nn = myNotifications.find(function(x){ return x.id===a1; }); if(!nn) return;
         markNoticesRead(function(x){ return x.id===a1; }); refreshBell();
@@ -14396,6 +14701,11 @@
     if(name.indexOf('mypay-filter:')===0){ ui.myPayF = ui.myPayF || {}; ui.myPayF[name.slice(13)] = el.value; render(); return; }
     if(name.indexOf('pay-rep:')===0){ var prk = name.slice(8); if(prk==='type') ui.payRepType = el.value; else if(prk==='month') ui.payRepMonth = el.value; else ui.payRepYear = el.value; render(); return; }
     if(name==='pay-range'){ var prf = el.closest('form'); if(prf) Array.prototype.forEach.call(prf.querySelectorAll('.pay-range-custom'), function(x){ x.hidden = el.value!=='custom'; }); return; }
+    if(name==='profile-logo'){
+      var plf = el.files && el.files[0]; el.value = '';
+      resizeLogo(plf).then(function(data){ var f = document.querySelector('form[data-form="farm-profile"]'); if(f) f.elements.logo.value = data; var pv = document.getElementById('profile-logo-preview'); if(pv) pv.src = data; toast('Logo ready — tap Save profile.'); }).catch(function(e){ toast(e.message); });
+      return;
+    }
     if(name==='announce-target'){ var atf = el.closest('form'); var ap2 = atf && atf.querySelector('#announce-people'); if(ap2) ap2.hidden = el.value!=='some'; return; }
     if(name==='month-rep'){ ui.monthRep = el.value; render(); return; }
     if(name==='ent-split'){ ui.entSplit = el.checked; render(); return; }
@@ -14472,6 +14782,7 @@
     if(name==='eggloss-reason'){
       var esf = document.getElementById('egg-sale-fields');
       if(esf) esf.style.display = el.value==='sold' ? 'grid' : 'none';
+      eggSaleAutoAmount(el.closest('form'));
       return;
     }
     if(name==='cattle-animal-type'){
@@ -15098,6 +15409,41 @@
       PAY_ALLOW.forEach(function(a){ pe.allowances[a[0]] = Number(val('al_'+a[0])||0); });
       PAY_DEDUCT.forEach(function(a){ pe.deductions[a[0]] = Number(val('de_'+a[0])||0); });
       payrollCall('savePayrollEmployee', pe, pe.id ? 'Employee updated.' : 'Employee added.', function(){ closeModal(); });
+      return;
+    }
+    if(name==='farm-profile'){
+      if(!isAdmin()){ toast('Only the farm owner can change the farm profile.'); return; }
+      var fp = {}; ['name','tagline','ownerName','location','phone','whatsapp','email','website','kraPin','businessReg'].forEach(function(k){ fp[k] = (val(k)||'').trim(); });
+      var lv = val('logo'); if(lv==='__remove__') fp.logo = null; else if(lv) fp.logo = lv;
+      fsCall('saveFarmProfile', fp, 'Farm profile saved.', null, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='farm-rules'){
+      if(readOnly || !isAdminLevel()) return;
+      var rn = function(k, lo, hi){ var v = val(k); if(v==='' || v==null) return null; var n = Number(v); return isFinite(n) ? Math.max(lo, Math.min(hi, n)) : null; };
+      var tray = rn('traySize', 6, 60) || 30;
+      mutate(function(s){ s.settings.traySize = tray; s.settings.rules = { eggPriceTray:rn('eggPriceTray', 0, 100000), eggPricePiece:rn('eggPricePiece', 0, 10000), milkPriceLitre:rn('milkPriceLitre', 0, 10000), fyStartMonth:rn('fyStartMonth', 1, 12) || 1, payDay:rn('payDay', 1, 31) }; });
+      toast('Farm rules saved.');
+      return;
+    }
+    if(name==='vaccines'){
+      if(readOnly || !isAdminLevel()) return;
+      var vn = Number(val('count'))||0, vl = [];
+      for(var vi=0; vi<vn; vi++){ var vt = (val('vt'+vi)||'').trim(); if(vt) vl.push({ days:Math.max(0, Math.min(730, Math.round(Number(val('vd'+vi))||0))), title:vt.slice(0,80), note:(val('vn'+vi)||'').trim().slice(0,160) }); }
+      if(!vl.length){ toast('Add at least one vaccine, or tap "Use standard schedule".'); return; }
+      vl.sort(function(a,b){ return a.days-b.days; });
+      mutate(function(s){ s.settings.vaccineSchedule = vl; });
+      toast('Vaccination schedule saved — '+vl.length+' steps.');
+      return;
+    }
+    if(name==='security-settings'){
+      if(!isAdmin()){ toast('Only the farm owner can change security settings.'); return; }
+      fsCall('saveSecuritySettings', { sessionMinutesAdmin:Number(val('sessionMinutesAdmin')), sessionMinutesOther:Number(val('sessionMinutesOther')), deleteWho:val('deleteWho') }, 'Security settings saved.', null, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='backup-settings'){
+      if(!isAdmin()) return;
+      fsCall('saveBackupSettings', { weekly:!!form.elements.weekly.checked, email:!!form.elements.email.checked }, 'Backup settings saved.', null, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='announce'){
@@ -16300,6 +16646,8 @@
   document.addEventListener('input', function(e){
     var pf = e.target && e.target.closest ? e.target.closest('form[data-form="payslip"]') : null;
     if(pf) updatePayslipPreview(pf);
+    var elf = e.target && e.target.closest ? e.target.closest('form[data-form="eggloss"]') : null;
+    if(elf){ if(e.target.name==='saleAmount') e.target.dataset.auto = ''; else eggSaleAutoAmount(elf); }
   });
   document.addEventListener('change', function(e){
     var el = e.target.closest('[data-change]');
