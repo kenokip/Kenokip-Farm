@@ -1181,6 +1181,12 @@
   // Phone bottom bar: a short list of the most-used destinations plus
   // "More", which slides the full sidebar in as a drawer.
   function mobilePrimaryNav(){
+    if(!currentUser) return [
+      {key:'about', label:'About', icon:NAV_ICONS.about},
+      {key:'careers', label:'Careers', icon:NAV_ICONS.careers},
+      {key:'contact', label:'Contact', icon:NAV_ICONS.contact},
+      {key:'settings', label:'Settings', icon:NAV_ICONS.settings}
+    ];
     var animals = sectionAllowed('livestock') && !sectionAllowed('flock') ? {key:'livestock', label:'Animals', icon:NAV_ICONS.livestock}
       : (sectionAllowed('flock') ? {key:'poultry-group', label:'Poultry', icon:NAV_ICONS.poultry, group:true} : (sectionAllowed('livestock') ? {key:'livestock', label:'Animals', icon:NAV_ICONS.livestock} : null));
     var money = (sectionAllowed('income')||sectionAllowed('expenses')||sectionAllowed('finance')||sectionAllowed('payroll')) ? {key:'money-group', label:'Money', icon:NAV_ICONS.money, group:true}
@@ -1236,6 +1242,8 @@
       return t('title.'+item.key, item.label);
     }
     function navIcon(item){ return item.icon; }
+    function lockHtml(key){ return guestLocked(key) ? '<span class="nav-lock" title="Sign in to view">'+LOCK_SVG+'</span>' : ''; }
+    function groupLocked(g){ return !currentUser && g.children.every(function(c){ return guestLocked(c.key); }); }
     // Which group is open: the one holding the current page whenever the
     // page changes; otherwise whatever the person last opened or closed.
     if(navLastSection !== ui.section){
@@ -1246,10 +1254,10 @@
     var desktopHtml = groups.map(function(g){
       if(g.heading!==undefined) return '<li class="nav-section-label">'+esc(t('nav.'+g.heading.toLowerCase(), g.heading))+'</li>';
       if(!g.children){
-        return '<li><button class="nav-item '+(ui.section===g.key?'active':'')+'" data-nav-section="'+g.key+'" data-action="nav:'+g.key+'"'+(ui.section===g.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(g)+'</span>'+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span></button></li>';
+        return '<li><button class="nav-item '+(ui.section===g.key?'active':'')+(guestLocked(g.key)?' nav-locked':'')+'" data-nav-section="'+g.key+'" data-action="nav:'+g.key+'"'+(ui.section===g.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(g)+'</span>'+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span>'+lockHtml(g.key)+'</button></li>';
       }
       var kidsHtml = g.children.map(function(c){
-        return '<li><button class="nav-item nav-item-sub '+(ui.section===c.key?'active':'')+'" data-nav-section="'+c.key+'" data-action="nav:'+c.key+'"'+(ui.section===c.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(c)+'</span>'+badgeHtml(badgeFor(c.key))+'<span class="nav-label">'+esc(navT(c))+'</span></button></li>';
+        return '<li><button class="nav-item nav-item-sub '+(ui.section===c.key?'active':'')+(guestLocked(c.key)?' nav-locked':'')+'" data-nav-section="'+c.key+'" data-action="nav:'+c.key+'"'+(ui.section===c.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(c)+'</span>'+badgeHtml(badgeFor(c.key))+'<span class="nav-label">'+esc(navT(c))+'</span>'+lockHtml(c.key)+'</button></li>';
       }).join('');
       // Collapsible group: only one open at a time. The group holding
       // the page you're on opens by itself; tap a header to toggle it.
@@ -1257,8 +1265,8 @@
       var open = navOpenGroup===g.key;
       var groupBadge = open ? 0 : g.children.reduce(function(a,c){ return a+badgeFor(c.key); }, 0);
       return '<li class="nav-group'+(open?' open':'')+(hasActive?' has-active':'')+'">'+
-        '<button type="button" class="nav-group-head" data-action="nav-toggle-group:'+g.key+'" aria-expanded="'+(open?'true':'false')+'">'+
-          '<span class="nav-ico">'+g.icon+'</span>'+badgeHtml(groupBadge)+'<span class="nav-label">'+esc(navT(g))+'</span>'+
+        '<button type="button" class="nav-group-head'+(groupLocked(g)?' nav-locked':'')+'" data-action="nav-toggle-group:'+g.key+'" aria-expanded="'+(open?'true':'false')+'">'+
+          '<span class="nav-ico">'+g.icon+'</span>'+badgeHtml(groupBadge)+'<span class="nav-label">'+esc(navT(g))+'</span>'+(groupLocked(g)?'<span class="nav-lock" title="Sign in to view">'+LOCK_SVG+'</span>':'')+
           '<svg class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'+
         '</button>'+
         '<div class="nav-sublist-wrap"><ul class="nav-sublist">'+kidsHtml+'</ul></div></li>';
@@ -1330,7 +1338,7 @@
   function guestAccountCardHTML(){
     if(!guestMode) return '';
     return '<div class="card"><div class="card-title"><h3>Your account</h3><span class="role-pill">Guest</span></div>'+
-      '<p class="hint">Viewing a read-only copy of the ledger — nothing you change here is saved.</p>'+
+      '<p class="hint">You\'re browsing as a guest. You can read about the farm, see open jobs and contact us. Farm records are for the Kenokip Farm team — sign in to see them.</p>'+
       '<button class="btn primary" data-action="guest-signin">'+t('btn.signin','Sign in')+'</button></div>';
   }
   function topbarHTML(title,sub,right,icon){
@@ -1352,6 +1360,7 @@
 
   function bannerHTML(){
     if(readOnly && (ui.section==='careers' || ui.section==='contact')) return '';
+    if(readOnly && !currentUser) return '';
     if(readOnly) return '<div class="banner bad">You\'re viewing a read-only copy of this ledger — changes here won\'t be saved.</div>';
     if(offlineSessionActive) return '<div class="banner">You\'re offline — signed in using your last saved session. Some things (Messages, Team Directory, Finance) may show stale data until you\'re back online.</div>';
     if(localMode && !cloudMode) return '<div class="banner">This device couldn\'t reach the shared farm database — changes are saved only here until it reconnects.</div>';
@@ -1408,7 +1417,7 @@
   // actions right below this — this is deliberately its own row, so it
   // never has to be added to each of the ~20 topbar() functions by hand.
   function navControlsHTML(){
-    if(ui.section==='overview') return '';
+    if(ui.section===guestHomeSection()) return '';
     var canBack = navHistory.length>0;
     // Same button either way — just repointed. Once a sector's actually in
     // play this session, "home" IS the sector chooser, so this takes you
@@ -1579,9 +1588,14 @@
     }
     setAppChromeHidden(false);
     if(pendingGoSection && (currentUser || guestMode) && sectionAllowed(pendingGoSection)){ ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
-    if(!sectionAllowed(ui.section)){ ui.section = 'overview'; saveUIPref(); }
+    if(!sectionAllowed(ui.section)){ ui.section = guestHomeSection(); saveUIPref(); }
     renderNav();
     var sec = SECTIONS[ui.section] || SECTIONS.overview;
+    if(guestLocked(ui.section)){
+      var lockedKey = ui.section;
+      sec = { topbar:function(){ return topbarHTML(esc(navLabelFor(lockedKey)), 'Team members only — sign in to view', '', navIconFor(lockedKey)); },
+              panel:function(){ return guestLockedPanelHTML(lockedKey); } };
+    }
     // Drives the bold per-section color theme (see the CSS comment near
     // .main[data-section] near the top of this file) — every page's
     // buttons/charts/pills just re-read var(--accent) etc, so this one
@@ -7690,6 +7704,7 @@
     var lang = (state.settings.language)||'en';
     var trashCount = visibleTrashItems().length;
     if(isAdminLevel()) initAdminLogsSync();
+    if(!currentUser) return guestSettingsPanelHTML(lang);
     return (currentUser ? accountCardHTML() : guestAccountCardHTML())+myPayLinkCardHTML()+farmSettingsCardsHtml()+
     (isAdminLevel() ? '<div class="card"><div class="card-title"><div class="card-title-lead"><div class="pic-badge clickable" data-action="view-photo:farmhouse" title="View photo"><img src="'+FARM_PHOTOS.banners.farmhouse+'" alt="Kenokip farmhouse" loading="lazy"></div><h3>Farm Setup</h3></div><span class="hint">Which livestock &amp; crops this farm tracks</span></div>'+
       '<div class="hint" style="margin-bottom:10px">Currently: '+esc(farmSetupSummaryText())+'</div>'+
@@ -7729,6 +7744,20 @@
     '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
       '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
       '<p class="hint" style="margin-top:8px">When a new version is published, you\'ll see an "Update available" notice with a Refresh button the next time you open the app — refreshing always gets you the latest build.</p>'+
+    '</div>';
+  }
+  // Settings for a guest: just the sign-in card, language and app version —
+  // no trash, currencies, categories or backup (those are farm records).
+  function guestSettingsPanelHTML(lang){
+    return guestAccountCardHTML()+
+    '<div class="card"><div class="card-title"><h3>Language</h3><span class="hint">Covers navigation, page headers, and common buttons so far</span></div>'+
+      '<div style="display:flex; gap:10px">'+
+        '<button class="btn '+(lang==='en'?'primary':'')+'" data-action="set-language:en">English</button>'+
+        '<button class="btn '+(lang==='sw'?'primary':'')+'" data-action="set-language:sw">Kiswahili</button>'+
+      '</div>'+
+    '</div>'+
+    '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
+      '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
     '</div>';
   }
   function currencyFormHtml(code){
@@ -7901,6 +7930,45 @@
     if(key==='messages') return !!currentUser;
     if(key==='directory') return !!currentUser;
     return true;
+  }
+  // Guests (Continue as Guest, or a visitor from a shared link) may open
+  // only the public pages listed under "Team" in the menu. Every other page
+  // still shows in the menu, with a lock, and opens a "Sign in to view"
+  // screen instead of its content. publishPublicFarm (functions/platform.js)
+  // no longer copies any farm records to farmsPublic either, so the locked
+  // pages have nothing to show even if this check were bypassed.
+  var GUEST_OPEN_SECTIONS = ['about', 'careers', 'contact', 'settings'];
+  function guestLocked(key){ return !currentUser && GUEST_OPEN_SECTIONS.indexOf(key)===-1; }
+  function guestHomeSection(){ return currentUser ? 'overview' : 'about'; }
+  function navLabelFor(key){
+    var found = null;
+    NAV_GROUPS.forEach(function(g){
+      if(g.key===key) found = g;
+      (g.children||[]).forEach(function(c){ if(c.key===key) found = c; });
+    });
+    return found ? t('title.'+(key==='overview'?'dashboard':key), found.label) : 'This page';
+  }
+  function navIconFor(key){
+    var found = null;
+    NAV_GROUPS.forEach(function(g){
+      if(g.key===key) found = g;
+      (g.children||[]).forEach(function(c){ if(c.key===key) found = c; });
+    });
+    return found ? found.icon : NAV_ICONS.dashboard;
+  }
+  var LOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  function guestLockedPanelHTML(key){
+    return '<div class="card guest-locked">'+
+      '<div class="guest-locked-ico">'+LOCK_SVG+'</div>'+
+      '<h3>'+esc(navLabelFor(key))+' is for the Kenokip Farm team</h3>'+
+      '<p>Farm records such as the flock, production, health, feed and money are private. Sign in with your team account to see them.</p>'+
+      '<div class="guest-locked-actions">'+
+        '<button class="btn primary" data-action="guest-signin">'+t('btn.signin','Sign in')+'</button>'+
+        '<button class="btn" data-action="nav:about">About the farm</button>'+
+        '<button class="btn" data-action="nav:careers">Careers</button>'+
+        '<button class="btn" data-action="nav:contact">Contact us</button>'+
+      '</div>'+
+    '</div>';
   }
   function accountCardHTML(){
     if(!currentUser) return '';
@@ -12835,7 +12903,7 @@
     mypay:{ topbar:function(){ return topbarHTML('Salary &amp; Benefits', 'Your salary, payslips and payments — private to you', '', NAV_ICONS.payroll); }, panel:myPayPanel },
     finance:{ topbar:function(){ return topbarHTML(t('title.finance','Finance'),t('sub.finance','Your poultry-only bank account'), financeTopbarActions(), PICS.finance); }, panel:financePanel },
     about:{ topbar:function(){ return topbarHTML(t('title.about','About'),t('sub.about','The story behind Kenokip Farm'), isAdminLevel() ? '<button class="btn" data-action="open-edit-about">'+ICONS.edit+'Edit</button>' : '', PICS.about); }, panel:aboutPanel },
-    settings:{ topbar:function(){ return topbarHTML(t('title.settings','Settings'),t('sub.settings','Currencies, categories & backup'), readOnlyBadge(), PICS.settings); }, panel:settingsPanel },
+    settings:{ topbar:function(){ return currentUser ? topbarHTML(t('title.settings','Settings'),t('sub.settings','Currencies, categories & backup'), readOnlyBadge(), PICS.settings) : topbarHTML(t('title.settings','Settings'), 'Sign in and language', '', PICS.settings); }, panel:settingsPanel },
     trash:{ topbar:function(){ return topbarHTML('Trash','Deleted records — recoverable for 30 days', '', PICS.trash); }, panel:trashPanel },
     team:{ topbar:function(){ return topbarHTML(t('title.team','Team'),t('sub.team','Accounts, approvals & access log'), '<button class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update</button>', PICS.team); }, panel:teamPanel },
     messages:{ topbar:function(){ return topbarHTML(t('title.messages','Messages'),t('sub.messages','Talk to the team'), '', PICS.messages); }, panel:messagesPanel },
@@ -12977,6 +13045,8 @@
   var gsLastResults = [];
   function renderGlobalSearchResults(query){
     gsLastResults = performGlobalSearch(query);
+    // Guests only get results that lead to the pages they can open.
+    if(!currentUser) gsLastResults = gsLastResults.filter(function(r){ return !guestLocked(r.section); });
     var root = document.getElementById('global-search-results');
     if(!root) return;
     root.innerHTML = gsResultsHtml(gsLastResults, query);
@@ -13725,7 +13795,7 @@
       // The back arrow and "Back to homepage" button in the topbar (see
       // navControlsHTML) — not shown at all while already on Overview.
       case 'nav-back': goBack(); break;
-      case 'nav-home': goToSection('overview'); break;
+      case 'nav-home': goToSection(guestHomeSection()); break;
       case 'period': ui.periods[a1] = a2; render(); break;
       case 'pager-prev': setPageFor(a1, pageFor(a1)-1); render(); break;
       case 'pager-next': setPageFor(a1, pageFor(a1)+1); render(); break;
@@ -14293,7 +14363,7 @@
       case 'auth-gate-forgot': authGateMode = 'forgot'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-back': authGateMode = 'welcome'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
       case 'auth-gate-public': guestMode = true; readOnly = true; ui.section = (a1==='contact' ? 'contact' : 'careers'); navHistory = []; saveUIPref(); startIdleTimer(); render(); break;
-      case 'auth-gate-guest': guestMode = true; readOnly = true; ui.section = 'overview'; navHistory = []; saveUIPref(); startIdleTimer(); render(); toast('Viewing as a guest — read-only, Finance hidden.'); break;
+      case 'auth-gate-guest': guestMode = true; readOnly = true; ui.section = 'about'; navHistory = []; saveUIPref(); startIdleTimer(); render(); toast('Browsing as a guest — sign in to see farm records.'); break;
       case 'open-add-finance':
         if(!canProposeFinance()){ toast('Sign in as the administrator or financial staff to add Finance entries.'); break; }
         openModal(financeFormHtml());

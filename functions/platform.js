@@ -242,9 +242,23 @@ module.exports = function (admin, db) {
     const after = event.data && event.data.after;
     const ref = db.collection('farmsPublic').doc(event.params.farmId);
     if (!after || !after.exists) { await ref.delete().catch(function () {}); return; }
-    const data = Object.assign({}, after.data());
-    DROP_TOP.forEach(function (k) { delete data[k]; });
-    const clean = sanitize(data, 0);
+    // Guests may now open only About the farm, Careers, Contact us and
+    // Settings, so the public copy carries just what About needs (the
+    // farm's story and which animals it keeps) — no flock, eggs, health,
+    // feed, livestock or any other record. set() without merge replaces
+    // the whole old public copy, so nothing from before lingers.
+    const src = after.data() || {};
+    const st = src.settings || {};
+    const fsu = st.farmSetup || {};
+    const clean = sanitize({
+      settings: {
+        about: st.about || {},
+        language: st.language || 'en',
+        farmSetup: { completed: !!fsu.completed, categories: fsu.categories || null, species: Array.isArray(fsu.species) ? fsu.species : null }
+      }
+    }, 0);
+    if (clean.settings.farmSetup.categories === null) delete clean.settings.farmSetup.categories;
+    if (clean.settings.farmSetup.species === null) delete clean.settings.farmSetup.species;
     clean.publicSnapshot = true;
     await ref.set(clean);
   });
