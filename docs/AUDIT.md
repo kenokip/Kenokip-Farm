@@ -74,8 +74,8 @@ section at the end is updated as each phase finishes.
 | Inventory: medicines, vaccines, equipment, supplies, low stock, expiry | ✅ Exists |
 | Income, expenses, finance ledger, M-Pesa, bank payouts | ✅ Exists |
 | Payroll, PDF payslips, payslip email | ✅ Exists |
-| **Suppliers, purchases from suppliers, supplier payments** | ❌ Missing |
-| **Invoices / money customers owe (credit sales)** | ❌ Missing |
+| Suppliers, purchases from suppliers, supplier payments | ✅ Added in Phase 5 |
+| Invoices / money customers owe (credit sales) | ✅ Added in Phase 5 |
 | Customers directory with purchase history | ✅ Exists |
 | Team accounts, roles, configurable permissions, messages, audit log | ✅ Exists |
 | **Attendance, leave, assigned duties, performance** | ❌ Missing |
@@ -107,7 +107,7 @@ section at the end is updated as each phase finishes.
 | 2. Critical fixes | ✅ Done — see below. **Needs deploy:** `firebase deploy --only firestore,storage,functions` |
 | 3. Design system, dashboard, navigation | Largely done in the November redesign; polish pending |
 | 4. Livestock & daily operations | ✅ Done — see below |
-| 5. Finance & business (suppliers, invoices, credit sales, H1 data split) | Not started |
+| 5. Finance & business | ✅ Done — see below. **Needs deploy, then the owner presses “Move money records now”** |
 | 6. Sensors, analytics, reports, image optimisation | Not started |
 | 7. Testing, optimisation, documentation | Not started |
 
@@ -133,3 +133,16 @@ Regression: the 18-step feature flow test and an error sweep over all 24 pages p
 | Photos | Animal photos (dairy cattle included) upload to the same protected store as record photos — team members only. |
 
 Tests: 22 end-to-end checks covering registration, duplicate tags, weights, growth, health pre-fill, mating links, individually registered twins, sale and undo, filters, horse-specific fields, milk validation, milk income and its removal. The Phase 2 sync suites, the original 18-step feature flow and an 18-page error sweep were re-run with no failures.
+
+### Phase 5 — what changed and how it was tested
+
+| Item | Change |
+| --- | --- |
+| H1 money records | Incomes and expenses move (one click by the owner, backup first) out of the shared farm record into their own protected collections. Owner, co-administrator and Financial Staff see all; supervisors and farmhands see and change only records they recorded; vets record none. Old app versions cannot write money back. Deleted money records are kept 30 days in protected storage for Trash. Backend digest, summary emails, M-Pesa income mirrors and backups use the new place. |
+| Suppliers | New *Suppliers & Purchases* page: supplier directory (search, sort), profile with purchase history, total bought and what you owe; "Record purchase" from a supplier. |
+| Credit & payments | Any income or expense can be paid in full, on credit, or part paid now, with a due date; later payments (method, reference) are recorded until paid off. Overpayments and impossible dates are refused. "Owed to you" / "You owe" lists on Income and Expenses; a "Still owes" column on Customers; an *Outstanding payments* card on the dashboard. |
+| Invoices | Printable invoice for any income (auto-numbered `INV-YYYY-0001`), with farm details, customer, payments received and balance due; print or save as PDF. |
+
+Not changed: customer names and phone numbers stay in the shared farm record, visible to the team, because supervisors and farmhands record sales to customers by name.
+
+Tests: 24 emulator checks (money rules + the real move function), 16 end-to-end checks of the move (owner, Trash, farmhand device), 16 end-to-end checks of suppliers, credit, payments, invoices and balances; all earlier suites re-run with no failures.

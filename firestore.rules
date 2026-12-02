@@ -42,8 +42,9 @@ service cloud.firestore {
       // jobs can already open in the app (Feed's Restock button, Livestock,
       // Crops, Breeding and Inventory — see sectionAllowed() in app.js).
       // The vet gets 'inventory' for medicines and vaccines.
-      return jobTitle == 'financial' ? ['expenses', 'incomes'] :
-             jobTitle == 'supervisor' ? ['flock', 'broodings', 'eggs', 'eggLosses', 'feedLogs', 'feedStock', 'healthRecords', 'customers', 'expenses', 'incomes', 'livestock', 'crops', 'inventory'] :
+      // 'suppliers': the supplier contact list (Suppliers & Purchases page).
+      return jobTitle == 'financial' ? ['expenses', 'incomes', 'suppliers', 'customers'] :
+             jobTitle == 'supervisor' ? ['flock', 'broodings', 'eggs', 'eggLosses', 'feedLogs', 'feedStock', 'healthRecords', 'customers', 'expenses', 'incomes', 'livestock', 'crops', 'inventory', 'suppliers'] :
              jobTitle == 'vet' ? ['healthRecords', 'inventory', 'livestock'] :
              jobTitle == 'farmhand' ? ['flock', 'broodings', 'eggs', 'eggLosses', 'feedLogs', 'feedStock', 'expenses', 'incomes', 'customers', 'livestock', 'crops', 'inventory'] :
              [];

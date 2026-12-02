@@ -1184,6 +1184,7 @@
     ]},
     {heading:'Business'},
     {key:'customers', label:'Sales & Customers', icon:NAV_ICONS.sales},
+    {key:'suppliers', label:'Suppliers & Purchases', icon:NAV_ICONS.cart},
     {key:'money-group', label:'Expenses & Income', icon:NAV_ICONS.money, children:[
       {key:'income', label:'Income', icon:NAV_ICONS.income},
       {key:'expenses', label:'Expenses', icon:NAV_ICONS.expenses},
@@ -1495,7 +1496,7 @@
   // the plain green-gold. Overview follows whichever sector is open.
   var ZONE_OF_SECTION = { flock:'poultry', eggs:'poultry', feed:'poultry', health:'poultry', sensors:'poultry', breeding:'cattle', production:'poultry', inventory:'poultry',
     livestock:'cattle', crops:'crops',
-    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', payroll:'money', mypay:'money',
+    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', suppliers:'money', payroll:'money', mypay:'money',
     team:'team', directory:'team', messages:'team', signoffs:'team' };
   // One consistent brand colour for the phone status bar on every page
   // (forest green), matching the single palette in styles.css.
@@ -2299,7 +2300,8 @@
     // to this farm or this person's role.
     var money = dashMoneyCardHTML(), production = dashProductionCardHTML(), feed = dashFeedCardHTML();
     var row2 = money ? [money, production] : [production, feed];
-    var row3 = money ? [feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
+    var row3 = money ? [dashBalancesCardHTML() || feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
+    if(money && dashBalancesCardHTML()) row2.push(feed);
     var isEmpty = totalAnimals===0 && state.eggs.length===0 && state.expenses.length===0 && state.incomes.length===0;
     return dashHeroHTML() + dashSectorsHTML() +
       (isEmpty ? '<div class="banner good">Welcome! Start by adding your animals — open <strong>&nbsp;Poultry&nbsp;</strong> or <strong>&nbsp;Livestock&nbsp;</strong> in the menu — then log production, feed and money as you go.</div>' : '') +
@@ -7985,8 +7987,12 @@
     var list = (state.customers||[]).slice().map(function(c){ return Object.assign({}, c, customerStats(c.id)); })
       .sort(function(a,b){ return b.totalSpent-a.totalSpent; });
     var custPage = paginate('customers', list);
+    var showOwed = canSeeFinance();
+    var owedBy = {};
+    if(showOwed) receivables().forEach(function(x){ if(x.customerId) owedBy[x.customerId] = (owedBy[x.customerId]||0) + moneyBalance(x); });
     var rows = custPage.items.map(function(c){
       return '<tr><td>'+esc(c.name)+'</td><td>'+esc(c.phone||'—')+'</td><td class="num">'+fmtMoney(c.totalSpent)+'</td><td class="num">'+c.count+'</td>'+
+      (showOwed ? '<td class="num">'+(owedBy[c.id] ? '<span class="status warn">'+fmtMoney(owedBy[c.id])+'</span>' : '—')+'</td>' : '')+
       '<td>'+(c.lastDate?fmtDate(parseISO(c.lastDate)):'—')+'</td><td>'+esc(c.note||'—')+'</td>'+
       '<td><div class="row-actions">'+
         '<button class="icon-btn" data-action="edit-customer:'+c.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
@@ -7997,11 +8003,12 @@
     return '<div class="grid stats">'+
       statTile('Customers', list.length.toLocaleString(), '')+
       statTile('Total sales linked to a buyer', fmtMoney(totalAcrossAll), '')+
+      (showOwed ? statTile('Owed to you', fmtMoney(sumBalance(receivables())), '<span class="hint">'+receivables().length+' unpaid sale'+(receivables().length===1?'':'s')+'</span>') : '')+
     '</div>'+
     '<div class="card"><div class="card-title"><h3>Directory</h3><span class="hint">'+list.length+' recorded'+'</span></div>'+
       '<p class="hint" style="margin-top:-4px; margin-bottom:12px">Builds itself from "Sold to" on Flock and Egg sales — add one here only to save contact details ahead of their first sale.</p>'+
       '<div class="table-wrap">'+
-      (list.length ? '<table><thead><tr><th>Name</th><th>Phone</th><th class="num">Total spent</th><th class="num">Purchases</th><th>Last purchase</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (list.length ? '<table><thead><tr><th>Name</th><th>Phone</th><th class="num">Total spent</th><th class="num">Purchases</th>'+(showOwed?'<th class="num">Still owes</th>':'')+'<th>Last purchase</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>No customers yet — they\'ll show up here as soon as a sale names a buyer.</div></div>')+
       '</div>'+pagerHtml('customers', custPage.pageCount, custPage.page)+'</div>';
   }
@@ -8062,23 +8069,26 @@
     var entries = list.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
     var moneyPage = paginate(kind+'-log', entries);
     var rows = moneyPage.items.map(function(x){
-      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td><span class="pill">'+esc(x.category)+'</span></td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+esc(x.note||'—')+(x.photoURL?' 📷':'')+'</td>'+
+      var who = partyName(kind, x);
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td><span class="pill">'+esc(x.category)+'</span>'+(who?'<div class="hint">'+esc(who)+'</div>':'')+'</td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML(kind, x)+'</td><td>'+esc(x.note||'—')+(x.photoURL?' 📷':'')+'</td>'+
       '<td><div class="row-actions">'+
+        (moneyBalance(x)>0 && !readOnly ? '<button class="btn sm" data-action="open-money-payment:'+kind+':'+x.id+'">'+(kind==='income'?'Received':'Pay')+'</button>' : '')+
+        (kind==='income' ? '<button class="icon-btn" data-action="open-invoice:'+x.id+'" title="Invoice">'+NAV_ICONS.sales+'</button>' : '')+
         '<button class="icon-btn" data-action="view-'+kind+'-receipt:'+x.id+'" title="View receipt">'+ICONS.receipt+'</button>'+
         '<button class="icon-btn" data-action="edit-'+kind+':'+x.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
         '<button class="icon-btn" data-action="delete-'+kind+':'+x.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>'+
       '</div></td></tr>';
     }).join('');
 
-    return moneyNavHtml+'<div class="grid four">'+cards+'</div>'+
+    return moneyNavHtml+'<div class="grid four">'+cards+'</div>'+outstandingCardHTML(kind)+
     (kind==='expense' ? eggAssetCoverageCardHTML() : '')+
     '<div class="card"><div class="card-title"><h3>All '+(kind==='expense'?'expenses':'income')+'</h3><span class="hint">'+entries.length+' records</span></div>'+
       '<div class="table-wrap">'+
-      (entries.length ? '<table><thead><tr><th>Date</th><th>Category</th><th class="num">Amount</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (entries.length ? '<table><thead><tr><th>Date</th><th>Category</th><th class="num">Amount</th><th>Payment</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded yet.</div></div>')+
       '</div>'+pagerHtml(kind+'-log', moneyPage.pageCount, moneyPage.page)+'</div>';
   }
-  function moneyFormHtml(kind,id){
+  function moneyFormHtml(kind,id,preset){
     var list = kind==='expense' ? state.expenses : state.incomes;
     var categories = kind==='expense' ? state.settings.expenseCategories : state.settings.incomeCategories;
     var x = id ? list.find(function(i){return i.id===id;}) : null;
@@ -8094,10 +8104,236 @@
         '<div class="field-row"><label>Amount</label><input class="field" type="number" min="0" step="0.01" name="amount" value="'+curAmount+'" required></div>'+
         '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
       '</div>'+
+      moneyCreditFieldsHTML(kind, x, preset)+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" value="'+(x?esc(x.note||''):'')+'" placeholder="Optional"></div>'+
       (kind==='expense' ? attachPhotoBlockHtml('expense', x?x.id:null, x&&x.photoURL) : '')+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(x?'Save changes':'Add '+kind)+'</button></div>'+
     '</form>';
+  }
+
+
+  /* ============================= SUPPLIERS, CREDIT & BALANCES ============================= */
+  // Sales on credit and purchases not yet paid for. Any income or expense
+  // can carry:
+  //   paymentStatus  'paid' (default, also when missing) | 'owed'
+  //   payments       [{id, date, amount, method, note}] — money received or
+  //                  paid so far, when owed
+  //   dueDate        when the balance should be paid
+  //   customerId / supplierId — who it is with
+  //   invoiceNo      set the first time an invoice is printed for an income
+  // Suppliers are a contact list (state.suppliers) like Customers; what was
+  // bought from them is the Expenses that name them.
+  var PAY_METHODS = ['Cash','M-Pesa','Bank transfer','Cheque','Other'];
+  function suppliersList(){ return Array.isArray(state.suppliers) ? state.suppliers : []; }
+  function supplierById(id){ return suppliersList().find(function(x){ return x.id===id; }) || null; }
+  function customerById(id){ return (state.customers||[]).find(function(x){ return x.id===id; }) || null; }
+  function moneyIsOwed(x){ return x && x.paymentStatus==='owed'; }
+  function moneyPaid(x){
+    if(!moneyIsOwed(x)) return x.amount||0;
+    return Math.min(x.amount||0, (x.payments||[]).reduce(function(a,p){ return a+(Number(p.amount)||0); }, 0));
+  }
+  function moneyBalance(x){ return Math.max(0, Math.round(((x.amount||0) - moneyPaid(x))*100)/100); }
+  function moneyStatus(x){
+    var bal = moneyBalance(x);
+    if(bal<=0) return ['good','Paid'];
+    if(x.dueDate && x.dueDate < todayISO()) return ['bad','Overdue'];
+    return moneyPaid(x)>0 ? ['warn','Part paid'] : ['warn','Not paid'];
+  }
+  function receivables(){ return (state.incomes||[]).filter(function(x){ return moneyBalance(x)>0; }); }
+  function payables(){ return (state.expenses||[]).filter(function(x){ return moneyBalance(x)>0; }); }
+  function sumBalance(list){ return list.reduce(function(a,x){ return a+moneyBalance(x); }, 0); }
+  function partyName(kind, x){
+    if(kind==='income'){ var c = x.customerId && customerById(x.customerId); return c ? c.name : (x.customerName || ''); }
+    var s = x.supplierId && supplierById(x.supplierId); return s ? s.name : '';
+  }
+  function moneyStatusCellHTML(kind, x){
+    var st = moneyStatus(x);
+    var bal = moneyBalance(x);
+    return '<span class="status '+st[0]+'">'+st[1]+'</span>'+(bal>0 ? '<div class="hint" style="margin-top:3px">'+fmtMoney(bal)+' due'+(x.dueDate?' · '+fmtDate(parseISO(x.dueDate),{day:'numeric',month:'short'}):'')+'</div>' : '');
+  }
+
+  // ---- Form pieces added to "Add income" / "Add expense" ----
+  // x = the record being edited (null when adding); preset = values to
+  // start a new one with (e.g. the supplier, when opened from their page).
+  function moneyCreditFieldsHTML(kind, x, preset){
+    var owed = moneyIsOwed(x);
+    var pick = x || preset || null;
+    var who = kind==='income'
+      ? '<div class="field-row"><label>Customer</label><select class="field" name="customerId"><option value="">—</option>'+(state.customers||[]).slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).map(function(c){ return '<option value="'+c.id+'" '+(pick&&pick.customerId===c.id?'selected':'')+'>'+esc(c.name)+'</option>'; }).join('')+'</select></div>'
+      : '<div class="field-row"><label>Supplier</label><select class="field" name="supplierId"><option value="">—</option>'+suppliersList().slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).map(function(s){ return '<option value="'+s.id+'" '+(pick&&pick.supplierId===s.id?'selected':'')+'>'+esc(s.name)+'</option>'; }).join('')+'</select></div>';
+    var statusOpts = [['paid', kind==='income'?'Paid in full':'Paid in full'], ['owed', kind==='income'?'On credit — customer pays later':'On credit — we pay later']];
+    if(!x) statusOpts.push(['part', 'Part paid now']);
+    return '<div class="field-grid" style="margin-top:12px">'+who+
+        '<div class="field-row"><label>Payment</label><select class="field" name="paymentStatus" data-change="money-pay-status">'+statusOpts.map(function(o){ return '<option value="'+o[0]+'" '+((owed?'owed':'paid')===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+      '</div>'+
+      '<div class="field-grid" id="money-credit-extra" style="margin-top:12px; display:'+(owed?'grid':'none')+'">'+
+        '<div class="field-row" id="money-part-row" style="display:none"><label>Paid now</label><input class="field" type="number" min="0" step="0.01" name="paidNow" placeholder="0"></div>'+
+        '<div class="field-row"><label>Due date</label><input class="field" type="date" name="dueDate" value="'+(x&&x.dueDate?esc(x.dueDate):'')+'"></div>'+
+      '</div>';
+  }
+
+  // ---- Record a payment against an owed income/expense ----
+  function moneyPaymentFormHtml(kind, id){
+    var list = kind==='expense' ? state.expenses : state.incomes;
+    var x = (list||[]).find(function(i){ return i.id===id; });
+    if(!x) return '';
+    var bal = moneyBalance(x);
+    var cur = currencyDef(state.settings.displayCurrency);
+    var who = partyName(kind, x);
+    var hist = (x.payments||[]).slice().sort(function(a,b){ return a.date<b.date?-1:1; }).map(function(p){
+      return '<div class="kv-row"><span>'+fmtDate(parseISO(p.date))+' · '+esc(p.method||'')+(p.note?' · '+esc(p.note):'')+'</span><strong class="num">'+fmtMoney(p.amount)+'</strong></div>';
+    }).join('');
+    return '<div class="modal-head"><h3>'+(kind==='income'?'Payment received':'Payment made')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">'+esc(x.category)+(who?' · '+esc(who):'')+' · total '+fmtMoney(x.amount)+' · <strong>'+fmtMoney(bal)+' still due</strong></p>'+
+      '<form data-form="money-payment">'+
+        '<input type="hidden" name="kind" value="'+kind+'"><input type="hidden" name="id" value="'+x.id+'">'+
+        '<div class="field-grid">'+
+          '<div class="field-row"><label>Amount ('+esc(cur.symbol)+')</label><input class="field" type="number" name="amount" min="0.01" step="0.01" value="'+(bal*cur.rate).toFixed(cur.decimals)+'" required autofocus></div>'+
+          '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(x.date)+'" required></div>'+
+          '<div class="field-row"><label>How</label><select class="field" name="method">'+PAY_METHODS.map(function(m){ return '<option>'+m+'</option>'; }).join('')+'</select></div>'+
+        '</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Reference / note</label><input class="field" type="text" name="note" maxlength="80" placeholder="e.g. M-Pesa code"></div>'+
+        (hist ? '<div style="margin-top:14px"><div class="hint" style="font-weight:700; margin-bottom:4px">Paid so far</div>'+hist+'</div>' : '')+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save payment</button></div>'+
+      '</form>';
+  }
+
+  // ---- Invoice (printable) for an income ----
+  function nextInvoiceNo(){
+    var y = todayISO().slice(0,4), max = 0;
+    (state.incomes||[]).forEach(function(x){ var m = String(x.invoiceNo||'').match(new RegExp('^INV-'+y+'-(\\d+)$')); if(m) max = Math.max(max, Number(m[1])); });
+    return 'INV-'+y+'-'+String(max+1).padStart(4,'0');
+  }
+  function invoiceHTML(x){
+    var c = x.customerId && customerById(x.customerId);
+    var p = farmProfile || {};
+    var paid = moneyPaid(x), bal = moneyBalance(x);
+    var row = function(a,b){ return '<div class="receipt-row"><span>'+a+'</span><span>'+b+'</span></div>'; };
+    return '<div class="receipt">'+
+      '<div class="receipt-head">'+
+        '<img class="receipt-logo" src="'+esc(receiptLogoSrc())+'" alt="'+esc(profileName())+'">'+
+        '<div class="receipt-head-text"><h2>'+esc(profileName())+'</h2><div class="hint">'+esc([p.location, p.phone, p.email].filter(Boolean).join(' · '))+(farmProfilePrivate && farmProfilePrivate.kraPin ? ' · KRA PIN '+esc(farmProfilePrivate.kraPin) : '')+'</div></div>'+
+        '<div class="receipt-meta"><div><strong>Invoice No.</strong> '+esc(x.invoiceNo||'')+'</div><div><strong>Date</strong> '+esc(fmtDate(parseISO(x.date)))+'</div>'+(x.dueDate?'<div><strong>Due</strong> '+esc(fmtDate(parseISO(x.dueDate)))+'</div>':'')+'</div>'+
+      '</div>'+
+      '<div class="receipt-title">INVOICE</div>'+
+      '<div class="receipt-rows">'+
+        row('Bill to', esc(c ? c.name : (x.customerName||'—'))+(c&&c.phone?' · '+esc(c.phone):''))+
+        row('Description', esc(x.category)+(x.note?' — '+esc(x.note):''))+
+        row('Amount', fmtMoney(x.amount))+
+        row('Paid so far', fmtMoney(paid))+
+      '</div>'+
+      '<div class="receipt-total"><span>'+(bal>0?'Balance due':'Paid in full')+'</span><span>'+fmtMoney(bal)+'</span></div>'+
+      ((x.payments||[]).length ? '<div class="statement-section"><h4>Payments received</h4>'+(x.payments||[]).map(function(pm){ return row(esc(fmtDate(parseISO(pm.date)))+' · '+esc(pm.method||'')+(pm.note?' · '+esc(pm.note):''), fmtMoney(pm.amount)); }).join('')+'</div>' : '')+
+      '<div class="receipt-foot">Thank you for your business. Please quote '+esc(x.invoiceNo||'')+' when paying.</div>'+
+    '</div>';
+  }
+  function openInvoice(id){
+    var x = (state.incomes||[]).find(function(i){ return i.id===id; });
+    if(!x){ toast('That income is no longer listed.'); return; }
+    if(!x.invoiceNo){ var no = nextInvoiceNo(); mutate(function(s){ var r = (s.incomes||[]).find(function(i){ return i.id===id; }); if(r) r.invoiceNo = no; }); x = (state.incomes||[]).find(function(i){ return i.id===id; }); }
+    openModal('<div class="modal-head"><h3>Invoice '+esc(x.invoiceNo||'')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div style="max-height:60vh; overflow:auto; border:1px solid var(--border-soft); border-radius:12px">'+invoiceHTML(x)+'</div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn primary" data-action="print-invoice:'+x.id+'">Print / save as PDF</button></div>');
+  }
+
+  // ---- Suppliers page ----
+  function supplierStats(id){
+    var buys = (state.expenses||[]).filter(function(x){ return x.supplierId===id; });
+    var last = buys.reduce(function(a,x){ return !a || x.date>a ? x.date : a; }, null);
+    return { purchases:buys, count:buys.length, total:buys.reduce(function(a,x){ return a+(x.amount||0); },0), owed:sumBalance(buys), lastDate:last };
+  }
+  function suppliersPanel(){
+    if(ui.supplierId && supplierById(ui.supplierId)) return supplierProfileHTML(ui.supplierId);
+    var showMoney = canSeeFinance();
+    var f = ui.supplierFilter || {};
+    var q = (f.q||'').toLowerCase();
+    var list = suppliersList().map(function(s){ return Object.assign({}, s, supplierStats(s.id)); })
+      .filter(function(s){ return !q || [s.name, s.supplies, s.phone, s.location].join(' ').toLowerCase().indexOf(q)!==-1; })
+      .sort(function(a,b){ return (f.sort==='owed') ? b.owed-a.owed : (f.sort==='total' ? b.total-a.total : (a.name||'').localeCompare(b.name||'')); });
+    var page = paginate('suppliers', list);
+    var rows = page.items.map(function(s){
+      return '<tr style="cursor:pointer" data-action="open-supplier:'+s.id+'"><td><strong>'+esc(s.name)+'</strong>'+(s.location?'<div class="hint">'+esc(s.location)+'</div>':'')+'</td><td>'+esc(s.supplies||'—')+'</td><td>'+esc(s.phone||'—')+'</td>'+
+        (showMoney ? '<td class="num">'+fmtMoney(s.total)+'</td><td class="num">'+(s.owed>0?'<span class="status warn">'+fmtMoney(s.owed)+'</span>':'—')+'</td>' : '')+
+        '<td>'+(s.lastDate?fmtDate(parseISO(s.lastDate)):'—')+'</td></tr>';
+    }).join('');
+    var pay = payables(), overdue = pay.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); });
+    var r = getRange('month');
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Suppliers', icon:NAV_ICONS.sales, value:suppliersList().length.toLocaleString(), foot:'<span>in your directory</span>'})+
+        (showMoney ? kpiHTML({label:'Bought this month', icon:NAV_ICONS.cart, tone:'earth', value:fmtMoney(sumMoney((state.expenses||[]).filter(function(x){ return x.supplierId; }), r.startISO, r.endISO)), foot:'<span>from named suppliers</span>'}) : '')+
+        (showMoney ? kpiHTML({label:'You owe suppliers', icon:NAV_ICONS.money, tone: pay.length?'gold':'', value:fmtMoney(sumBalance(pay)), foot:'<span>'+pay.length+' unpaid purchase'+(pay.length===1?'':'s')+'</span>'}) : '')+
+        (showMoney ? kpiHTML({label:'Overdue', icon:NAV_ICONS.alert, tone: overdue.length?'bad':'', value:fmtMoney(sumBalance(overdue)), foot:'<span>'+overdue.length+' past the due date</span>'}) : '')+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.sales+'Supplier directory</h3>'+(readOnly?'':'<button class="btn sm primary" data-action="open-add-supplier">'+NAV_ICONS.plus+'Add supplier</button>')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:14px"><input class="field" type="search" placeholder="Search name, what they supply…" value="'+esc(f.q||'')+'" data-change="supplier-filter:q" aria-label="Search suppliers">'+
+          '<select class="field" data-change="supplier-filter:sort" aria-label="Sort"><option value="name">Sort: name</option>'+(showMoney?'<option value="owed" '+(f.sort==='owed'?'selected':'')+'>Sort: most owed</option><option value="total" '+(f.sort==='total'?'selected':'')+'>Sort: most bought</option>':'')+'</select></div>'+
+        '<div class="table-wrap">'+(list.length ? '<table><thead><tr><th>Supplier</th><th>Supplies</th><th>Phone</th>'+(showMoney?'<th class="num">Bought</th><th class="num">You owe</th>':'')+'<th>Last purchase</th></tr></thead><tbody>'+rows+'</tbody></table>'
+          : '<div class="empty">'+ICONS.empty+'<div>'+(suppliersList().length ? 'No suppliers match.' : 'No suppliers yet. Add the agrovets, feed millers and vets you buy from, then pick them when you record an expense.')+'</div></div>')+'</div>'+
+        pagerHtml('suppliers', page.pageCount, page.page)+'</div>';
+  }
+  function supplierProfileHTML(id){
+    var s = supplierById(id), st = supplierStats(id), showMoney = canSeeFinance();
+    var rows = st.purchases.slice().sort(function(a,b){ return a.date<b.date?1:-1; }).map(function(x){
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td>'+esc(x.category)+(x.note?'<div class="hint">'+esc(x.note)+'</div>':'')+'</td>'+
+        (showMoney ? '<td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML('expense', x)+'</td>' : '')+
+        '<td><div class="row-actions">'+(showMoney && moneyBalance(x)>0 && !readOnly ? '<button class="btn sm" data-action="open-money-payment:expense:'+x.id+'">Pay</button>' : '')+'</div></td></tr>';
+    }).join('');
+    var facts = [['Supplies', esc(s.supplies||'—')], ['Phone', esc(s.phone||'—')], ['Email', esc(s.email||'—')], ['Location', esc(s.location||'—')]];
+    if(s.note) facts.push(['Note', esc(s.note)]);
+    if(showMoney){ facts.push(['Bought in total', fmtMoney(st.total)]); facts.push(['You owe', st.owed>0 ? '<strong style="color:var(--warn)">'+fmtMoney(st.owed)+'</strong>' : 'Nothing']); }
+    return '<div class="card"><div style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center"><div><h2 style="margin:0; font-size:22px">'+esc(s.name)+'</h2>'+
+        '<button type="button" class="linklike" style="margin-top:6px" data-action="close-supplier">← All suppliers</button></div>'+
+        '<div class="toolbar">'+(readOnly?'':(showMoney?'<button class="btn sm primary" data-action="open-supplier-purchase:'+s.id+'">'+NAV_ICONS.plus+'Record purchase</button>':'')+'<button class="btn sm" data-action="edit-supplier:'+s.id+'">'+ICONS.edit+'Edit</button><button class="btn sm" data-action="delete-supplier:'+s.id+'">'+ICONS.trash+'Delete</button>')+'</div></div>'+
+        '<div class="cattle-facts">'+facts.map(function(f){ return '<div><span>'+f[0]+'</span>'+f[1]+'</div>'; }).join('')+'</div></div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.cart+'Purchases</h3><span class="hint">'+st.count+' recorded</span></div>'+
+        '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Date</th><th>What</th>'+(showMoney?'<th class="num">Amount</th><th>Payment</th>':'')+'<th></th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No purchases from this supplier yet.</div></div>')+'</div></div>';
+  }
+  function supplierFormHtml(id){
+    var s = id ? supplierById(id) : null;
+    var inp = function(name, label, ph, max){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="text" name="'+name+'" maxlength="'+(max||80)+'" value="'+(s?esc(s[name]||''):'')+'" placeholder="'+esc(ph||'')+'"></div>'; };
+    return '<div class="modal-head"><h3>'+(s?'Edit supplier':'Add supplier')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="supplier"><input type="hidden" name="id" value="'+(s?s.id:'')+'">'+
+        '<div class="field-row"><label>Name</label><input class="field" type="text" name="name" maxlength="80" required autofocus value="'+(s?esc(s.name):'')+'"></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('supplies','What they supply','e.g. Layer mash, vaccines')+inp('phone','Phone','07xx xxx xxx',20)+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('email','Email','',120)+inp('location','Location','e.g. Eldoret town')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('note','Note','Optional — account number, terms…',200)+'</div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(s?'Save changes':'Add supplier')+'</button></div>'+
+      '</form>';
+  }
+
+  // ---- Dashboard card: who owes what ----
+  function dashBalancesCardHTML(){
+    if(!canSeeFinance()) return '';
+    var rec = receivables(), pay = payables();
+    if(!rec.length && !pay.length && !suppliersList().length) return '';
+    function top(list, kind){
+      var by = {};
+      list.forEach(function(x){ var n = partyName(kind, x) || (kind==='income'?'No customer named':'No supplier named'); by[n] = (by[n]||0) + moneyBalance(x); });
+      return Object.keys(by).sort(function(a,b){ return by[b]-by[a]; }).slice(0,3).map(function(n){ return '<div class="kv-row"><span>'+esc(n)+'</span><strong class="num">'+fmtMoney(by[n])+'</strong></div>'; }).join('');
+    }
+    var recOver = rec.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); }), payOver = pay.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); });
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.money+'Outstanding payments</h3><button class="link-more" data-action="nav:income">Details '+NAV_ICONS.arrowRight+'</button></div>'+
+      '<div class="mini-stats" style="grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:12px">'+
+        '<div class="mini-stat good"><span>Owed to you</span><strong>'+fmtMoney(sumBalance(rec))+'</strong></div>'+
+        '<div class="mini-stat '+(pay.length?'bad':'')+'"><span>You owe</span><strong>'+fmtMoney(sumBalance(pay))+'</strong></div>'+
+      '</div>'+
+      (rec.length ? '<div class="hint" style="font-weight:700">Customers'+(recOver.length?' · <span style="color:var(--bad)">'+recOver.length+' overdue</span>':'')+'</div>'+top(rec,'income') : '')+
+      (pay.length ? '<div class="hint" style="font-weight:700; margin-top:10px">Suppliers'+(payOver.length?' · <span style="color:var(--bad)">'+payOver.length+' overdue</span>':'')+'</div>'+top(pay,'expense') : '')+
+      (!rec.length && !pay.length ? '<p class="hint" style="margin:0">Nothing outstanding. Mark a sale or purchase “on credit” to track it here.</p>' : '')+
+    '</div>';
+  }
+  // Outstanding list shown above the Income / Expenses tables.
+  function outstandingCardHTML(kind){
+    if(!canSeeFinance()) return '';
+    var list = (kind==='income' ? receivables() : payables()).slice().sort(function(a,b){ return (a.dueDate||'9999')<(b.dueDate||'9999')?-1:1; });
+    if(!list.length) return '';
+    var rows = list.map(function(x){
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td>'+esc(partyName(kind, x)||'—')+'</td><td>'+esc(x.category)+'</td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML(kind, x)+'</td>'+
+        '<td><div class="row-actions">'+(readOnly?'':'<button class="btn sm" data-action="open-money-payment:'+kind+':'+x.id+'">'+(kind==='income'?'Received':'Pay')+'</button>')+
+        (kind==='income' ? '<button class="icon-btn" data-action="open-invoice:'+x.id+'" title="Invoice">'+ICONS.receipt+'</button>' : '')+'</div></td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>'+(kind==='income'?'Owed to you':'You owe')+'</h3><span class="status warn">'+fmtMoney(sumBalance(list))+'</span></div>'+
+      '<div class="table-wrap"><table><thead><tr><th>Date</th><th>'+(kind==='income'?'Customer':'Supplier')+'</th><th>Category</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   }
 
   /* ============================= SETTINGS ============================= */
@@ -8321,6 +8557,8 @@
         return isSupervisorUser() || isFarmhandUser() || isVetUser();
       case 'sensors':
         return canViewSensorsUI();
+      case 'suppliers':
+        return isFinancialStaffUser() || isSupervisorUser();
       case 'customers':
         return isSupervisorUser();
       case 'payroll':
@@ -13318,6 +13556,7 @@
     overview:{ topbar:function(){ return topbarHTML(t('title.dashboard','Dashboard'),t('sub.overview','Your whole farm at a glance'), periodSegment('overview')+currencySelectHTML(), NAV_ICONS.dashboard); }, panel:overviewPanel },
     breeding:{ topbar:function(){ return topbarHTML(t('title.breeding','Breeding & Reproduction'),'Matings, pregnancies, hatching and births across the farm', (breedingSpecies().length ? addBtn('open-add-breeding','Record mating') : ''), NAV_ICONS.breeding); }, panel:breedingPanel },
     production:{ topbar:function(){ return topbarHTML(t('title.production','Production'),'Eggs, milk and other yields, with trends', (sectionAllowed('eggs') ? addBtn('open-add-egg','Log eggs') : ''), NAV_ICONS.production); }, panel:productionPanel },
+    suppliers:{ topbar:function(){ return topbarHTML('Suppliers &amp; Purchases','Who you buy from, what you bought and what you still owe', addBtn('open-add-supplier','Add supplier'), NAV_ICONS.cart); }, panel:suppliersPanel },
     inventory:{ topbar:function(){ return topbarHTML(t('title.inventory','Inventory'),'Medicines, vaccines, equipment and supplies', addBtn('open-add-inventory','Add item'), NAV_ICONS.inventory); }, panel:inventoryPanel },
     flock:{ topbar:function(){ return topbarHTML(t('title.flock','Flock'),t('sub.flock','Current inventory by age and gender'), '<button class="btn" data-action="open-record-loss" '+(readOnly?'disabled':'')+'>Record loss</button>'+addBtn('open-add-flock','Add birds'), flockPhotoIcon('flockIcon')); }, panel:flockPanel },
     eggs:{ topbar:function(){ return topbarHTML(t('title.eggs','Eggs'),t('sub.eggs','Daily production, tallied up'), addBtn('open-add-egg','Log eggs'), eggsPhotoIcon()); }, panel:eggsPanel },
@@ -13363,7 +13602,7 @@
   // functions, not a label string.
   var SECTION_LABELS = {
     overview:'Dashboard', flock:'Flock', eggs:'Eggs', feed:'Feed', livestock:'Livestock', crops:'Crops', health:'Animal Health', sensors:'Sensors',
-    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory',
+    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory', suppliers:'Suppliers & Purchases',
     reports:'Reports', expenses:'Expenses', income:'Income', customers:'Customers',
     finance:'Finance', about:'About', settings:'Settings', team:'Team', messages:'Messages', signoffs:'Pending signatures'
   };
@@ -15008,6 +15247,22 @@
         break;
       }
       case 'open-add-inventory': openModal(inventoryFormHtml()); break;
+      case 'open-money-payment': openModal(moneyPaymentFormHtml(a1, a2)); break;
+      case 'open-invoice': openInvoice(a1); break;
+      case 'print-invoice': { var invX = (state.incomes||[]).find(function(i){ return i.id===a1; }); printReceiptNow(invX ? invoiceHTML(invX) : null); break; }
+      case 'open-supplier': ui.supplierId = a1; if(ui.section!=='suppliers') goToSection('suppliers'); else render(); break;
+      case 'close-supplier': ui.supplierId = null; render(); break;
+      case 'open-add-supplier': openModal(supplierFormHtml()); break;
+      case 'edit-supplier': openModal(supplierFormHtml(a1)); break;
+      case 'open-supplier-purchase': openModal(moneyFormHtml('expense', null, {supplierId:a1})); break;
+      case 'delete-supplier': {
+        var dsN = supplierStats(a1).count;
+        confirmModal(dsN ? 'Delete this supplier? Their '+dsN+' purchase'+(dsN===1?' stays':'s stay')+' in Expenses, without a supplier name.' : 'Delete this supplier?', function(){
+          mutate(function(s){ s.suppliers = (s.suppliers||[]).filter(function(x){ return x.id!==a1; }); (s.expenses||[]).forEach(function(x){ if(x.supplierId===a1) delete x.supplierId; }); });
+          ui.supplierId = null;
+        });
+        break;
+      }
       case 'edit-inventory': openModal(inventoryFormHtml(a1)); break;
       case 'adjust-inventory': openModal(inventoryAdjustFormHtml(a1)); break;
       case 'delete-inventory':
@@ -15517,6 +15772,16 @@
     if(name.indexOf('health-filter:')===0){
       ui.healthFilter = Object.assign({}, ui.healthFilter||{}); ui.healthFilter[name.split(':')[1]] = el.value;
       setPageFor('health-log', 1); render(); return;
+    }
+    if(name==='money-pay-status'){
+      var mpe = document.getElementById('money-credit-extra'), mpp = document.getElementById('money-part-row');
+      if(mpe) mpe.style.display = el.value==='paid' ? 'none' : 'grid';
+      if(mpp) mpp.style.display = el.value==='part' ? 'flex' : 'none';
+      return;
+    }
+    if(name.indexOf('supplier-filter:')===0){
+      ui.supplierFilter = Object.assign({}, ui.supplierFilter||{}); ui.supplierFilter[name.split(':')[1]] = el.value;
+      setPageFor('suppliers', 1); render(); return;
     }
     if(name.indexOf('animal-filter:')===0){
       var afParts = name.split(':');
@@ -16937,14 +17202,66 @@
     if(name==='expense' || name==='income'){
       var mid = val('id') || null, mdate = val('date'), category = val('category'), currency = val('currency');
       var amountRaw = Number(val('amount')||0), mnote = val('note') || '';
+      if(!mdate || mdate > todayISO()){ toast('Pick a date up to today.'); return; }
+      if(!(amountRaw>0)){ toast('Enter an amount above zero.'); return; }
+      var mPay = val('paymentStatus') || 'paid', mDue = val('dueDate') || null, mPaidNowRaw = Number(val('paidNow')||0);
+      if(mDue && mDue < mdate){ toast('The due date can\'t be before the '+name+' date.'); return; }
+      if(mPay==='part' && !(mPaidNowRaw>0 && mPaidNowRaw < amountRaw)){ toast('“Paid now” must be more than 0 and less than the amount.'); return; }
       mutate(function(s){
         var amount = fromCurrency(amountRaw, currency);
         var list = name==='expense' ? s.expenses : s.incomes;
-        if(mid){ var x = list.find(function(i){return i.id===mid;}); if(x){ x.date=mdate; x.category=category; x.amount=amount; x.note=mnote; } }
-        else list.push({id:uid(name==='expense'?'exp':'inc'), date:mdate, category:category, amount:amount, note:mnote, recordedByRole: roleLabel(currentUser)});
+        var x = mid ? list.find(function(i){return i.id===mid;}) : null;
+        if(x){ x.date=mdate; x.category=category; x.amount=amount; x.note=mnote; }
+        else { x = {id:uid(name==='expense'?'exp':'inc'), date:mdate, category:category, amount:amount, note:mnote, recordedByRole: roleLabel(currentUser)}; list.push(x); }
+        // Who it is with, and whether it is paid (see SUPPLIERS, CREDIT & BALANCES).
+        if(name==='income'){ var cid = val('customerId'); if(cid!==null){ if(cid) x.customerId = cid; else delete x.customerId; } }
+        else { var sid = val('supplierId'); if(sid!==null){ if(sid) x.supplierId = sid; else delete x.supplierId; } }
+        if(mPay==='paid'){ delete x.paymentStatus; delete x.dueDate; delete x.payments; }
+        else {
+          x.paymentStatus = 'owed';
+          if(mDue) x.dueDate = mDue; else delete x.dueDate;
+          x.payments = Array.isArray(x.payments) ? x.payments : [];
+          if(mPay==='part') x.payments = [{id:uid('pay'), date:mdate, amount:fromCurrency(mPaidNowRaw, currency), method:'At the time', note:''}];
+        }
       });
       closeModal(); toast('Saved.');
       checkMonthlyEggProfitCelebration();
+      return;
+    }
+    if(name==='money-payment'){
+      var mpKind = val('kind'), mpId = val('id'), mpDate = val('date');
+      var mpList = mpKind==='expense' ? state.expenses : state.incomes;
+      var mpX = (mpList||[]).find(function(i){ return i.id===mpId; });
+      if(!mpX){ toast('That record is no longer listed.'); closeModal(); return; }
+      var mpAmt = fromCurrency(Number(val('amount')||0), state.settings.displayCurrency);
+      var mpBal = moneyBalance(mpX);
+      if(!(mpAmt>0)){ toast('Enter an amount above zero.'); return; }
+      if(mpAmt > mpBal + 0.01){ toast('That is more than the '+fmtMoney(mpBal).replace(/&nbsp;/g,' ')+' still due.'); return; }
+      if(!mpDate || mpDate > todayISO() || mpDate < mpX.date){ toast('Pick a date between the '+mpKind+' date and today.'); return; }
+      mutate(function(s){
+        var x = (mpKind==='expense' ? s.expenses : s.incomes).find(function(i){ return i.id===mpId; }); if(!x) return;
+        x.paymentStatus = 'owed';
+        x.payments = (x.payments||[]).concat([{id:uid('pay'), date:mpDate, amount:Math.round(mpAmt*100)/100, method:val('method')||'Cash', note:String(val('note')||'').trim()}]);
+      });
+      closeModal();
+      var mpAfter = (mpKind==='expense' ? state.expenses : state.incomes).find(function(i){ return i.id===mpId; });
+      toast(mpAfter && moneyBalance(mpAfter)<=0 ? 'Paid in full.' : 'Payment recorded.');
+      return;
+    }
+    if(name==='supplier'){
+      var spId = val('id') || null, spName = String(val('name')||'').trim();
+      if(!spName){ toast('Give the supplier a name.'); return; }
+      if(suppliersList().some(function(x){ return x.id!==spId && String(x.name||'').toLowerCase()===spName.toLowerCase(); })){ toast('A supplier called “'+spName+'” already exists.'); return; }
+      var spNew = null;
+      mutate(function(s){
+        s.suppliers = Array.isArray(s.suppliers) ? s.suppliers : [];
+        var x = spId ? s.suppliers.find(function(i){ return i.id===spId; }) : null;
+        if(!x){ x = {id:uid('sup'), createdAt:todayISO()}; s.suppliers.push(x); spNew = x.id; }
+        x.name = spName;
+        ['supplies','phone','email','location','note'].forEach(function(k){ x[k] = String(val(k)||'').trim(); });
+      });
+      closeModal(); toast(spId ? 'Saved.' : 'Supplier added.');
+      if(spNew){ ui.supplierId = spNew; render(); }
       return;
     }
     if(name==='activity-statement-range'){
