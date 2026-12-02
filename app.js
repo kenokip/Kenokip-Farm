@@ -6475,7 +6475,7 @@
       sectors.map(function(s){ return card(s.key, s.label, s.sub, s.icon, s.image, s.theme, 'select-sector:'+s.key, ui.sector===s.key); }).join('');
     var manage = isAdminLevel() ? '<button type="button" class="linklike" data-action="reopen-farm-setup">+ Add or change sectors</button>' : '';
     return '<section class="card dash-sectors" id="dash-sectors" aria-labelledby="dash-sectors-title">'+
-      '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Choose what to work on — the menu then shows that sector\'s pages. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
+      '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Choose what to work on — you stay on the Dashboard and the menu shows that sector\'s pages. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
       '<div class="dash-sector-grid">'+cards+'</div>'+
     '</section>';
   }
@@ -15492,21 +15492,19 @@
         });
         break;
       // Sector switcher — a1 is the sector key: 'poultry', 'crops', or
-      // 'livestock:<species>' (one per species ticked in Farm Setup, e.g.
-      // 'livestock-cattle'). Picking one jumps straight to its landing
-      // section — for a species sector, straight into that species' own
-      // Herd page, not the (now single-tile, redundant) Overview — so set
-      // the view *before* goToSection's render() runs. Choosing a
-      // different one later (via "Switch sector" in Settings) just clears
-      // ui.sector and re-renders, which brings the chooser straight back
-      // up (see sectorChoicePending in render()) without touching
-      // anything about Farm Setup itself.
+      // 'livestock-<species>' (one per species ticked in Farm Setup).
+      // Picking one focuses the menu on that sector and keeps you on the
+      // Dashboard (the sector's card shows "Current"); its pages are then
+      // one tap away in the menu. For a species sector the Livestock page
+      // is pre-set to that species' own herd view, so opening it from the
+      // menu goes straight there. Nothing about Farm Setup changes.
       case 'select-sector': {
         var chosen = availableSectors().find(function(s){ return s.key===a1; });
         if(!chosen){ render(); break; }
         ui.sector = chosen.key;
         if(chosen.species) setView('livestock', chosen.species==='cattle' ? 'cattle-register' : chosen.species+'-herd');
-        goToSection(chosen.landing);
+        if(ui.section!=='overview') goToSection('overview'); else render();
+        toast(chosen.label.replace(/&amp;/g,'&')+' selected — the menu now shows its pages.');
         break;
       }
       // Older links/buttons that said "Switch sector" now open the Dashboard's
