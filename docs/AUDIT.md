@@ -108,7 +108,7 @@ section at the end is updated as each phase finishes.
 | 3. Design system, dashboard, navigation | Largely done in the November redesign; polish pending |
 | 4. Livestock & daily operations | ✅ Done — see below |
 | 5. Finance & business | ✅ Done — see below. **Needs deploy, then the owner presses “Move money records now”** |
-| 6. Sensors, analytics, reports, image optimisation | Not started |
+| 6. Sensors, analytics, reports, image optimisation | ✅ Done — see below |
 | 7. Testing, optimisation, documentation | Not started |
 
 ### Phase 2 — what changed and how it was tested
@@ -162,3 +162,14 @@ Tests: 24 emulator checks (money rules + the real move function), 16 end-to-end 
 Tests: 32 rule checks in the Firestore emulator (privacy between staff, check-in limits, approvals, duty and review permissions), 5 trigger checks for notifications, and 16 end-to-end checks as owner and farmhand. All earlier suites re-run with no failures.
 
 Not done: configurable permissions for these features (they follow fixed roles: managers, supervisors, everyone); payroll is not linked to attendance.
+
+### Phase 6 — what changed and how it was tested
+
+| Item | Change |
+| --- | --- |
+| Images | Startup/sidebar logo cut from 278 KB to 10–55 KB (Phase 2); 7 farm photos recompressed (the rest were already well compressed); banners, thumbnails, animal photos and staff avatars now load only when scrolled into view. Brand logo PNGs left untouched (compressing them caused visible banding) — the app already uses the WebP copies. Videos left as they are: they only download when played. |
+| Sensors | Reviewed: real readings only, honest "not connected"/offline states with alerts, per-device keys, history, thresholds, and configuration limited to technicians and administrators by the rules. No changes needed. |
+| Reports | New *Management summaries* on Reports for the chosen period — Livestock (count, born, sold, died, mortality), Production (eggs, losses, milk and where it went, harvests), Animal health by group, Inventory movements, Sales & money owed by customers, Money owed to suppliers, Staff (attendance, leave, duties) — each on screen and as Excel, or all together. Raw exports gained Suppliers, Owed to you, You owe, Attendance, Leave and Duties. |
+| Fix | Laying rate counted every day of an unfinished month (e.g. 4% instead of ~60% on the 2nd); it now counts only days that have passed. |
+
+Tests: 10 checks of the reports (content, Excel workbook opened and read back, single-report download); all earlier suites re-run with no failures.

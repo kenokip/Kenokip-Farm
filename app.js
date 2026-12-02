@@ -148,7 +148,7 @@
   };
   function speciesPhotoIcon(key){
     var p = SPECIES_PHOTOS[key];
-    return p ? '<img src="'+FARM_PHOTOS.icons[p.icon]+'" alt="" class="clickable" data-action="view-photo:'+p.icon+'" title="View photo">' : '';
+    return p ? '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[p.icon]+'" alt="" class="clickable" data-action="view-photo:'+p.icon+'" title="View photo">' : '';
   }
 
   /* ============================= UTILS ============================= */
@@ -995,6 +995,10 @@
     return {added:added, removed:removed, net:added-removed};
   }
   function layRatePct(startISO,endISO){
+    // Only days that have happened count: for "this month" on the 2nd,
+    // divide by 2 days, not 31 (that understated the rate badly).
+    if(endISO > todayISO()) endISO = todayISO();
+    if(endISO < startISO) return null;
     var eggs = sumEggs(startISO,endISO);
     var days = daysBetween(parseISO(startISO),parseISO(endISO)) + 1;
     var layers = buildInventory().layer.female;
@@ -2871,7 +2875,7 @@
     var batches = state.flock.filter(matchFn).sort(function(a,b){ return a.dateAdded<b.dateAdded?1:-1; });
     var total = batches.reduce(function(a,b){ return a+currentCount(b); }, 0);
     var batchesPage = paginate('flock-group-'+label, batches);
-    var bannerImg = (bannerKey && FARM_PHOTOS.banners[bannerKey]) ? '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners[bannerKey]+'" alt="'+label+'" data-action="view-photo:'+bannerKey+'Banner">' : '';
+    var bannerImg = (bannerKey && FARM_PHOTOS.banners[bannerKey]) ? '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners[bannerKey]+'" alt="'+label+'" data-action="view-photo:'+bannerKey+'Banner">' : '';
     return bannerImg+'<div class="banner">'+total.toLocaleString()+' '+label.toLowerCase()+' on the farm today.</div>'+
       '<div class="card"><div class="card-title"><div class="card-title-lead">'+(icon?'<div class="pic-badge clickable">'+icon+'</div>':'')+'<h3>'+label+'</h3></div><span class="hint">'+sub+'</span></div>'+
         '<div class="table-wrap">'+
@@ -2882,7 +2886,7 @@
   }
   // Real farm photos (not the illustrated PICS set) as the heading art for
   // each dedicated Flock page — see FARM_PHOTOS.icons.
-  function flockPhotoIcon(key){ return '<img src="'+FARM_PHOTOS.icons[key]+'" alt="" class="clickable" data-action="view-photo:'+key+'" title="View photo">'; }
+  function flockPhotoIcon(key){ return '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[key]+'" alt="" class="clickable" data-action="view-photo:'+key+'" title="View photo">'; }
   function eggsPhotoIcon(){ return flockPhotoIcon('eggsIcon'); }
   // All four filtered to species==='hen' — now that Guinea Fowl shares
   // state.flock, these chicken-labeled pages must not pick up Guinea Fowl
@@ -3462,7 +3466,7 @@
     if(view==='log') body = eggsLogPageHTML();
     else if(view==='losses') body = eggsLossesPageHTML();
     else body = eggsOverviewPanel();
-    var eggsBanner = '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners.eggs+'" alt="Eggs" data-action="view-photo:eggsBanner">';
+    var eggsBanner = '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners.eggs+'" alt="Eggs" data-action="view-photo:eggsBanner">';
     return eggsBanner + sectionViewSwitcherHTML('eggs', EGGS_VIEWS) + body;
   }
   var EGG_SIZES = [['small','Small'],['medium','Medium'],['large','Large'],['jumbo','Jumbo']];
@@ -3637,7 +3641,7 @@
       '</div></td></tr>';
     }).join('');
 
-    var feedBanner = '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners.feed+'" alt="Feed" data-action="view-photo:feedBanner">';
+    var feedBanner = '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners.feed+'" alt="Feed" data-action="view-photo:feedBanner">';
     return feedBanner+feedStockCardHTML()+
     '<div class="grid four">'+cards+'</div>'+
     '<div class="card"><div class="card-title"><h3>Feed log</h3><span class="hint">'+entries.length+' records</span></div>'+
@@ -4051,7 +4055,7 @@
         if(inCalf) extra += '<div class="hint">'+inCalf+' in calf</div>';
       }
       return '<button type="button" class="stat-tile" style="text-align:left; cursor:pointer; border:none; width:100%" data-action="view-select:livestock:'+sp.key+(sp.key==='cattle'?'-register':'-herd')+'">'+
-        '<div class="pic-badge">'+(SPECIES_PHOTOS[sp.key] ? '<img src="'+FARM_PHOTOS.icons[SPECIES_PHOTOS[sp.key].icon]+'" alt="">' : sp.icon)+'</div>'+
+        '<div class="pic-badge">'+(SPECIES_PHOTOS[sp.key] ? '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[SPECIES_PHOTOS[sp.key].icon]+'" alt="">' : sp.icon)+'</div>'+
         '<div class="stat-value num">'+total.toLocaleString()+'</div>'+
         '<div class="hint">'+sp.label+' on the farm now</div>'+extra+
       '</button>';
@@ -4514,7 +4518,7 @@
       (a.exit && a.exit.note) ? ['Exit note', esc(a.exit.note)] : null,
       a.note ? ['Note', esc(a.note)] : null
     ].filter(Boolean);
-    var photo = a.photoURL ? '<img src="'+esc(a.photoURL)+'" alt="'+esc(animalLabel(a))+'" style="width:96px;height:96px;border-radius:20px;object-fit:cover;flex:none">'
+    var photo = a.photoURL ? '<img loading="lazy" decoding="async" src="'+esc(a.photoURL)+'" alt="'+esc(animalLabel(a))+'" style="width:96px;height:96px;border-radius:20px;object-fit:cover;flex:none">'
       : '<span class="species-ico" style="width:96px;height:96px;flex:none;display:grid;place-items:center;border-radius:20px;background:var(--surface-2)"><span style="width:64px;height:64px;display:block">'+sp.icon+'</span></span>';
     var photoCtl = readOnly ? '' : '<label class="btn sm" style="margin:0">'+ICONS.camera+(a.photoURL?'Change photo':'Add photo')+'<input type="file" accept="image/*" data-change="attach-photo:animal:'+spKey+'~'+a.id+'" style="display:none"></label>';
     var btns = readOnly ? '' : (
@@ -6846,7 +6850,7 @@
           '<button class="btn primary" data-action="open-activity-statement">'+ICONS.statement+' Generate Activity Statement</button>'+
           '<button class="btn" data-action="open-verify-receipt">'+ICONS.verify+' Verify a receipt</button>'+
         '</div>'+
-      '</div>'+reportsExtraCardsHtml();
+      '</div>'+mgmtReportsCardHTML()+reportsExtraCardsHtml();
   }
   function activityStatementFormHtml(){
     var r = getRange('month');
@@ -8703,6 +8707,132 @@
       (att ? '<p style="margin:0 0 10px">'+attStatusPill(att)+(att.checkIn?' <span class="hint">since '+esc(att.checkIn)+'</span>':'')+'</p>' : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0 0 10px">'+attStatusPill({status:'leave'})+'</p>' : (readOnly ? '' : '<button class="btn primary sm" style="margin-bottom:10px" data-action="att-checkin">'+ICONS.check+'Check in</button>')))+
       (mineOpen.length ? mineOpen.slice(0,4).map(function(d){ return '<div class="kv-row"><span>'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</span><span class="hint">'+(d.dueDate?(d.dueDate<today?'<span style="color:var(--bad)">overdue</span>':fmtDate(parseISO(d.dueDate),{day:'numeric',month:'short'})):'')+'</span></div>'; }).join('') : '<p class="hint" style="margin:0">No duties assigned to you.</p>')+
     '</div>';
+  }
+
+
+  /* ============================= MANAGEMENT REPORTS ============================= */
+  // Summary tables for the period picked at the top of Reports — livestock,
+  // production, health, inventory, sales & balances and staff — each on
+  // screen and downloadable as an Excel sheet. Every figure is worked out
+  // from records already in the app (nothing estimated or sample), and each
+  // report only appears to people allowed to see what is in it.
+  function mgmtReports(r){
+    var out = [], money = canSeeFinance();
+    var plain = function(v){ return Math.round(v*100)/100; };
+    // Livestock
+    var groups = farmAnimalGroups();
+    if(groups.length){
+      out.push({ key:'livestock', title:'Livestock', head:['Animals','On the farm now','Born / hatched','Sold','Died','Other removals','Mortality %'],
+        rows: groups.map(function(g){
+          var m = g.key==='poultry' ? poultryMovements(r.startISO, r.endISO) : speciesMovements(g.key, r.startISO, r.endISO);
+          var mort = (g.count + m.died) ? plain(100*m.died/(g.count+m.died)) : 0;
+          return [g.label, g.count, m.born, m.sold, m.died, m.other, mort];
+        }), note:'Mortality = deaths in the period ÷ (animals now + deaths).' });
+    }
+    // Production
+    var prod = [];
+    var days = Math.max(1, daysBetween(parseISO(r.startISO), parseISO(r.endISO < todayISO() ? r.endISO : todayISO()))+1);
+    if(sectionEnabledByFarmSetup('eggs') || state.eggs.length){
+      var eg = sumEggs(r.startISO, r.endISO), lr = layRatePct(r.startISO, r.endISO);
+      prod.push(['Eggs collected', eg, 'eggs', plain(eg/days)+' a day'+(lr!=null?' · laying rate '+Math.round(lr)+'%':'')]);
+      var lost = (state.eggLosses||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO); });
+      ['sold','breakage','consumed'].forEach(function(k){ var n = lost.filter(function(x){ return x.reason===k; }).reduce(function(a,x){ return a+(x.count||0); }, 0); if(n) prod.push(['Eggs '+eggLossReasonLabel(k).toLowerCase(), n, 'eggs', '']); });
+    }
+    journalSpecies().forEach(function(sp){
+      var q = journalSum(sp.key, r.startISO, r.endISO);
+      prod.push([sp.label+' — '+sp.journalLabel.toLowerCase(), plain(q), sp.journalUnit.toLowerCase(), plain(q/days)+' a day']);
+      if(isMilkJournal(sp)){
+        var t = milkUseTotals(sp, r.startISO, r.endISO);
+        MILK_USES.forEach(function(u){ if(t[u[0]]) prod.push(['  '+u[1], plain(t[u[0]]), 'litres', '']); });
+        if(money && t.soldL) prod.push(['  Milk sales', plain(t.revenue), currencyDef(state.settings.displayCurrency).symbol, 'average '+plain(t.revenue/t.soldL)+' a litre']);
+      }
+    });
+    var harvests = ((state.crops&&state.crops.entries)||[]).filter(function(c){ return c.type==='harvested' && inRange(c.date, r.startISO, r.endISO); });
+    harvests.forEach(function(c){ prod.push(['Harvest — '+c.cropName, c.quantity==null?'':c.quantity, c.unit||'', fmtDate(parseISO(c.date))]); });
+    if(prod.length) out.push({ key:'production', title:'Production', head:['What','Amount','Unit','Detail'], rows:prod });
+    // Animal health
+    if(sectionAllowed('health')){
+      var recs = (state.healthRecords||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO) && x.date<=todayISO(); });
+      var hrows = healthGroups().map(function(g){
+        var mine = recs.filter(function(x){ return healthSpecies(x)===g.key; });
+        var by = function(t){ return mine.filter(function(x){ return x.type===t; }).length; };
+        var st = healthGroupStatus(g.key);
+        return [g.label, by('vaccination'), by('deworming'), by('treatment'), by('vetvisit'), by('illness'), st.overdue, st.label];
+      });
+      if(hrows.length) out.push({ key:'health', title:'Animal health', head:['Animals','Vaccinations','Dewormings','Treatments','Vet visits','Symptoms noted','Overdue now','Status now'], rows:hrows });
+    }
+    // Inventory
+    if(sectionAllowed('inventory') && inventoryItems().length){
+      out.push({ key:'inventory', title:'Inventory', head:['Item','Category','On hand','Unit','Used in period','Restocked in period','Status'],
+        rows: inventoryItems().map(function(it){
+          var used = 0, added = 0;
+          (it.movements||[]).forEach(function(m){ if(inRange(m.date, r.startISO, r.endISO)){ if(m.delta<0) used -= m.delta; else added += m.delta; } });
+          return [it.name, inventoryCategoryLabel(it.category), it.quantity, it.unit||'', plain(used), plain(added), inventoryStatus(it)[1]];
+        }) });
+    }
+    // Sales & balances
+    if(money){
+      var inc = (state.incomes||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO); });
+      var byCust = {};
+      inc.forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].sales += x.amount||0; byCust[n].n++; });
+      receivables().forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].owed += moneyBalance(x); });
+      var sym = currencyDef(state.settings.displayCurrency);
+      var conv = function(v){ return plain(v*sym.rate); };
+      out.push({ key:'sales', title:'Sales & money owed by customers', head:['Customer','Sales in period ('+sym.symbol+')','Number of sales','Still owes now ('+sym.symbol+')'],
+        rows: Object.keys(byCust).sort(function(a,b){ return byCust[b].sales-byCust[a].sales; }).map(function(n){ return [n, conv(byCust[n].sales), byCust[n].n, conv(byCust[n].owed)]; }) });
+      var bySup = {};
+      payables().forEach(function(x){ var n = partyName('expense', x) || 'No supplier named'; bySup[n] = (bySup[n]||0) + moneyBalance(x); });
+      if(Object.keys(bySup).length) out.push({ key:'payables', title:'Money owed to suppliers', head:['Supplier','You owe now ('+sym.symbol+')'], rows: Object.keys(bySup).sort(function(a,b){ return bySup[b]-bySup[a]; }).map(function(n){ return [n, conv(bySup[n])]; }) });
+    }
+    // Staff
+    if(isTeamLeadUI() && staffList().length){
+      out.push({ key:'staff', title:'Staff', head:['Person','Job','Days worked','Days absent','Attendance %','Leave days (approved)','Duties done','Duties overdue now'],
+        rows: staffList().map(function(u){
+          var c = {}; hr.attendance.forEach(function(a){ if(a.uid===u.uid && inRange(a.date, r.startISO, r.endISO)) c[a.status] = (c[a.status]||0)+1; });
+          var worked = (c.present||0)+(c.late||0)+(c.half||0)*0.5;
+          var leaveDays = isHrManagerUI() ? hr.leave.filter(function(l){ return l.uid===u.uid && l.status==='approved' && l.start<=r.endISO && l.end>=r.startISO; }).reduce(function(a,l){ var s = l.start>r.startISO?l.start:r.startISO, e = l.end<r.endISO?l.end:r.endISO; return a+leaveDaysBetween(s, e); }, 0) : '';
+          var done = hr.duties.filter(function(d){ return d.assigneeUid===u.uid && d.status==='done' && d.doneAtMs && inRange(toISO(new Date(d.doneAtMs)), r.startISO, r.endISO); }).length;
+          var over = hr.duties.filter(function(d){ return d.assigneeUid===u.uid && d.status==='open' && d.dueDate && d.dueDate<todayISO(); }).length;
+          return [staffName(u), roleLabel(u), worked, c.absent||0, (worked+(c.absent||0)) ? Math.round(100*worked/(worked+(c.absent||0))) : '', leaveDays, done, over];
+        }), note: isHrManagerUI() ? '' : 'Leave is visible to the administrator and co-administrator only.' });
+    }
+    return out;
+  }
+  function mgmtReportsCardHTML(){
+    startHrSync();
+    var r = getRange(ui.periods.reports || 'month');
+    var reps = mgmtReports(r);
+    if(!reps.length) return '';
+    var fmtCell = function(v){ return typeof v==='number' ? v.toLocaleString() : esc(v==null?'':v); };
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Management summaries · '+esc(r.label)+'</h3><button class="btn sm primary" data-action="mgmt-xlsx">'+ICONS.download+'All as Excel</button></div>'+
+      '<p class="hint" style="margin:-6px 0 14px">Worked out from your records for the period chosen above. Each table downloads on its own too.</p>'+
+      reps.map(function(rep){
+        return '<div style="margin-bottom:18px"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px"><strong>'+esc(rep.title)+'</strong>'+
+          '<button class="btn sm" data-action="mgmt-xlsx:'+rep.key+'">Excel</button></div>'+
+          '<div class="table-wrap"><table><thead><tr>'+rep.head.map(function(h, i){ return '<th'+(i?' class="num"':'')+'>'+esc(h)+'</th>'; }).join('')+'</tr></thead><tbody>'+
+          (rep.rows.length ? rep.rows.map(function(row){ return '<tr>'+row.map(function(v, i){ return '<td'+(i && typeof v==='number'?' class="num"':'')+'>'+fmtCell(v)+'</td>'; }).join('')+'</tr>'; }).join('') : '<tr><td colspan="'+rep.head.length+'" class="hint">Nothing in this period.</td></tr>')+
+          '</tbody></table></div>'+(rep.note?'<p class="hint" style="margin:6px 0 0">'+esc(rep.note)+'</p>':'')+'</div>';
+      }).join('')+'</div>';
+  }
+  function mgmtReportsXlsx(onlyKey){
+    var r = getRange(ui.periods.reports || 'month');
+    var reps = mgmtReports(r).filter(function(x){ return !onlyKey || x.key===onlyKey; });
+    if(!reps.length){ toast('Nothing to export.'); return; }
+    var go = function(){
+      var wb = XLSX.utils.book_new();
+      reps.forEach(function(rep){
+        var aoa = [[rep.title+' — '+r.label], []].concat([rep.head], rep.rows, rep.note ? [[], [rep.note]] : []);
+        var ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = rep.head.map(function(h, i){ var w = h.length; rep.rows.forEach(function(row){ w = Math.max(w, String(row[i]==null?'':row[i]).length); }); return {wch:Math.min(40, w+2)}; });
+        XLSX.utils.book_append_sheet(wb, ws, rep.title.replace(/&/g,'and').replace(/[\\\/\?\*\[\]:]/g,'').slice(0,31));
+      });
+      var out = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+      downloadBlob(new Blob([out], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), 'Kenokip-'+(onlyKey||'summaries')+'-'+r.startISO+'_to_'+r.endISO+'.xlsx');
+      toast('Excel downloaded — '+reps.length+' sheet'+(reps.length===1?'':'s')+'.');
+      if(typeof payAudit==='function') payAudit('export-downloaded', 'Management summaries (XLSX: '+reps.map(function(x){ return x.key; }).join(', ')+')');
+    };
+    if(window.XLSX) return go();
+    loadScriptOnce('js/xlsx.mini.min.js').then(function(){ if(window.XLSX) go(); else throw new Error(); }).catch(function(){ toast('Could not load the Excel tool — check your connection.'); });
   }
 
   /* ============================= SETTINGS ============================= */
@@ -11676,7 +11806,14 @@
       list.push({key:'income', label:'Income', rows:function(){ return (state.incomes||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'income', map))}); }); }});
       list.push({key:'expenses', label:'Expenses', rows:function(){ return (state.expenses||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'expense', map))}); }); }});
       list.push({key:'customers', label:'Customers', rows:function(){ return state.customers||[]; }, date:null});
+      list.push({key:'suppliers', label:'Suppliers', rows:function(){ return suppliersList(); }, date:null});
+      list.push({key:'owed-to-you', label:'Owed to you', rows:function(){ return receivables().map(function(x){ return {date:x.date, customer:partyName('income', x), category:x.category, amount:x.amount, paid:moneyPaid(x), balance:moneyBalance(x), dueDate:x.dueDate||'', invoiceNo:x.invoiceNo||''}; }); }});
+      list.push({key:'you-owe', label:'You owe', rows:function(){ return payables().map(function(x){ return {date:x.date, supplier:partyName('expense', x), category:x.category, amount:x.amount, paid:moneyPaid(x), balance:moneyBalance(x), dueDate:x.dueDate||''}; }); }});
     }
+    // Staff records the viewer is allowed to see (see EMPLOYEES).
+    if(currentUser && hr.attendance.length) list.push({key:'attendance', label:'Attendance', rows:function(){ return hr.attendance.map(function(a){ return {date:a.date, person:staffNameByUid(a.uid), status:(attStatus(a.status)||[0,a.status])[1], checkIn:a.checkIn||'', note:a.note||''}; }); }});
+    if(currentUser && hr.leave.length) list.push({key:'leave', label:'Leave', rows:function(){ return hr.leave.map(function(l){ return {date:l.start, end:l.end, person:staffNameByUid(l.uid), type:leaveTypeLabel(l.type), days:l.days, status:l.status, reason:l.reason||'', decisionNote:l.decisionNote||''}; }); }});
+    if(currentUser && hr.duties.length) list.push({key:'duties', label:'Duties', rows:function(){ return hr.duties.map(function(d){ return {date:d.dueDate||'', duty:d.title, person:staffNameByUid(d.assigneeUid), priority:d.priority||'normal', status:d.status, doneNote:d.doneNote||''}; }); }});
     return list;
   }
   function exportRows(ds){
@@ -12171,7 +12308,7 @@
     var label = (u.name || (u.email ? u.email.split('@')[0] : '')).trim();
     var initials = label ? label.split(/\s+/).map(function(w){ return w[0]; }).slice(0,2).join('').toUpperCase() : '?';
     if(u.photoURL){
-      return '<img src="'+esc(u.photoURL)+'" alt="" style="width:'+size+'px; height:'+size+'px; border-radius:50%; object-fit:cover; flex:none; background:var(--surface-2)">';
+      return '<img loading="lazy" decoding="async" src="'+esc(u.photoURL)+'" alt="" style="width:'+size+'px; height:'+size+'px; border-radius:50%; object-fit:cover; flex:none; background:var(--surface-2)">';
     }
     // Before a real photo exists, someone marked Female/Male gets a small
     // illustrated placeholder (see PICS.lady/PICS.man) instead of plain
@@ -15625,6 +15762,7 @@
       }
       case 'open-add-inventory': openModal(inventoryFormHtml()); break;
       case 'open-money-payment': openModal(moneyPaymentFormHtml(a1, a2)); break;
+      case 'mgmt-xlsx': mgmtReportsXlsx(a1 || null); break;
       case 'att-checkin': {
         var ciNow = new Date(), ciLate = (farmRules && farmRules().workStart) ? (pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes()) > farmRules().workStart) : false;
         markAttendance(currentUser.uid, ciLate ? 'late' : 'present', {date:todayISO(), toast:'Checked in at '+pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes())+'.'});
