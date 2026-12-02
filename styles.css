@@ -1851,3 +1851,52 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .auth-gate .auth-public-link{ margin:10px 0 0; text-align:center; font-size:13px; }
 .auth-gate .auth-public-link a{ color:#40916C; font-weight:600; text-decoration:none; }
 .auth-gate .auth-public-link a:hover{ text-decoration:underline; }
+
+/* ---- Page navigation: Previous page + Dashboard (see navControlsHTML) ---- */
+.page-nav-controls{ gap:8px; margin-bottom:12px; }
+.page-nav-btn{ display:inline-flex; align-items:center; gap:7px; height:34px; padding:0 13px 0 10px; border-radius:999px;
+  border:1px solid var(--border-soft); background:var(--surface); color:var(--ink-2); font:inherit; font-size:13px; font-weight:600;
+  cursor:pointer; transition:background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease; box-shadow:var(--shadow-sm); }
+.page-nav-ico{ display:inline-flex; width:16px; height:16px; flex:0 0 16px; }
+.page-nav-ico svg{ width:16px; height:16px; }
+.page-nav-btn:hover:not(:disabled){ background:color-mix(in srgb, #40916C 14%, var(--surface)); border-color:color-mix(in srgb, #40916C 45%, transparent); color:var(--ink); transform:translateY(-1px); }
+.page-nav-btn:focus-visible{ outline:2px solid #40916C; outline-offset:2px; }
+.page-nav-btn:disabled{ opacity:.45; cursor:default; box-shadow:none; }
+@media (max-width:600px){
+  .page-nav-controls{ margin-bottom:10px; }
+  .page-nav-btn{ height:32px; padding:0 11px 0 8px; font-size:12.5px; }
+}
+
+/* ---- Dashboard sector picker (see dashSectorsHTML) ---- */
+.dash-sectors .card-title{ align-items:flex-start; gap:12px; }
+.dash-sectors .card-title .hint{ display:block; margin-top:3px; max-width:640px; }
+.dash-sector-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; margin-top:6px; }
+.dash-sector{ position:relative; display:flex; align-items:center; gap:12px; padding:10px 12px 10px 10px; min-height:76px; text-align:left;
+  border-radius:16px; border:1px solid var(--border-soft); background:var(--surface-2); color:var(--ink); font:inherit; cursor:pointer;
+  transition:transform .15s ease, border-color .15s ease, box-shadow .15s ease, background .15s ease; }
+.dash-sector:hover{ transform:translateY(-2px); border-color:color-mix(in srgb, var(--sec-to) 60%, transparent); box-shadow:0 10px 24px rgba(11,23,18,.16); }
+.dash-sector:focus-visible{ outline:2px solid #40916C; outline-offset:2px; }
+.dash-sector-media{ flex:0 0 56px; width:56px; height:56px; border-radius:12px; overflow:hidden; display:flex; align-items:center; justify-content:center;
+  background:linear-gradient(135deg, var(--sec-from), var(--sec-to)); color:#fff; }
+.dash-sector-media img{ width:100%; height:100%; object-fit:cover; }
+.dash-sector-icon{ display:flex; width:32px; height:32px; }
+.dash-sector-icon svg{ width:32px; height:32px; }
+.dash-sector-text{ display:flex; flex-direction:column; gap:2px; min-width:0; flex:1; }
+.dash-sector-label{ font-weight:700; font-size:15px; line-height:1.25; }
+.dash-sector-sub{ font-size:12px; color:var(--ink-3); line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.dash-sector-go{ display:flex; width:18px; height:18px; color:var(--ink-3); flex:0 0 18px; }
+.dash-sector-go svg{ width:18px; height:18px; }
+.dash-sector.current{ border:2px solid #40916C; background:color-mix(in srgb, #40916C 12%, var(--surface)); padding:9px 11px 9px 9px; }
+.dash-sector-badge{ position:absolute; top:8px; right:8px; display:inline-flex; align-items:center; gap:4px; padding:2px 8px 2px 5px; border-radius:999px;
+  background:#2D6A4F; color:#fff; font-size:11px; font-weight:700; }
+.dash-sector-badge svg{ width:12px; height:12px; }
+.dash-sector.current .dash-sector-text{ padding-right:68px; }
+@media (max-width:600px){
+  .dash-sector-grid{ grid-template-columns:1fr; gap:10px; }
+  .dash-sector{ min-height:68px; }
+  .dash-sector-media{ flex-basis:48px; width:48px; height:48px; }
+}
+@media (max-width:600px){
+  .dash-sectors .card-title{ flex-direction:column; gap:6px; }
+  .dash-sectors .card-title .linklike{ align-self:flex-start; }
+}

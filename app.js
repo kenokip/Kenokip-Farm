@@ -1383,16 +1383,24 @@
     ui.section = key;
     saveUIPref();
     render();
+    scrollPageTop();
+  }
+  // A newly opened page starts at its top (with Previous page / Dashboard
+  // in view), not wherever the last page happened to be scrolled to.
+  function scrollPageTop(){
+    try{ window.scrollTo(0, 0); }catch(e){}
+    var m = document.getElementById('main-content'); if(m) m.scrollTop = 0;
   }
   // One step back through wherever you've actually been this session — not
   // a browser-style forward/back pair, just "take me to the previous
   // page", which is all a farm ledger like this really needs. Overview is
   // the fallback once history runs out, same as "Back to homepage".
   function goBack(){
-    var prev = navHistory.length ? navHistory.pop() : 'overview';
+    var prev = navHistory.length ? navHistory.pop() : guestHomeSection();
     ui.section = prev;
     saveUIPref();
     render();
+    scrollPageTop();
   }
   // Long-pressing the app's home-screen icon offers "Log eggs" / "Log
   // feed" shortcuts (see manifest.webmanifest) — each just opens straight
@@ -1419,17 +1427,18 @@
   function navControlsHTML(){
     if(ui.section===guestHomeSection()) return '';
     var canBack = navHistory.length>0;
-    // Same button either way — just repointed. Once a sector's actually in
-    // play this session, "home" IS the sector chooser, so this takes you
-    // there instead of Overview; a farm with 0-1 sectors (ui.sector never
-    // set) keeps the original "Back to homepage" behavior untouched.
-    var homeBtn = ui.sector
-      ? '<button class="btn ghost sm" data-action="switch-sector"><span class="inline-ico" style="width:15px; height:15px">'+ICONS.home+'</span>Switch sector</button>'
-      : '<button class="btn ghost sm" data-action="nav-home"><span class="inline-ico" style="width:15px; height:15px">'+ICONS.home+'</span>'+t('btn.backhome','Back to homepage')+'</button>';
-    return '<div class="page-nav-controls">'+
-      '<button class="icon-btn" data-action="nav-back" title="Back"'+(canBack?'':' disabled')+'>'+ICONS.chevronLeft+'</button>'+
-      homeBtn+
-    '</div>';
+    // Two small buttons: back one step through the pages visited this
+    // session, and straight to the main farm Dashboard (where the sector
+    // picker now lives — see dashSectorsHTML). With no earlier page yet
+    // (e.g. right after a reload) "Previous page" is shown disabled
+    // rather than guessing where to go.
+    var homeLabel = currentUser ? t('btn.dashboard','Dashboard') : 'About the farm';
+    return '<nav class="page-nav-controls" aria-label="Page navigation">'+
+      '<button type="button" class="page-nav-btn" data-action="nav-back"'+(canBack?' title="Go back to the previous page"':' disabled title="No previous page yet"')+'>'+
+        '<span class="page-nav-ico">'+ICONS.chevronLeft+'</span><span class="page-nav-label">'+t('btn.previous','Previous page')+'</span></button>'+
+      '<button type="button" class="page-nav-btn" data-action="nav-home" title="Go to the main farm dashboard">'+
+        '<span class="page-nav-ico">'+ICONS.home+'</span><span class="page-nav-label">'+esc(homeLabel)+'</span></button>'+
+    '</nav>';
   }
   // Shown instead of the normal app the very first time a brand-new farm
   // document is opened (see migrateState's auto-detect — an existing farm
@@ -1470,7 +1479,7 @@
   function currentThemeZone(sectionKey){
     var z = ZONE_OF_SECTION[sectionKey];
     if(z) return z;
-    if(sectionKey==='overview' && ui && ui.sector){
+    if(false && sectionKey==='overview' && ui && ui.sector){
       if(ui.sector==='poultry') return 'poultry';
       if(ui.sector==='crops') return 'crops';
       if(ui.sector.indexOf('livestock-')===0) return 'cattle';
@@ -1703,7 +1712,7 @@
     'greet.afternoon':'Habari za mchana', 'greet.afternoon.note':'Tunatumaini siku inaendelea vizuri shambani.',
     'greet.evening':'Habari za jioni', 'greet.evening.note':'Kumaliza siku — kundi limefanyaje?',
     'greet.night':'Habari za usiku', 'greet.night.note':'Bado uko macho? Kuku walilala saa nyingi zilizopita.',
-    'btn.signin':'Ingia', 'btn.signout':'Toka', 'btn.backhome':'Rudi Mwanzoni'
+    'btn.signin':'Ingia', 'btn.signout':'Toka', 'btn.backhome':'Rudi Mwanzoni', 'btn.previous':'Ukurasa uliopita', 'btn.dashboard':'Dashibodi'
   } };
   // Only exact, whole-text-node matches get swapped (a note that happens
   // to contain one of these words as part of a longer sentence is left
@@ -2265,7 +2274,7 @@
     var row2 = money ? [money, production] : [production, feed];
     var row3 = money ? [feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
     var isEmpty = totalAnimals===0 && state.eggs.length===0 && state.expenses.length===0 && state.incomes.length===0;
-    return dashHeroHTML() +
+    return dashHeroHTML() + dashSectorsHTML() +
       (isEmpty ? '<div class="banner good">Welcome! Start by adding your animals — open <strong>&nbsp;Poultry&nbsp;</strong> or <strong>&nbsp;Livestock&nbsp;</strong> in the menu — then log production, feed and money as you go.</div>' : '') +
       dashAlertsHTML() +
       sensorOverviewTileHTML() +
@@ -6009,6 +6018,10 @@
     return ui.sector === owner;
   }
   function sectorChoicePending(){
+    // The sector is now picked on the Dashboard (dashSectorsHTML) instead
+    // of a full-screen gate before the app opens — everyone lands on the
+    // whole-farm Dashboard and chooses from there.
+    return false;
     if(!currentUser) return false; // guests/signed-out: nothing to gate yet
     if(farmSetupPending()) return false; // farm-wide setup takes priority over the per-person choice
     if(ui.sector) return false; // already chosen this session
@@ -6042,6 +6055,31 @@
       '<div class="sector-stack">'+bands+'</div>'+
       manageLink+
     '</div>';
+  }
+  // The sector picker at the top of the main Dashboard: one card for the
+  // whole farm plus one per sector Farm Setup has turned on. Picking a
+  // sector focuses the menu on it and opens its main page (the same
+  // select-sector action the old full-screen chooser used); "Whole farm"
+  // clears the focus and stays here. Only shown when there are 2+ sectors.
+  function dashSectorsHTML(){
+    if(!currentUser) return '';
+    var sectors = availableSectors();
+    if(sectors.length < 2) return '';
+    function card(key, label, sub, icon, image, theme, action, current){
+      var style = '--sec-from:'+theme.from+';--sec-to:'+theme.to+';';
+      return '<button type="button" class="dash-sector'+(current?' current':'')+'" style="'+style+'" data-action="'+action+'"'+(current?' aria-current="true"':'')+'>'+
+        '<span class="dash-sector-media">'+(image ? '<img src="'+image+'" alt="" loading="lazy" decoding="async">' : '<span class="dash-sector-icon">'+icon+'</span>')+'</span>'+
+        '<span class="dash-sector-text"><span class="dash-sector-label">'+esc(label)+'</span><span class="dash-sector-sub">'+sub+'</span></span>'+
+        (current ? '<span class="dash-sector-badge">'+ICONS.check+'<span>Current</span></span>' : '<span class="dash-sector-go">'+ICONS.chevronRight+'</span>')+
+      '</button>';
+    }
+    var cards = card('all', 'Whole farm', 'Every sector in the menu', NAV_ICONS.dashboard, null, {from:'#1B4332', to:'#2D6A4F'}, 'sector-all', !ui.sector) +
+      sectors.map(function(s){ return card(s.key, s.label, s.sub, s.icon, s.image, s.theme, 'select-sector:'+s.key, ui.sector===s.key); }).join('');
+    var manage = isAdminLevel() ? '<button type="button" class="linklike" data-action="reopen-farm-setup">+ Add or change sectors</button>' : '';
+    return '<section class="card dash-sectors" id="dash-sectors" aria-labelledby="dash-sectors-title">'+
+      '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Choose what to work on — the menu then shows that sector\'s pages. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
+      '<div class="dash-sector-grid">'+cards+'</div>'+
+    '</section>';
   }
   function sectorSummaryText(){
     var s = availableSectors().find(function(x){ return x.key===ui.sector; });
@@ -7712,7 +7750,7 @@
     '</div>' : '')+
     (availableSectors().length>=2 ? '<div class="card"><div class="card-title"><h3>Sector</h3><span class="hint">Which one you\'re focused on this session</span></div>'+
       '<div class="hint" style="margin-bottom:10px">Currently: '+esc(sectorSummaryText())+'</div>'+
-      '<button class="btn" data-action="switch-sector">Switch sector</button>'+
+      '<button class="btn" data-action="switch-sector">'+ICONS.home+' Choose on the Dashboard</button>'+
     '</div>' : '')+
     '<div class="card"><div class="card-title"><h3>Trash</h3><span class="hint">'+trashCount+' item'+(trashCount===1?'':'s')+' — recoverable for 30 days</span></div>'+
       '<button class="btn" data-action="nav:trash">'+ICONS.trash+' Open Trash</button>'+
@@ -14020,7 +14058,13 @@
         goToSection(chosen.landing);
         break;
       }
-      case 'switch-sector': ui.sector = null; render(); break;
+      // Older links/buttons that said "Switch sector" now open the Dashboard's
+      // sector picker; "Whole farm" clears the focus and stays on the Dashboard.
+      case 'switch-sector':
+        goToSection('overview');
+        setTimeout(function(){ var el = document.getElementById('dash-sectors'); if(el && el.scrollIntoView) el.scrollIntoView({behavior:'smooth', block:'start'}); }, 60);
+        break;
+      case 'sector-all': ui.sector = null; if(ui.section!=='overview') goToSection('overview'); else render(); toast('Showing the whole farm.'); break;
       case 'reopen-farm-setup':
         if(!isAdminLevel()){ toast('Only the administrator can do this.'); break; }
         confirmModal(
