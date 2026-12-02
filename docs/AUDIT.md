@@ -1,0 +1,123 @@
+# Kenokip Farm — Platform audit
+
+Audit of the code on `main` at commit `4672161` (2 December 2026), done before
+the next round of work. It lists what works, what is missing, what needs
+improving and what should be left alone, ranked by risk. The **Progress**
+section at the end is updated as each phase finishes.
+
+## 1. Architecture at a glance
+
+| Part | What it is |
+| --- | --- |
+| Web app | Plain HTML/CSS/JavaScript, no build step. `app.js` (≈17,100 lines, 1.3 MB) holds every page; `styles.css` (≈1,900 lines). Installable PWA with an offline cache (`sw.js`). Hosted on Netlify. |
+| Data | Firebase Auth + Cloud Firestore. **All day-to-day farm records live in one document**, `farms/kenokip` (flock, eggs, feed, health, livestock, crops, customers, income, expenses, inventory, settings). Money ledger (`finance/kenokip`), payroll, payslips, jobs, applications, messages, notifications, sensors, audit log and backups each have their own collections. |
+| Backend | 32 Firebase Cloud Functions files, 136 endpoints (`functions/`): M-Pesa (Daraja), IntaSend payouts, roles and accounts, finance approvals, payroll, careers, contact, email (Gmail SMTP), push, sensors, backups, archives. |
+| Public site | `about.html` (founder and farm story), careers and contact inside the app for guests, `order.html` for installation orders. |
+
+## 2. What works well — keep it
+
+- **Server-side money handling.** The finance ledger, payroll, payslips and
+  M-Pesa can only be written by Cloud Functions; Firestore rules block direct
+  writes. Payouts need a PIN; finance figures need an authenticator code.
+- **Public endpoints are hardened.** Job applications, contact messages and
+  password reset have spam checks, rate limits per connection, size and type
+  limits on CV uploads, and password reset never reveals whether an email has
+  an account.
+- **Webhooks are verified** (M-Pesa callbacks check a shared secret; sensor
+  boxes use a per-device key).
+- **Audit log, backups and archives** exist: weekly gzip backups to storage,
+  manual backup, yearly archives, a farm-record size meter in Settings.
+- **Role-based pages** (`sectionAllowed`) with matching per-field write rules
+  for employees in `firestore.rules`.
+- **Payroll v2**: approvals, PDF payslips, payslip emails, self-service pay page.
+- **Careers & contact**: job posts, applications with CV, inbox, replies.
+- **Notifications centre** with read/unread, push alerts, announcements.
+- **Lazy-loaded heavy tools**: the PDF (jsPDF) and Excel (SheetJS) libraries
+  only download when someone exports.
+
+## 3. Problems found, by severity
+
+### Critical
+
+| # | Problem | Effect | Fix |
+| --- | --- | --- | --- |
+| C1 | **Saving overwrites the whole farm record** with the copy on that device (`scheduleSave` → `set(state)`). | Two people working at once, or a phone that was offline, can silently erase each other's entries (eggs, expenses, health records…). Separately, a farmhand's save is rejected outright when their copy is out of date in a section they may not change (e.g. health records the vet just edited) — the entry looks saved but never reaches the cloud. | Merge on save: compare with the last version received and apply only this device's changes, record by record, inside a transaction. Keep unsent changes across reloads and send them when back online. **Phase 2.** |
+| C2 | **Signed-in ≠ team member.** Several rules and endpoints only check "is signed in". If public sign-up is enabled in Firebase Auth (the default), anyone can create a login with the public API key. | Such a login could: change the farm `settings` (About text, currencies, farm setup); read the team list with emails; read team-wide messages; upload or delete record photos; send messages and push alerts to the whole team; and get the farm's official signature on a fake receipt (`signReceipt`). | Require a team role (`administrator`, `coadmin`, `employee`) in the rules and in every team endpoint. Also turn off self sign-up in the Firebase console (manual step). **Phase 2.** |
+
+### High
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| H1 | Every team member can read the whole farm document, including income, expenses and customer phone numbers, even when the app hides those pages from them. Rules cannot hide part of one document. | Move money and customer records out of `farms/kenokip` into documents only allowed roles can read. Needs a careful migration — **Phase 5.** |
+| H2 | The farm document is capped at 1 MB by Firestore and grows every day (eggs, feed, health, trash). Yearly archiving exists but is manual. | Warn early (size meter exists); long term, move daily logs into their own collections — **Phase 5/7.** |
+| H3 | Animal-type names typed by the administrator were shown without HTML escaping on the Livestock pages. | Escape them — **Phase 2.** |
+
+### Medium
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| M1 | Startup screen downloads a 278 KB, 512 px icon to show it at 96 px; several photos are 200–300 KB. | Smaller copies — **Phase 2/6.** |
+| M2 | `app.js` is one 1.3 MB file, so every page's code loads at start. | Splitting is a larger refactor; leave until a build step is wanted — **Phase 7 note.** |
+| M3 | `voiceCallback` (team calling) answers anyone who calls its URL and lists team call extensions in the reply. | Check Africa's Talking's caller/session fields — **later.** |
+
+## 4. Feature coverage against the target platform
+
+| Area | Status |
+| --- | --- |
+| Dashboard, sector picker, permissions-aware tiles | ✅ Exists |
+| Poultry: batches, eggs (graded), broken/consumed/sold eggs, brooding & hatching, feed planner | ✅ Exists |
+| Dairy cattle: per-animal register, breeding, calving, calf feeding, milk log, profiles | ✅ Exists |
+| Other species: herd batches, sales & losses, breeding log, production log | ✅ Exists (group level) |
+| **Individual animal profiles for goats, sheep, pigs, rabbits, horses** | ❌ Missing — only cattle have them |
+| Milk sales vs home consumption vs calves | ⚠️ Partial — milk log has quantity only |
+| Animal health (all species), reminders, status | ✅ Exists |
+| Inventory: medicines, vaccines, equipment, supplies, low stock, expiry | ✅ Exists |
+| Income, expenses, finance ledger, M-Pesa, bank payouts | ✅ Exists |
+| Payroll, PDF payslips, payslip email | ✅ Exists |
+| **Suppliers, purchases from suppliers, supplier payments** | ❌ Missing |
+| **Invoices / money customers owe (credit sales)** | ❌ Missing |
+| Customers directory with purchase history | ✅ Exists |
+| Team accounts, roles, configurable permissions, messages, audit log | ✅ Exists |
+| **Attendance, leave, assigned duties, performance** | ❌ Missing |
+| Sensors: devices, keys, readings, history, thresholds, alerts | ✅ Exists (shows "not connected" honestly) |
+| Careers & recruitment, contact inbox | ✅ Exists |
+| Reports with date ranges, PDF and Excel export | ✅ Exists |
+| Multiple farm locations | ❌ Not supported (one farm per deployment) |
+
+## 5. Do not change
+
+- Section keys, record ids and field names already stored in Firestore.
+- The Cloud-Function-only write path for finance, payroll and M-Pesa.
+- The public-endpoint protections (rate limits, spam checks).
+- The founder identity on the login and About pages.
+
+## 6. Needs your action (cannot be done from code)
+
+1. **Firebase console → Authentication → Settings → User actions:** turn off
+   **"Enable create (sign-up)"**, so only accounts the administrator creates
+   can sign in.
+2. **Deploy after each phase:** `firebase deploy --only firestore,storage,functions`.
+3. Email, M-Pesa, IntaSend and SMS secrets stay in Secret Manager — see `docs/setup/`.
+
+## 7. Progress
+
+| Phase | Status |
+| --- | --- |
+| 1. Audit | ✅ Done (this document) |
+| 2. Critical fixes | ✅ Done — see below. **Needs deploy:** `firebase deploy --only firestore,storage,functions` |
+| 3. Design system, dashboard, navigation | Largely done in the November redesign; polish pending |
+| 4. Livestock & daily operations (animal profiles for all species, milk sales/use) | Not started |
+| 5. Finance & business (suppliers, invoices, credit sales, H1 data split) | Not started |
+| 6. Sensors, analytics, reports, image optimisation | Not started |
+| 7. Testing, optimisation, documentation | Not started |
+
+### Phase 2 — what changed and how it was tested
+
+| Item | Change | Tested |
+| --- | --- | --- |
+| C1 | Saving now merges this device's changes into the latest cloud copy inside a transaction (record-by-record, field-by-field; running totals such as feed stock add both changes). Unsent edits survive going offline and closing the app, and are sent on reconnect. A save the database refuses is kept on the device with a clear message and no retry loop. | 10 merge unit tests; 12 end-to-end tests (two devices, offline phone, reopen after failed send, refused save) |
+| C2 | Firestore and Storage rules require a team role for the farm record, team list, messages and record photos. Every Cloud Function helper that checked "signed in" now requires a team role (first-admin setup excepted). | 18 rule tests in the official Firestore + Storage emulator |
+| H3 | Administrator-typed animal-type names are stripped of HTML characters. | Covered by the custom-species flow test |
+| M1 | Startup and sidebar logo use a 10 KB / 55 KB copy instead of the 278 KB original. | Visual check |
+
+Regression: the 18-step feature flow test and an error sweep over all 24 pages passed with no script errors.

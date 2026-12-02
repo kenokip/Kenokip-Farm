@@ -51,7 +51,7 @@ service cloud.firestore {
     // A real team account (created by the administrator) — not just anyone
     // who manages to make a Firebase login.
     function isTeam() {
-      return request.auth != null && request.auth.token.role in ['administrator', 'coadmin', 'employee'];
+      return request.auth != null && request.auth.token.get('role', '') in ['administrator', 'coadmin', 'employee'];
     }
     function isAdminLevel() {
       return request.auth != null && request.auth.token.role in ['administrator', 'coadmin'];
@@ -95,7 +95,9 @@ service cloud.firestore {
     // functions/platform.js on every save).
     match /farms/kenokip {
       allow read: if isTeam();
-      allow write: if request.auth != null && farmWriteAllowed();
+      // Team accounts only: a login with no team role (e.g. self-registered
+      // through Firebase Auth) must not be able to change even 'settings'.
+      allow write: if isTeam() && farmWriteAllowed();
     }
 
     // Finance — money. Only the administrator and Financial Staff can even
@@ -119,7 +121,7 @@ service cloud.firestore {
     // createStaffAccount / updateStaffAccount / deleteStaffAccount /
     // updateOwnProfile Cloud Functions may write here.
     match /users/{uid} {
-      allow read: if request.auth != null;
+      allow read: if isTeam();
       allow write: if false;
     }
 
@@ -137,7 +139,7 @@ service cloud.firestore {
     // Cloud Functions may write here — this is what stops anyone from
     // faking who a message is "from".
     match /messages/{id} {
-      allow read: if request.auth != null &&
+      allow read: if isTeam() &&
         (request.auth.token.role == 'administrator' ||
          request.auth.token.role == 'coadmin' ||
          resource.data.fromUid == request.auth.uid ||
@@ -147,7 +149,7 @@ service cloud.firestore {
       // or the administrator / co-administrator) may add THEIR OWN uid to its
       // readBy list — nothing else in the message can change, and nobody can
       // add or remove anyone else.
-      allow update: if request.auth != null &&
+      allow update: if isTeam() &&
         (request.auth.token.role == 'administrator' ||
          request.auth.token.role == 'coadmin' ||
          resource.data.fromUid == request.auth.uid ||

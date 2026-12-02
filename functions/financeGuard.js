@@ -37,8 +37,15 @@ const MAX_FAILS = 3;
 // around in Firestore is never a real replay risk.
 const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 
+// Signed in AND part of the farm team. A login that exists in Firebase
+// Auth but was never given a team role (e.g. a self-registered account)
+// is refused here, not just later.
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const role = request.auth.token && request.auth.token.role;
+  if (role !== 'administrator' && role !== 'coadmin' && role !== 'employee') {
+    throw new HttpsError('permission-denied', 'This account is not part of the farm team. Ask the administrator to add you.');
+  }
   return request.auth;
 }
 function canUseAuthApp(auth) {

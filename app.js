@@ -128,7 +128,7 @@
     logo: 'brand/kenokip-farm-logo.webp', logoPng: 'brand/kenokip-farm-logo.png',
     logoSm: 'brand/kenokip-farm-logo-420.webp', logoSmPng: 'brand/kenokip-farm-logo-420.png',
     logoRatio: 698/900,
-    icon: 'brand/kenokip-app-icon.png', icon192: 'brand/pwa-192x192.png'
+    icon: 'brand/kenokip-app-icon-192.png', icon192: 'brand/pwa-192x192.png'
   };
   // <picture> for the emblem: WebP with a PNG fallback, never stretched.
   function brandLogoHtml(cls, opts){
@@ -3887,8 +3887,11 @@
   function syncCustomSpecies(settings){
     LIVESTOCK_SPECIES.length = BUILTIN_SPECIES_COUNT;
     ((settings && settings.customSpecies) || []).forEach(function(c){
-      if(!c || !c.key || !c.label || livestockSpecies(c.key)) return;
-      LIVESTOCK_SPECIES.push({ key:c.key, label:c.label, singular:c.singular||'animal', plural:c.plural||'animals', icon:EXTRA_PICS.custom, custom:true,
+      if(!c || !c.key || !/^[a-z0-9_]+$/.test(String(c.key)) || !c.label || livestockSpecies(c.key)) return;
+      // Names typed by the administrator are shown in many places that
+      // build HTML directly, so strip characters that could inject markup.
+      function plainName(v, d){ var t = String(v||'').replace(/[<>"'&`]/g, '').trim().slice(0, 40); return t || d; }
+      LIVESTOCK_SPECIES.push({ key:c.key, label:plainName(c.label, 'Other animals'), singular:plainName(c.singular, 'animal'), plural:plainName(c.plural, 'animals'), icon:EXTRA_PICS.custom, custom:true,
         hasJournal:!!c.journalLabel, journalLabel:c.journalLabel||'', journalUnit:c.journalUnit||'',
         gestationDays: c.gestationDays ? Number(c.gestationDays) : null,
         incomeCategory:'Other', expenseCategory:'Livestock Purchase' });
@@ -13526,6 +13529,145 @@
     }catch(e){}
   }
   function persistLocalFallback(){ try{ localStorage.setItem('coop-ledger-state', JSON.stringify(state)); }catch(e){ toast('Could not save — your browser storage may be full or blocked.'); } }
+  // ---- Safe saving: merge instead of overwrite -------------------------
+  // The farm record is one shared document. Saving used to send this
+  // device's whole copy, so whoever saved last silently erased what others
+  // had added in the meantime (or while a phone was offline), and an
+  // employee's save was rejected whenever their copy was out of date in a
+  // section they aren't allowed to change.
+  //
+  // Now each save works out what THIS device changed since the version it
+  // last received from the cloud (`syncBase`), and applies only those
+  // changes to the latest cloud version inside a transaction — record by
+  // record for lists of records (matched by id), field by field for
+  // settings. Edits made while offline are kept (with their base) in this
+  // browser and sent when the connection returns, even after a reload.
+  var syncBase = null, syncPending = false, syncInFlight = false, syncAgain = false, syncRetryTimer = null, syncBlocked = false;
+  // Running totals that several people may change at once: both changes
+  // are kept (server value + this device's difference) instead of one
+  // replacing the other.
+  var SYNC_COUNTER_KEYS = { onHandKg:1, quantity:1 };
+  var SYNC_STORE_BASE = 'coop-ledger-sync-base', SYNC_STORE_PENDING = 'coop-ledger-sync-pending';
+  function syncStable(v){
+    if(Array.isArray(v)) return '['+v.map(syncStable).join(',')+']';
+    if(v && typeof v==='object'){ return '{'+Object.keys(v).filter(function(k){ return v[k]!==undefined; }).sort().map(function(k){ return JSON.stringify(k)+':'+syncStable(v[k]); }).join(',')+'}'; }
+    return JSON.stringify(v===undefined ? null : v);
+  }
+  function syncEq(a, b){ if(a===b) return true; if(a===undefined || b===undefined) return false; return syncStable(a)===syncStable(b); }
+  function syncIsPlain(o){ return !!o && typeof o==='object' && !Array.isArray(o); }
+  function syncIsIdList(a){ return Array.isArray(a) && a.every(function(x){ return syncIsPlain(x) && typeof x.id==='string' && x.id; }); }
+  function syncIsPrimList(a){ return Array.isArray(a) && a.every(function(x){ return x===null || typeof x!=='object'; }); }
+  function syncMergeIdLists(b, l, s){
+    function index(arr){ var m = {}; (arr||[]).forEach(function(x){ m[x.id] = x; }); return m; }
+    var B = index(b), L = index(l), S = index(s), out = [], seen = {};
+    (s||[]).forEach(function(sr){
+      var id = sr.id; seen[id] = 1;
+      if(L[id]){ var m = syncMerge3(B[id], L[id], sr, null); if(m!==undefined) out.push(m); }
+      else if(B[id]){ if(!syncEq(sr, B[id])) out.push(sr); }   // deleted here: drop it, unless someone else changed it since
+      else out.push(sr);                                        // added elsewhere
+    });
+    (l||[]).forEach(function(lr){
+      if(seen[lr.id]) return;
+      if(B[lr.id]){ if(!syncEq(lr, B[lr.id])) out.push(lr); }   // deleted elsewhere: keep only if edited here since
+      else out.push(lr);                                        // added on this device
+    });
+    return out;
+  }
+  function syncMergePrimLists(b, l, s){
+    b = b||[]; var out = s.filter(function(x){ return !(b.indexOf(x)!==-1 && l.indexOf(x)===-1); });
+    l.forEach(function(x){ if(out.indexOf(x)===-1 && b.indexOf(x)===-1) out.push(x); });
+    return out;
+  }
+  // b = version this device started from, l = this device, s = cloud now.
+  function syncMerge3(b, l, s, key){
+    if(syncEq(l, b)) return s;          // unchanged here → take the cloud's
+    if(syncEq(s, b) || syncEq(l, s)) return l;
+    if(Array.isArray(l) && Array.isArray(s) && (b===undefined || Array.isArray(b))){
+      if(syncIsIdList(l) && syncIsIdList(s) && (b===undefined || syncIsIdList(b))) return syncMergeIdLists(b, l, s);
+      if(syncIsPrimList(l) && syncIsPrimList(s) && (b===undefined || syncIsPrimList(b))) return syncMergePrimLists(b, l, s);
+      return l;
+    }
+    if(syncIsPlain(l) && syncIsPlain(s) && (b===undefined || syncIsPlain(b))){
+      var out = {}, keys = Object.keys(s).concat(Object.keys(l).filter(function(k){ return !(k in s); }));
+      keys.forEach(function(k){ var v = syncMerge3(b ? b[k] : undefined, l[k], s[k], k); if(v!==undefined) out[k] = v; });
+      return out;
+    }
+    if(key && SYNC_COUNTER_KEYS[key] && typeof l==='number' && typeof s==='number' && typeof b==='number') return Math.round((s + (l - b))*1000)/1000;
+    return l;                            // both changed the same value: this device's edit wins
+  }
+  function syncSaveLocalMeta(){
+    try{
+      if(syncPending && syncBase){ localStorage.setItem(SYNC_STORE_BASE, JSON.stringify(syncBase)); localStorage.setItem(SYNC_STORE_PENDING, '1'); }
+      else { localStorage.removeItem(SYNC_STORE_BASE); localStorage.removeItem(SYNC_STORE_PENDING); }
+    }catch(e){}
+  }
+  function syncLoadLocalMeta(){
+    try{
+      if(localStorage.getItem(SYNC_STORE_PENDING)!=='1') return null;
+      var b = localStorage.getItem(SYNC_STORE_BASE);
+      return b ? JSON.parse(b) : null;
+    }catch(e){ return null; }
+  }
+  function syncScheduleRetry(ms){
+    if(syncRetryTimer) return;
+    syncRetryTimer = setTimeout(function(){ syncRetryTimer = null; flushSync(); }, ms||15000);
+  }
+  function flushSync(){
+    if(syncInFlight){ syncAgain = true; return; }
+    if(!syncPending || !syncBase || !db || farmSource!=='private' || !farmPrivateLoaded) return;
+    if(typeof navigator!=='undefined' && navigator.onLine===false){ setSyncStatus('offline'); return; }
+    syncInFlight = true; syncAgain = false;
+    setSyncStatus('saving');
+    var ref = db.collection(FARM_COLLECTION).doc(FARM_DOC);
+    var sentLocal = JSON.parse(JSON.stringify(state)), sentBase = syncBase;
+    db.runTransaction(function(t){
+      return t.get(ref).then(function(doc){
+        var server = doc.exists ? migrateState(doc.data()) : null;
+        var merged = server ? syncMerge3(sentBase, sentLocal, server, null) : sentLocal;
+        merged = JSON.parse(JSON.stringify(merged));
+        t.set(ref, merged);
+        return merged;
+      });
+    }).then(function(merged){
+      syncInFlight = false; syncBlocked = false;
+      syncBase = JSON.parse(JSON.stringify(merged));
+      // Keep anything typed while the save was on its way.
+      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(sentLocal, state, merged, null))));
+      syncPending = !syncEq(state, merged);
+      syncSaveLocalMeta();
+      persistLocalFallback();
+      render();
+      setSyncStatus('synced');
+      if(syncPending || syncAgain) flushSync();
+    }).catch(function(err){
+      syncInFlight = false;
+      var code = err && err.code;
+      if(code==='permission-denied'){
+        // The cloud refused this change for this account. Keep it on this
+        // device, say so plainly, and don't retry in a loop.
+        syncBlocked = true;
+        setSyncStatus('err');
+        toast('Not saved to the cloud — your account isn\'t allowed to change part of this. It is kept on this device; ask the administrator.');
+        return;
+      }
+      setSyncStatus(navigator.onLine===false || code==='unavailable' ? 'offline' : 'err');
+      syncScheduleRetry(code==='aborted' ? 1500 : 15000);
+    });
+  }
+  // A new cloud version arrived: rebase any unsent local changes onto it.
+  function syncReceive(server){
+    if(syncPending && syncBase){
+      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(syncBase, state, server, null))));
+      syncBase = JSON.parse(JSON.stringify(server));
+      syncSaveLocalMeta();
+      if(!syncInFlight) flushSync();
+    } else {
+      state = server;
+      syncBase = JSON.parse(JSON.stringify(server));
+    }
+  }
+  if(typeof window!=='undefined') window.addEventListener('online', function(){ syncBlocked = false; flushSync(); });
+
   // ---- Which copy of the farm record this device follows ----------------
   // 'private' = farms/<id>, the full record (team accounts only, see
   // firestore.rules). 'public' = farmsPublic/<id>, the copy for Guest mode
@@ -13543,14 +13685,26 @@
     var ref = db.collection(isPrivate ? FARM_COLLECTION : 'farmsPublic').doc(FARM_DOC);
     farmUnsub = ref.onSnapshot(function(snap){
       if(snap.exists){
-        state = migrateState(snap.data());
-        if(source==='private'){ farmPrivateLoaded = true; persistLocalFallback(); }
+        if(source==='private'){
+          var incoming = migrateState(snap.data());
+          // Unsent edits left over from an earlier visit (offline, or the
+          // tab was closed mid-save): resume them against this version.
+          if(!farmPrivateLoaded && !syncPending){
+            var savedBase = syncLoadLocalMeta();
+            if(savedBase){ syncBase = migrateState(savedBase); syncPending = true; }
+          }
+          syncReceive(incoming);
+          farmPrivateLoaded = true; persistLocalFallback();
+          if(syncPending && !syncInFlight) flushSync();
+        } else {
+          state = migrateState(snap.data());
+        }
         render();
-        setSyncStatus(snap.metadata.fromCache ? 'offline' : 'synced');
+        setSyncStatus(syncPending ? (syncBlocked ? 'err' : 'saving') : (snap.metadata.fromCache ? 'offline' : 'synced'));
       } else if(source==='private'){
         // Nobody has saved the shared farm record yet — seed it with what
         // this device has (administrator only).
-        if(isAdminLevel()){ farmPrivateLoaded = true; db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){}); }
+        if(isAdminLevel()){ farmPrivateLoaded = true; syncBase = JSON.parse(JSON.stringify(state)); db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){}); }
       } else if(source==='public'){
         // The public copy hasn't been built yet (functions not deployed, or
         // nothing saved since). Fall back to the old public record while
@@ -13572,14 +13726,11 @@
       if(currentUser) toast('Still loading the farm records — try that again in a moment.');
       return;
     }
-    setSyncStatus('saving');
-    db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){
-      // Firestore already queued this write locally and will retry once
-      // back online — the onSnapshot listener below reflects that as
-      // 'offline'. A genuine failure (e.g. rules reject it) falls back
-      // to noting it's only saved on this device for now.
-      setSyncStatus('err');
-    });
+    // Merge this device's changes into the latest cloud version (see
+    // "Safe saving" above) rather than overwriting it.
+    syncPending = true; syncBlocked = false;
+    syncSaveLocalMeta();
+    flushSync();
   }
   function initArtifact(){
     standaloneMode = true;
@@ -17091,6 +17242,7 @@
       });
 
       navigator.serviceWorker.register('sw.js').then(function(reg){
+        if(!reg) return;
         // A phone left open for days shouldn't have to wait for the
         // browser's own (much lazier) background update schedule — nudge it
         // to check whenever the tab is looked at again or comes back online.
