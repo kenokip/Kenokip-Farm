@@ -1,0 +1,15 @@
+{
+  "name": "kenokip-farm-tests",
+  "private": true,
+  "description": "Automated checks for Kenokip Farm: merge unit tests, end-to-end tests of the app, and security-rule tests in the Firebase emulator.",
+  "scripts": {
+    "test": "node run-all.js",
+    "test:all": "node run-all.js --rules"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0",
+    "firebase-tools": "^15.0.0",
+    "playwright": "^1.48.0"
+  }
+}

@@ -7,6 +7,14 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 > (for example "see SETUP-B2C.md"). Every guide keeps its original name,
 > so you can find it in the lists below.
 
+## Start here
+
+| Guide | What it covers |
+| --- | --- |
+| [OPERATIONS.md](OPERATIONS.md) | Putting updates live, who can do what, how data is protected, backups and recovery, what to do when something goes wrong |
+| [AUDIT.md](AUDIT.md) | The December 2026 platform review: problems found, what was changed in each phase, how it was tested, what is still open |
+| [../tests/README.md](../tests/README.md) | Running the automated checks before a change goes live |
+
 ## Getting set up
 
 | Guide | What it covers |

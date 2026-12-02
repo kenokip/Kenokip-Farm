@@ -1,0 +1,31 @@
+// Usage: node shoot.js <outdir> <width> <height> [section ...]
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path');
+const H = __dirname;
+(async () => {
+  try{ fs.mkdirSync(path.join(__dirname,'out'), {recursive:true}); }catch(e){}
+  const [outDir, w, h, ...sections] = process.argv.slice(2);
+  fs.mkdirSync(outDir, {recursive:true});
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport:{width:+w, height:+h}, deviceScaleFactor:1, serviceWorkers:'block' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push('pageerror: '+e.message));
+  page.on('console', m => { if(m.type()==='error') errors.push('console: '+m.text()); });
+  const fake = fs.readFileSync(path.join(H,'seed.js'),'utf8') + '\n' + fs.readFileSync(path.join(H,'fake-firebase.js'),'utf8');
+  await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? fake : '/* stub */' }));
+  await page.addInitScript(() => { try{ localStorage.clear(); }catch(e){} });
+  await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html');
+  await page.waitForTimeout(800);
+  // Pick a sector if the chooser is showing
+  const band = await page.$('[data-action^="select-sector:poultry"]');
+  if(band){ await band.click(); await page.waitForTimeout(300); }
+  for(const s of (sections.length?sections:['overview'])){
+    await page.evaluate(sec => { const b = document.querySelector('[data-action="nav:'+sec+'"]'); if(b) b.click(); else window.__navMissing = sec; }, s);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(outDir, s+'-'+w+'.png'), fullPage:true });
+  }
+  fs.writeFileSync(path.join(outDir,'errors-'+w+'.txt'), errors.join('\n'));
+  console.log('errors:', errors.length ? errors.join('\n') : 'none');
+  await browser.close();
+})();

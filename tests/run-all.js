@@ -1,0 +1,43 @@
+// Runs every automated check: the merge unit tests, then each end-to-end
+// test against the real app (served from this folder's parent) with a
+// stand-in for Firebase, then — if `--rules` is given — the security-rule
+// and backend tests in the Firebase emulator.
+//
+//   cd tests && npm install && npx playwright install chromium
+//   (cd ../functions && npm install)        # needed for --rules
+//   node run-all.js            # unit + end-to-end
+//   node run-all.js --rules    # also rules & backend (needs Java)
+const fs = require('fs'), path = require('path');
+const { spawn, spawnSync } = require('child_process');
+
+const PORT = 8765;
+function run(label, cmd, args, cwd){
+  const r = spawnSync(cmd, args, { cwd, encoding:'utf8', env:Object.assign({}, process.env, {APP_URL:'http://127.0.0.1:'+PORT}), timeout:15*60*1000 });
+  const out = (r.stdout||'') + (r.stderr||'');
+  const passed = (out.match(/^PASS /gm)||[]).length, failed = (out.match(/^FAIL /gm)||[]).length;
+  const jsErr = /JS ERRORS|^ERRORS |^OVERFLOW /m.test(out);
+  const ok = r.status===0 && !failed && !jsErr;
+  console.log((ok?'✔':'✘')+' '+label+' — '+passed+' passed'+(failed?', '+failed+' FAILED':'')+(jsErr?', problems reported':''));
+  if(!ok) console.log(out.split('\n').filter(function(l){ return /^FAIL|ERROR|OVERFLOW|Error/.test(l); }).slice(0,15).map(function(l){ return '    '+l; }).join('\n'));
+  return ok;
+}
+
+// The app is served by its own process: the tests below run one at a time
+// and wait for each other, which would block a server in this process.
+const server = spawn(process.execPath, [path.join(__dirname,'serve.js'), String(PORT)], { stdio:'ignore' });
+spawnSync(process.execPath, ['-e', 'setTimeout(function(){}, 800)']);
+let allOk = true;
+allOk = run('Merge (unit)', process.execPath, ['unit/merge.test.js'], __dirname) && allOk;
+['saving','saving-reopen','features','animals','money-move','business','employees','reports','devices'].forEach(function(n){
+  allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
+});
+server.kill();
+if(process.argv.indexOf('--rules')!==-1){
+  // The emulator only reads rule files inside its own folder.
+  ['firestore.rules','storage.rules'].forEach(function(f){ fs.copyFileSync(path.join(__dirname,'..',f), path.join(__dirname,'rules',f)); });
+  const npx = process.platform==='win32' ? 'npx.cmd' : 'npx';
+  allOk = run('Security rules + backend (emulator)', npx, ['firebase','emulators:exec','--only','firestore,storage','--project','demo-kenokip',
+    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node hrtrig.test.mjs'], path.join(__dirname,'rules')) && allOk;
+}
+console.log(allOk ? '\nAll checks passed.' : '\nSome checks failed — see above.');
+process.exit(allOk ? 0 : 1);

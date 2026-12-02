@@ -105,11 +105,11 @@ section at the end is updated as each phase finishes.
 | --- | --- |
 | 1. Audit | ✅ Done (this document) |
 | 2. Critical fixes | ✅ Done — see below. **Needs deploy:** `firebase deploy --only firestore,storage,functions` |
-| 3. Design system, dashboard, navigation | Largely done in the November redesign; polish pending |
+| 3. Design system, dashboard, navigation | ✅ Done in the November redesign; new pages in phases 4–6 use the same components |
 | 4. Livestock & daily operations | ✅ Done — see below |
 | 5. Finance & business | ✅ Done — see below. **Needs deploy, then the owner presses “Move money records now”** |
 | 6. Sensors, analytics, reports, image optimisation | ✅ Done — see below |
-| 7. Testing, optimisation, documentation | Not started |
+| 7. Testing, optimisation, documentation | ✅ Done — see below |
 
 ### Phase 2 — what changed and how it was tested
 
@@ -173,3 +173,28 @@ Not done: configurable permissions for these features (they follow fixed roles: 
 | Fix | Laying rate counted every day of an unfinished month (e.g. 4% instead of ~60% on the 2nd); it now counts only days that have passed. |
 
 Tests: 10 checks of the reports (content, Excel workbook opened and read back, single-report download); all earlier suites re-run with no failures.
+
+### Phase 7 — final testing and documentation
+
+| Item | Result |
+| --- | --- |
+| Device sweep | Every page and every tab, at phone (390 px), tablet (768 px) and laptop (1280 px) width, as owner (29 pages) and as farmhand (20 pages): 420 views, no script errors, nothing wider than the screen. |
+| Permissions check | A farmhand can open exactly: dashboard, poultry, sensors, breeding, production, feed, inventory, own pay, team directory, attendance, duties, leave, performance, messages, about, careers, contact, settings, trash — no money, payroll, reports, customers, suppliers or team management. |
+| Test suite in the project | `tests/` — about 200 checks (10 unit, 111 end-to-end, 79 rules/backend in the Firebase emulator), run with `npm test` / `npm run test:all`. All pass. |
+| Documentation | [OPERATIONS.md](OPERATIONS.md) (going live, roles, data protection, recovery, outside setup), updated README and docs index, [tests/README.md](../tests/README.md). |
+
+## 8. Still open
+
+Honest list of what this work did **not** cover or could not verify:
+
+| Item | Why / next step |
+| --- | --- |
+| **Not yet tested against the live Firebase project** | All tests ran against a stand-in and the official emulator with made-up data. After deploying, click through the main flows once with real data. |
+| **Emails, SMS and phone alerts** | Sending code exists and reports Gmail's real answer, but delivery could not be tested from here (needs the real secrets). Use *Send me a test email* on the Team page. |
+| Customer names and phone numbers | Still in the shared farm record (visible to the team), because supervisors and farmhands record sales to customers by name. Moving them needs a different sales flow. |
+| H2 — farm record size | Moving money out helps; daily logs (eggs, feed, health) still grow inside one record. Archive finished years; long term, move daily logs to their own collections. |
+| M2 — one 1.3 MB `app.js` | Works, but every page's code loads at start. Splitting it needs a build step. |
+| M3 — team calling callback | Answers any caller to its URL; check Africa's Talking's request details before relying on calling. |
+| Employee features | Who manages attendance/leave/duties follows fixed roles (not configurable in Settings); payroll does not yet use attendance or unpaid leave. |
+| Multiple farm locations | Not supported — one farm per deployment ([HOW-TO-DEPLOY-FOR-A-NEW-FARM.md](guides/HOW-TO-DEPLOY-FOR-A-NEW-FARM.md)). |
+| Public sign-up | Turn off in the Firebase console (manual step, see OPERATIONS.md). |
