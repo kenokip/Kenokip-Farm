@@ -1900,3 +1900,14 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
   .dash-sectors .card-title{ flex-direction:column; gap:6px; }
   .dash-sectors .card-title .linklike{ align-self:flex-start; }
 }
+
+/* ---- Welcome introduction settings (see introSettingsCardHTML) ---- */
+.intro-opts{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; }
+.intro-opt{ display:flex; flex-direction:column; gap:3px; text-align:left; padding:12px 14px; border-radius:12px; border:1px solid var(--border-soft); background:var(--surface-2); color:var(--ink); font:inherit; cursor:pointer; transition:border-color .15s ease, background .15s ease; }
+.intro-opt strong{ font-size:14px; }
+.intro-opt span{ font-size:12px; color:var(--ink-3); line-height:1.35; }
+.intro-opt:hover{ border-color:color-mix(in srgb, #40916C 50%, transparent); }
+.intro-opt.on{ border:2px solid #40916C; padding:11px 13px; background:color-mix(in srgb, #40916C 12%, var(--surface)); }
+@media (max-width:640px){ .intro-opts{ grid-template-columns:1fr; } }
+.auth-gate .auth-intro-link{ margin:12px 0 0; text-align:center; }
+.auth-gate .auth-intro-link .linklike{ font-size:13px; color:#40916C; font-weight:600; }

@@ -8899,6 +8899,7 @@
       '</div>'+
       '<p class="hint" style="margin-top:10px">Restoring replaces everything currently in the app with the contents of the backup file.</p>'+
     '</div>')+
+    introSettingsCardHTML()+
     '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
       '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
       '<p class="hint" style="margin-top:8px">When a new version is published, you\'ll see an "Update available" notice with a Refresh button the next time you open the app — refreshing always gets you the latest build.</p>'+
@@ -8914,6 +8915,7 @@
         '<button class="btn '+(lang==='sw'?'primary':'')+'" data-action="set-language:sw">Kiswahili</button>'+
       '</div>'+
     '</div>'+
+    introSettingsCardHTML()+
     '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
       '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
     '</div>';
@@ -9329,12 +9331,63 @@
   }
   var authGateError = '';
   var authGateNotice = '';
+  // ---- Welcome introduction (js/welcome-intro.js) -----------------------
+  // A short cinematic farm video with the brand, shown before the sign-in
+  // screen. It only ever appears once we know nobody is signed in (so it
+  // never gets in the way of a team member's session), and it is loaded
+  // on demand, so it costs nothing when it doesn't play. Per-device choice
+  // (Settings → Welcome introduction): 'first' (default — first visit on
+  // this device only), 'always', or 'off'. Replay is always available.
+  var introAuthKnown = false, introChecked = false;
+  function introMode(){ var m = null; try{ m = localStorage.getItem('kf-intro-mode'); }catch(e){} return (m==='always' || m==='off') ? m : 'first'; }
+  function introSeen(){ try{ return localStorage.getItem('kf-intro-seen')==='1'; }catch(e){ return true; } }
+  function introWantedNow(){
+    var m = introMode();
+    if(m==='off') return false;
+    if(resetCode || pendingGoSection) return false; // password-reset links and shared Careers/Contact links go straight there
+    try{ if(/[?&](shortcut|go|mode|oobCode)=/.test(location.search)) return false; }catch(e){}
+    return m==='always' || !introSeen();
+  }
+  function loadIntro(cb){
+    if(window.KenokipIntro){ cb(); return; }
+    var s = document.createElement('script');
+    s.src = 'js/welcome-intro.js?v='+encodeURIComponent(APP_VERSION);
+    s.onload = function(){ if(window.KenokipIntro) cb(); };
+    s.onerror = function(){ /* no intro — the sign-in screen is already there */ };
+    document.head.appendChild(s);
+  }
+  function playIntro(manual){
+    loadIntro(function(){
+      window.KenokipIntro.play({ manual: !!manual, onClose: function(){
+        var first = document.querySelector('#auth-gate:not([hidden]) button, #auth-gate:not([hidden]) input');
+        if(first) try{ first.focus({preventScroll:true}); }catch(e){}
+      }});
+    });
+  }
+  function introSettingsCardHTML(){
+    var m = introMode();
+    function opt(val, label, sub){
+      return '<button type="button" class="intro-opt'+(m===val?' on':'')+'" data-action="intro-mode:'+val+'" aria-pressed="'+(m===val)+'"><strong>'+label+'</strong><span>'+sub+'</span></button>';
+    }
+    return '<div class="card"><div class="card-title"><h3>Welcome introduction</h3><span class="hint">The short farm video before the sign-in screen, on this device</span></div>'+
+      '<div class="intro-opts">'+
+        opt('first', 'First visit only', 'Recommended — plays once, then goes straight to sign in')+
+        opt('always', 'Every time', 'Plays whenever the sign-in screen opens')+
+        opt('off', 'Off', 'Never plays by itself')+
+      '</div>'+
+      '<button class="btn" data-action="intro-replay" style="margin-top:12px">▶ Play the introduction</button>'+
+    '</div>';
+  }
   function updateAuthGate(){
     var gate = document.getElementById('auth-gate');
     if(!gate) return;
     if(currentUser || guestMode){ gate.hidden = true; gate.innerHTML = ''; return; }
     gate.hidden = false;
     gate.innerHTML = authGateHtml();
+    if(introAuthKnown && !introChecked){
+      introChecked = true;
+      if(introWantedNow()) playIntro(false);
+    }
   }
   // Split sign-in screen: a real farm photo (with the owner's own portrait
   // and a short line about the farm, styled like a testimonial) on one side,
@@ -9410,7 +9463,8 @@
         '<p class="auth-guest-note">'+lineIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')+'Guests can read about the farm, see open jobs and contact us. Farm records are for the team only.</p>'+
         '<p class="auth-public-link"><a href="about.html">About Kenokip Farm — founded by Enock Kiplangat Kemoi</a></p>'+
         '<div class="auth-divider"></div>'+
-        '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>';
+        '<div class="auth-public-links"><button class="linklike" data-action="auth-gate-public:careers">'+NAV_ICONS.careers+'Jobs at the farm</button><button class="linklike" data-action="auth-gate-public:contact">'+NAV_ICONS.contact+'Contact us</button></div>'+
+        '<p class="auth-intro-link"><button class="linklike" data-action="intro-replay">▶ Watch the welcome introduction</button></p>';
     }
     var fp = farmProfile || {};
     return '<div class="auth-split">'+authGatePhotoPanelHtml()+
@@ -15025,6 +15079,7 @@
       // sign-in needs Firebase Auth, so only Guest (view-only) access works
       // until connectivity returns.
       localMode = true;
+      introAuthKnown = true;
       setSyncStatus('local');
       updateAuthGate();
       return;
@@ -15083,6 +15138,7 @@
         firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(function(){}).then(function(){
           checkResetCode();
           firebase.auth().onAuthStateChanged(function(user){
+            introAuthKnown = true;
             stopIdleTimer();
             // A password-reset link was opened on a device that is still
             // signed in — sign out first so the reset screen shows.
@@ -15142,6 +15198,7 @@
       }
     }catch(e){
       localMode = true;
+      introAuthKnown = true;
       setSyncStatus('local');
       updateAuthGate();
     }
@@ -15192,6 +15249,11 @@
     if(/^(delete-|restore-|empty-trash|cattle-calf-weaned)/.test(verb)) markActivity(verb, a1 ? 'record '+a1 : '');
     switch(verb){
       case 'nav': closeNavDrawer(); goToSection(a1); break;
+      case 'intro-replay': closeNavDrawer(); playIntro(true); break;
+      case 'intro-mode':
+        try{ localStorage.setItem('kf-intro-mode', (a1==='always'||a1==='off') ? a1 : 'first'); }catch(e){}
+        render(); toast(a1==='off' ? 'Welcome introduction turned off on this device.' : (a1==='always' ? 'The introduction will play every time the sign-in screen opens.' : 'The introduction will play on first visits only.'));
+        break;
       case 'open-nav-drawer': openNavDrawer(); break;
       case 'close-nav-drawer': closeNavDrawer(); break;
       case 'kem-ai-open': closeNavDrawer(); kemAiOpenPanel(); break;
