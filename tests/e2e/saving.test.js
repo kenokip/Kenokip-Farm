@@ -6,6 +6,8 @@ const fs = require('fs'), path = require('path');
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport:{width:1280, height:800}, serviceWorkers:'block' });
   const page = await ctx.newPage();
+  // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
+  await ctx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const fake = fs.readFileSync(path.join(__dirname,'seed.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'fake-firebase.js'),'utf8');

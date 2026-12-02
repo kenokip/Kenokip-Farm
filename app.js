@@ -9364,6 +9364,23 @@
       }});
     });
   }
+  // Short films played when a sector is picked on the Dashboard (media in
+  // videos/intro/sector-*.mp4/.webm). Per-device on/off in Settings.
+  var SECTOR_FILMS = { 'poultry':'poultry', 'livestock-cattle':'cattle' };
+  function sectorFilmsOn(){
+    var v = null; try{ v = localStorage.getItem('kf-sector-films'); }catch(e){}
+    if(v==='off') return false;
+    try{ if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false; }catch(e){}
+    try{ if(navigator.connection && navigator.connection.saveData) return false; }catch(e){}
+    return true;
+  }
+  function playSectorVideo(film, sector, then){
+    var started = false, fallback = setTimeout(function(){ if(!started){ started = true; then(); } }, 4000);
+    loadIntro(function(){
+      if(started) return; started = true; clearTimeout(fallback);
+      window.KenokipIntro.playSector({ key:film, label:sector.label.replace(/&amp;/g,'&'), sub:String(sector.sub||'').replace(/&amp;/g,'&').replace(/<[^>]*>/g,''), done:then });
+    });
+  }
   function introSettingsCardHTML(){
     var m = introMode();
     function opt(val, label, sub){
@@ -9376,6 +9393,8 @@
         opt('off', 'Off', 'Never plays by itself')+
       '</div>'+
       '<button class="btn" data-action="intro-replay" style="margin-top:12px">▶ Play the introduction</button>'+
+      (currentUser ? '<div class="intro-films"><div><strong>Sector films</strong><span>A short film when you pick Poultry or Dairy Cattle on the Dashboard</span></div>'+
+        '<button type="button" class="btn'+(sectorFilmsOn()?' primary':'')+'" data-action="sector-films:'+(sectorFilmsOn()?'off':'on')+'" aria-pressed="'+sectorFilmsOn()+'">'+(sectorFilmsOn()?'On':'Off')+'</button></div>' : '')+
     '</div>';
   }
   function updateAuthGate(){
@@ -15250,6 +15269,10 @@
     switch(verb){
       case 'nav': closeNavDrawer(); goToSection(a1); break;
       case 'intro-replay': closeNavDrawer(); playIntro(true); break;
+      case 'sector-films':
+        try{ localStorage.setItem('kf-sector-films', a1==='off' ? 'off' : 'on'); }catch(e){}
+        render(); toast(a1==='off' ? 'Sector films turned off on this device.' : 'Sector films turned on.');
+        break;
       case 'intro-mode':
         try{ localStorage.setItem('kf-intro-mode', (a1==='always'||a1==='off') ? a1 : 'first'); }catch(e){}
         render(); toast(a1==='off' ? 'Welcome introduction turned off on this device.' : (a1==='always' ? 'The introduction will play every time the sign-in screen opens.' : 'The introduction will play on first visits only.'));
@@ -15563,10 +15586,18 @@
       case 'select-sector': {
         var chosen = availableSectors().find(function(s){ return s.key===a1; });
         if(!chosen){ render(); break; }
-        ui.sector = chosen.key;
-        if(chosen.species) setView('livestock', chosen.species==='cattle' ? 'cattle-register' : chosen.species+'-herd');
-        if(ui.section!=='overview') goToSection('overview'); else render();
-        toast(chosen.label.replace(/&amp;/g,'&')+' selected — the menu now shows its pages.');
+        var openChosen = function(){
+          ui.sector = chosen.key;
+          if(chosen.species) setView('livestock', chosen.species==='cattle' ? 'cattle-register' : chosen.species+'-herd');
+          if(ui.section!=='overview') goToSection('overview'); else render();
+          toast(chosen.label.replace(/&amp;/g,'&')+' selected — the menu now shows its pages.');
+        };
+        // Poultry and Dairy Cattle open with a short film first (see
+        // playSectorVideo); every other sector, or with the films off,
+        // opens straight away.
+        var film = SECTOR_FILMS[chosen.key];
+        if(film && ui.sector!==chosen.key && sectorFilmsOn()) playSectorVideo(film, chosen, openChosen);
+        else openChosen();
         break;
       }
       // Older links/buttons that said "Switch sector" now open the Dashboard's

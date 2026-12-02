@@ -9,12 +9,14 @@ const H = __dirname;
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport:{width:+w, height:+h}, deviceScaleFactor:1, serviceWorkers:'block' });
   const page = await ctx.newPage();
+  // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
+  await ctx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: '+e.message));
   page.on('console', m => { if(m.type()==='error') errors.push('console: '+m.text()); });
   const fake = fs.readFileSync(path.join(H,'seed.js'),'utf8') + '\n' + fs.readFileSync(path.join(H,'fake-firebase.js'),'utf8');
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? fake : '/* stub */' }));
-  await page.addInitScript(() => { try{ localStorage.clear(); }catch(e){} });
+  await page.addInitScript(() => { try{ localStorage.clear(); localStorage.setItem('kf-sector-films','off'); }catch(e){} });
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html');
   await page.waitForTimeout(800);
   // Pick a sector if the chooser is showing

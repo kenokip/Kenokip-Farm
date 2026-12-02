@@ -13,6 +13,8 @@ const PAGES = ['overview','flock','eggs','sensors','livestock','crops','health',
     for(const [label,w,h] of SIZES){
       const ctx = await browser.newContext({ viewport:{width:w,height:h}, serviceWorkers:'block', hasTouch: label!=='laptop', isMobile: label==='phone' });
       const page = await ctx.newPage();
+      // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
+      await ctx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
       const errors = []; page.on('pageerror', e => errors.push(e.message));
       const pre = who==='farmhand' ? 'window.__CLAIMS={role:"employee",jobTitle:"farmhand",name:"Kip"}; window.__UID="fh1";' : '';
       const fake = pre+fs.readFileSync(path.join(__dirname,'seed.js'),'utf8')+fs.readFileSync(path.join(__dirname,'fake-firebase.js'),'utf8')+'var __u='+JSON.stringify(USERS)+'; Object.keys(__u).forEach(function(k){ window.__fakeDocs[k]=__u[k]; });';

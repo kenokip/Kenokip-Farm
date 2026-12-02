@@ -257,5 +257,72 @@
     setTimeout(function(){ var b = el && el.querySelector('.kf-skip'); if(b) try{ b.focus({preventScroll:true}); }catch(e){} }, 400);
   }
 
-  window.KenokipIntro = { play: play, close: close, isOpen: function(){ return !!el; } };
+  /* ---- Sector videos ---------------------------------------------------
+   * A ~5-second film shown when someone picks the Poultry or Dairy Cattle
+   * sector on the Dashboard, before that sector opens. Always muted, tap
+   * anywhere (or Skip / Esc) to go straight on, and `done` is called
+   * exactly once whatever happens — so the sector always opens, even if
+   * the video can't load or play. */
+  var SECTOR_CSS = '' +
+  '.kf-sector{position:fixed;inset:0;z-index:240;background:#0B1712;color:#fff;overflow:hidden;cursor:pointer;opacity:0;transition:opacity .45s ease;font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}' +
+  '.kf-sector.in{opacity:1}.kf-sector.out{opacity:0;pointer-events:none}' +
+  '.kf-sector video,.kf-sector img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}' +
+  '.kf-sector-scrim{position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,rgba(11,23,18,.82) 0%,rgba(11,23,18,0) 48%),linear-gradient(180deg,rgba(11,23,18,.5) 0%,rgba(11,23,18,0) 20%)}' +
+  '.kf-sector-text{position:absolute;left:0;right:0;bottom:0;padding:0 clamp(22px,6vw,84px) max(44px,calc(env(safe-area-inset-bottom) + 30px));pointer-events:none}' +
+  '.kf-sector-kicker{margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.3em;color:#E9B949;opacity:0;transform:translateY(10px);animation:kfRise .8s cubic-bezier(.2,.7,.2,1) .35s forwards}' +
+  '.kf-sector-title{margin:0;color:#fff;font-size:clamp(36px,6vw,72px);font-weight:800;line-height:1;opacity:0;transform:translateY(12px);animation:kfRise .9s cubic-bezier(.2,.7,.2,1) .6s forwards;text-shadow:0 6px 28px rgba(0,0,0,.35)}' +
+  '.kf-sector-sub{margin:10px 0 0;font-size:clamp(15px,1.6vw,18px);color:rgba(255,255,255,.9);opacity:0;transform:translateY(10px);animation:kfRise .9s cubic-bezier(.2,.7,.2,1) 1s forwards}' +
+  '.kf-sector-bar{position:absolute;left:0;bottom:0;height:3px;width:0;background:#E9B949}' +
+  '.kf-sector-skip{position:absolute;top:max(18px,env(safe-area-inset-top));right:22px;z-index:2}' +
+  '@keyframes kfRise{to{opacity:1;transform:none}}' +
+  '@media (max-width:760px){.kf-sector-text{text-align:center;padding:0 20px max(36px,calc(env(safe-area-inset-bottom) + 24px))}.kf-sector-skip{right:14px}}';
+
+  var sectorEl = null;
+  function playSector(opts){
+    opts = opts || {};
+    var finished = false;
+    function done(){ if(finished) return; finished = true; if(typeof opts.done === 'function') opts.done(); }
+    if(sectorEl || el || !opts.key){ done(); return; }
+    injectCss();
+    if(!document.getElementById('kf-sector-css')){ var st = document.createElement('style'); st.id = 'kf-sector-css'; st.textContent = SECTOR_CSS; document.head.appendChild(st); }
+    var res = (small() || saveData()) ? '-480' : '', base = MEDIA+'sector-'+opts.key;
+    var root = document.createElement('div');
+    root.className = 'kf-sector';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Opening '+(opts.label||'sector'));
+    root.innerHTML =
+      '<video muted playsinline autoplay preload="auto" aria-hidden="true" tabindex="-1" poster="'+base+'-poster.jpg">'+
+        '<source src="'+base+res+'.webm" type="video/webm"><source src="'+base+res+'.mp4" type="video/mp4"></video>'+
+      '<div class="kf-sector-scrim"></div>'+
+      '<button type="button" class="kf-ibtn kf-sector-skip">Skip'+ICON.next+'</button>'+
+      '<div class="kf-sector-text"><p class="kf-sector-kicker">OPENING</p><h2 class="kf-sector-title"></h2><p class="kf-sector-sub"></p></div>'+
+      '<div class="kf-sector-bar"></div>';
+    root.querySelector('.kf-sector-title').textContent = opts.label || '';
+    root.querySelector('.kf-sector-sub').textContent = opts.sub || '';
+    var v = root.querySelector('video'), bar = root.querySelector('.kf-sector-bar'), closing = false, guard = null, keyH = null;
+    function close(){
+      if(closing) return; closing = true;
+      clearTimeout(guard); document.removeEventListener('keydown', keyH);
+      root.classList.add('out');
+      done(); // open the sector underneath while the film fades away
+      setTimeout(function(){ try{ v.pause(); }catch(e){} if(root.parentNode) root.parentNode.removeChild(root); sectorEl = null; }, 480);
+    }
+    keyH = function(e){ if(e.key==='Escape' || e.key==='Enter' || e.key===' ') { e.preventDefault(); close(); } };
+    document.addEventListener('keydown', keyH);
+    root.addEventListener('click', close);
+    v.addEventListener('ended', close);
+    v.addEventListener('error', close);
+    var srcs = v.querySelectorAll('source'); if(srcs.length) srcs[srcs.length-1].addEventListener('error', close);
+    v.addEventListener('timeupdate', function(){ if(v.duration) bar.style.width = (100*v.currentTime/v.duration)+'%'; });
+    // Never leave someone waiting: if playback hasn't begun quickly, carry on.
+    guard = setTimeout(function(){ if(v.currentTime < 0.05) close(); }, 2500);
+    v.addEventListener('playing', function(){ clearTimeout(guard); guard = setTimeout(close, ((v.duration||6)+1)*1000); });
+    sectorEl = root;
+    document.body.appendChild(root);
+    var p = v.play(); if(p && p.catch) p.catch(close);
+    requestAnimationFrame(function(){ root.classList.add('in'); });
+    setTimeout(function(){ var b = root.querySelector('.kf-sector-skip'); if(b && !closing) try{ b.focus({preventScroll:true}); }catch(e){} }, 300);
+  }
+
+  window.KenokipIntro = { play: play, close: close, playSector: playSector, isOpen: function(){ return !!el || !!sectorEl; } };
 })();

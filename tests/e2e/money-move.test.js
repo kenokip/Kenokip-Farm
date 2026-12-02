@@ -4,6 +4,8 @@ const fs = require('fs'), path = require('path');
 async function boot(browser, claims, cloudKey){
   const ctx = await browser.newContext({ viewport:{width:1366, height:900}, serviceWorkers:'block' });
   const page = await ctx.newPage();
+  // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
+  await ctx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if(m.type()==='error' && !/404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   const seed = fs.readFileSync(path.join(__dirname,'seed.js'),'utf8');
@@ -66,6 +68,8 @@ const ok = (c, m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exitCo
   // ---- Farmhand on another device
   const fhCtx = await browser.newContext({ viewport:{width:390, height:844}, serviceWorkers:'block' });
   const fhPage = await fhCtx.newPage();
+  // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
+  await fhCtx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
   const fhErr = []; fhPage.on('pageerror', e => fhErr.push(e.message));
   await fhPage.addInitScript(c => { sessionStorage.setItem('__cloud', c); }, cloud);
   const seed = fs.readFileSync(path.join(__dirname,'seed.js'),'utf8'), fake = fs.readFileSync(path.join(__dirname,'fake-firebase.js'),'utf8');
