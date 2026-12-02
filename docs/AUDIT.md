@@ -68,8 +68,8 @@ section at the end is updated as each phase finishes.
 | Poultry: batches, eggs (graded), broken/consumed/sold eggs, brooding & hatching, feed planner | ✅ Exists |
 | Dairy cattle: per-animal register, breeding, calving, calf feeding, milk log, profiles | ✅ Exists |
 | Other species: herd batches, sales & losses, breeding log, production log | ✅ Exists (group level) |
-| **Individual animal profiles for goats, sheep, pigs, rabbits, horses** | ❌ Missing — only cattle have them |
-| Milk sales vs home consumption vs calves | ⚠️ Partial — milk log has quantity only |
+| Individual animal profiles for goats, sheep, pigs, rabbits, horses and custom types | ✅ Added in Phase 4 |
+| Milk sales vs home consumption vs calves | ✅ Added in Phase 4 |
 | Animal health (all species), reminders, status | ✅ Exists |
 | Inventory: medicines, vaccines, equipment, supplies, low stock, expiry | ✅ Exists |
 | Income, expenses, finance ledger, M-Pesa, bank payouts | ✅ Exists |
@@ -106,7 +106,7 @@ section at the end is updated as each phase finishes.
 | 1. Audit | ✅ Done (this document) |
 | 2. Critical fixes | ✅ Done — see below. **Needs deploy:** `firebase deploy --only firestore,storage,functions` |
 | 3. Design system, dashboard, navigation | Largely done in the November redesign; polish pending |
-| 4. Livestock & daily operations (animal profiles for all species, milk sales/use) | Not started |
+| 4. Livestock & daily operations | ✅ Done — see below |
 | 5. Finance & business (suppliers, invoices, credit sales, H1 data split) | Not started |
 | 6. Sensors, analytics, reports, image optimisation | Not started |
 | 7. Testing, optimisation, documentation | Not started |
@@ -121,3 +121,15 @@ section at the end is updated as each phase finishes.
 | M1 | Startup and sidebar logo use a 10 KB / 55 KB copy instead of the 278 KB original. | Visual check |
 
 Regression: the 18-step feature flow test and an error sweep over all 24 pages passed with no script errors.
+
+### Phase 4 — what changed and how it was tested
+
+| Item | Change |
+| --- | --- |
+| Animal register | Goats & sheep, pigs, rabbits, horses and the farm's own animal types can be registered one by one (dairy cattle keep their own register; ducks, turkeys, geese stay as groups). Unique tags (auto `GS-0001`, `PG-0001`… or your own; duplicates refused), photo, breed, sex, age, source, mother/sire, purchase price (→ Expenses), and fields that differ by species: goat or sheep and purpose; pen or hutch for pigs and rabbits; colour and passport number for horses. Search, filter (status, sex, kind) and sort (tag, age, newest, heaviest). Group counts ("Herd") stay available alongside. |
+| Animal profile | Facts, photo upload, weight & growth chart with daily gain, health history (the health form opens pre-filled for that animal), breeding history and registered offspring, and leaving the farm (sold → Income, died, culled, transferred) with an undo that removes the linked income. |
+| Breeding links | The mating form can pick registered females and males; births can register each young animal individually (own tag, linked to its mother). |
+| Milk use | Each milk-log entry can record litres sold, used at home, fed to calves and spoiled (checked not to exceed litres milked), with a price per litre. Litres sold × price goes to Income under "Milk Sales" and stays in step on edit or delete. A "where it went" chart is on the milk log and Production pages. |
+| Photos | Animal photos (dairy cattle included) upload to the same protected store as record photos — team members only. |
+
+Tests: 22 end-to-end checks covering registration, duplicate tags, weights, growth, health pre-fill, mating links, individually registered twins, sale and undo, filters, horse-specific fields, milk validation, milk income and its removal. The Phase 2 sync suites, the original 18-step feature flow and an 18-page error sweep were re-run with no failures.

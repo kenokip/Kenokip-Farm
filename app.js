@@ -2295,7 +2295,7 @@
       var target = 'livestock-'+key;
       if(availableSectors().some(function(x){ return x.key===target; })) ui.sector = target;
     }
-    setView('livestock', view || (key==='cattle' ? 'cattle-register' : key+'-herd'));
+    setView('livestock', view || (key==='cattle' ? 'cattle-register' : ((speciesHasRegister(sp) && (animalsOf(key).length || !lsRO(key).herd || !lsRO(key).herd.length)) ? key+'-animals' : key+'-herd')));
     goToSection('livestock');
   }
   function addSpeciesFormHtml(){
@@ -2572,10 +2572,20 @@
           : '<div class="empty">'+ICONS.empty+'<div>'+(canLog ? 'Record matings for goats, sheep, pigs, rabbits and other animals to get expected birth dates and reminders.' : 'Add goats, sheep, pigs, rabbits or other animals in Farm Setup to keep mating records here. Dairy cattle use their own breeding page.')+'</div></div>')+
         '</div>'+pagerHtml('breeding-log', page.pageCount, page.page)+'</div>';
   }
-  function breedingFormHtml(spKey, id){
+  // Registered animals of one sex, grouped by species, for the mating form.
+  function breedingAnimalOptions(sex, cur){
+    return breedingSpecies().filter(speciesHasRegister).map(function(sp){
+      var list = animalsOf(sp.key).filter(function(a){ return a.sex===sex && (animalActive(a) || a.id===cur); });
+      if(!list.length) return '';
+      return '<optgroup label="'+esc(sp.label)+'">'+list.map(function(a){ return '<option value="'+esc(sp.key+'~'+a.id)+'" '+(a.id===cur?'selected':'')+'>'+esc(animalLabel(a))+'</option>'; }).join('')+'</optgroup>';
+    }).join('');
+  }
+  function breedingFormHtml(spKey, id, femaleId){
     var spList = breedingSpecies();
     var b = (spKey && id) ? (lsRO(spKey).breedings||[]).find(function(x){ return x.id===id; }) : null;
     var cur = spKey || (spList[0] && spList[0].key) || '';
+    var fOpts = breedingAnimalOptions('female', b ? b.femaleId : femaleId), mOpts = breedingAnimalOptions('male', b ? b.maleId : null);
+    var presetF = femaleId ? animalById(spKey, femaleId) : null;
     return '<div class="modal-head"><h3>'+(b?'Edit mating record':'Record mating')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="breeding">'+
       '<input type="hidden" name="id" value="'+(b?b.id:'')+'"><input type="hidden" name="origSpecies" value="'+esc(spKey||'')+'">'+
@@ -2584,7 +2594,11 @@
         '<div class="field-row"><label>Date mated</label><input class="field" type="date" name="date" value="'+(b?b.date:todayISO())+'" max="'+todayISO()+'" required></div>'+
       '</div>'+
       '<div class="field-grid" style="margin-top:12px">'+
-        '<div class="field-row"><label>Female (name or tag)</label><input class="field" type="text" name="female" maxlength="60" value="'+(b?esc(b.female||''):'')+'" placeholder="e.g. Doe 12" required></div>'+
+        (fOpts ? '<div class="field-row"><label>Registered female</label><select class="field" name="femaleRef"><option value="">Not registered — type below</option>'+fOpts+'</select></div>' : '')+
+        '<div class="field-row"><label>Female (name or tag)</label><input class="field" type="text" name="female" maxlength="60" value="'+(b?esc(b.female||''):(presetF?esc(animalLabel(presetF)):''))+'" placeholder="e.g. Doe 12"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (mOpts ? '<div class="field-row"><label>Registered male</label><select class="field" name="maleRef"><option value="">Not registered / AI — type below</option>'+mOpts+'</select></div>' : '')+
         '<div class="field-row"><label>Male / sire</label><input class="field" type="text" name="male" maxlength="60" value="'+(b?esc(b.male||''):'')+'" placeholder="Optional"></div>'+
       '</div>'+
       '<div class="field-grid" style="margin-top:12px">'+
@@ -2612,7 +2626,12 @@
         '<div class="field-row"><label>Born alive</label><input class="field" type="number" name="alive" min="0" step="1" value="1" required autofocus></div>'+
         '<div class="field-row"><label>Born dead</label><input class="field" type="number" name="dead" min="0" step="1" value="0"></div>'+
       '</div>'+
-      '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="addToHerd" checked> Add the live young to the '+esc(sp.label)+' herd</label>'+
+      (speciesHasRegister(sp)
+        ? '<div class="field-row" style="margin-top:12px"><label>Add the live young</label><select class="field" name="addMode">'+
+            '<option value="register" '+(b.femaleId?'selected':'')+'>Register each one individually (own tag and history)</option>'+
+            '<option value="herd" '+(b.femaleId?'':'selected')+'>Add as a group to the herd count</option>'+
+            '<option value="none">Don\'t add them</option></select></div>'
+        : '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="addToHerd" checked> Add the live young to the '+esc(sp.label)+' herd</label>')+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="200" placeholder="Optional — e.g. 2 males, 1 female"></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save birth</button></div>'+
     '</form>';
@@ -2652,6 +2671,7 @@
     journalSpecies().forEach(function(sp){
       var pts = series(function(iso){ return journalSum(sp.key, iso, iso); });
       charts += '<div class="card"><div class="card-title"><h3>'+(sp.journalLabel==='Milk'?NAV_ICONS.drop:NAV_ICONS.production)+esc(sp.label)+' — '+esc(sp.journalLabel.toLowerCase())+', last 30 days</h3>'+(sectionAllowed('livestock')&&!readOnly?'<button class="btn sm primary" data-action="open-add-livestock-journal:'+sp.key+'">'+NAV_ICONS.plus+'Log '+esc(sp.journalLabel.toLowerCase())+'</button>':'')+'</div>'+areaChartSVG(pts, sp.journalLabel==='Milk' ? 'var(--chart-2)' : 'var(--chart-1)', function(v){ return v.toLocaleString(); }, sp.journalUnit.toLowerCase())+'</div>';
+      if(isMilkJournal(sp)) charts += milkSummaryCardHTML(sp);
     });
     if(!tiles.length) return '<div class="card"><div class="empty">'+ICONS.empty+'<div>Production appears here once the farm keeps poultry, dairy animals or crops. Set this up in Settings → Farm Setup.</div></div></div>';
     return '<div class="kpi-grid">'+tiles.join('')+'</div>'+charts;
@@ -3945,8 +3965,8 @@
   }
   function livestockHerdTotal(key){
     var batches = livestockData(key).herd.reduce(function(a,b){ return a+currentLivestockCount(b); },0);
-    // Cattle also has a per-animal register — count those too.
-    if(key==='cattle') batches += (livestockData(key).animals||[]).filter(function(a){ return (a.status||'active')==='active'; }).length;
+    // Animals registered one by one count too (cattle and every other species).
+    batches += (lsRO(key).animals||[]).filter(function(a){ return (a.status||'active')==='active'; }).length;
     return batches;
   }
   function livestockReasonLabel(r){ return ({sold:'Sold', died:'Died', culled:'Culled', other:'Other'})[r] || r; }
@@ -3975,7 +3995,11 @@
           if(currentView('livestock')==='cattle-animal' && cattleAnimal(ui.cattleAnimalId)) acc.push(['cattle-animal', '📋 '+cattleName(cattleAnimal(ui.cattleAnimalId))]);
           return acc;
         }
-        acc.push([sp.key+'-herd', sp.label+' — Herd']);
+        if(speciesHasRegister(sp)){
+          acc.push([sp.key+'-animals', sp.label+' — Animal register']);
+          if(currentView('livestock')===sp.key+'-animal' && animalById(sp.key, ui.animalId)) acc.push([sp.key+'-animal', '📋 '+animalLabel(animalById(sp.key, ui.animalId))]);
+        }
+        acc.push([sp.key+'-herd', sp.label+' — '+(speciesHasRegister(sp)?'Group counts':'Herd')]);
         if(sp.hasJournal) acc.push([sp.key+'-journal', sp.label+' — '+sp.journalLabel+' Log']);
         acc.push([sp.key+'-sales', sp.label+' — Sold & Lost']);
         return acc;
@@ -4114,19 +4138,56 @@
     var d = livestockData(sp.key);
     var entries = d.journal.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
     var page = paginate('livestock-journal-'+sp.key, entries);
+    var milk = isMilkJournal(sp);
     var rows = page.items.map(function(j){
-      return '<tr><td>'+fmtDate(parseISO(j.date))+'</td><td class="num">'+j.quantity+'</td><td>'+esc(j.note||'—')+'</td>'+
+      return '<tr><td>'+fmtDate(parseISO(j.date))+'</td><td class="num">'+j.quantity+'</td>'+
+        (milk ? MILK_USES.map(function(u){ return '<td class="num">'+(j[u[0]] ? j[u[0]] : '—')+'</td>'; }).join('') : '')+
+        '<td>'+esc(j.note||'—')+'</td>'+
       '<td><div class="row-actions">'+
         '<button class="icon-btn" data-action="edit-livestock-journal:'+sp.key+':'+j.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
         '<button class="icon-btn" data-action="delete-livestock-journal:'+sp.key+':'+j.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>'+
       '</div></td></tr>';
     }).join('');
-    return '<div class="card"><div class="card-title"><h3>'+sp.journalLabel+' log</h3><div style="display:flex; align-items:center; gap:8px"><span class="hint">'+entries.length+' entries</span>'+
+    return (milk ? milkSummaryCardHTML(sp) : '')+'<div class="card"><div class="card-title"><h3>'+sp.journalLabel+' log</h3><div style="display:flex; align-items:center; gap:8px"><span class="hint">'+entries.length+' entries</span>'+
       '<button class="btn sm primary" data-action="open-add-livestock-journal:'+sp.key+'" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'Log '+sp.journalLabel.toLowerCase()+'</button></div></div>'+
       '<div class="table-wrap">'+
-      (entries.length ? '<table><thead><tr><th>Date</th><th class="num">'+sp.journalUnit+'</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (entries.length ? '<table><thead><tr><th>Date</th><th class="num">'+(milk?'Milked (L)':sp.journalUnit)+'</th>'+(milk ? '<th class="num">Sold</th><th class="num">Home</th><th class="num">Calves</th><th class="num">Spoiled</th>' : '')+'<th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>No '+sp.journalLabel.toLowerCase()+' logged yet.</div></div>')+
       '</div>'+pagerHtml('livestock-journal-'+sp.key, page.pageCount, page.page)+'</div>';
+  }
+  // Milk: where the day's litres went. All optional — an entry with only the
+  // total still works exactly as before. Litres sold with a price become an
+  // Income row (kept in step when the entry is edited or deleted).
+  var MILK_USES = [['soldL','Sold'],['homeL','Used at home'],['calvesL','Fed to calves'],['spoiledL','Spoiled / thrown away']];
+  function isMilkJournal(sp){ return !!sp && sp.journalLabel==='Milk'; }
+  function milkUseFieldsHTML(j){
+    var price = j && j.pricePerL ? (j.pricePerL * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    return '<div class="hint" style="margin:12px 0 6px; font-weight:700">Where the milk went (optional)</div>'+
+      '<div class="field-grid">'+MILK_USES.map(function(u){ return '<div class="field-row"><label>'+u[1]+' (L)</label><input class="field" type="number" min="0" step="0.1" name="'+u[0]+'" value="'+(j&&j[u[0]]?j[u[0]]:'')+'" placeholder="0"></div>'; }).join('')+'</div>'+
+      (isVetUser() ? '' : '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Price per litre sold</label><input class="field" type="number" min="0" step="0.01" name="pricePerL" value="'+price+'" placeholder="e.g. 55"></div><div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div><div class="field-row"><label>Buyer</label><input class="field" type="text" name="buyer" maxlength="60" value="'+(j?esc(j.buyer||''):'')+'" placeholder="e.g. Brookside, neighbours"></div></div>'+
+        '<p class="hint" style="margin:6px 0 0">Litres sold × price is added to Income under “Milk Sales”.</p>');
+  }
+  function milkUseTotals(sp, s, e){
+    var t = {produced:0, soldL:0, homeL:0, calvesL:0, spoiledL:0, revenue:0};
+    (lsRO(sp.key).journal||[]).forEach(function(j){
+      if(!inRange(j.date, s, e)) return;
+      t.produced += Number(j.quantity)||0;
+      MILK_USES.forEach(function(u){ t[u[0]] += Number(j[u[0]])||0; });
+      t.revenue += (Number(j.soldL)||0) * (Number(j.pricePerL)||0);
+    });
+    return t;
+  }
+  function milkSummaryCardHTML(sp){
+    var r = getRange('month'), t = milkUseTotals(sp, r.startISO, r.endISO);
+    var accounted = t.soldL + t.homeL + t.calvesL + t.spoiledL;
+    var slices = [['Sold', t.soldL, 'var(--chart-1)'], ['Home', t.homeL, 'var(--chart-3)'], ['Calves', t.calvesL, 'var(--chart-4)'], ['Spoiled', t.spoiledL, 'var(--bad)'], ['Not recorded', Math.max(0, t.produced-accounted), 'var(--chart-5)']].filter(function(x){ return x[1]>0; });
+    var fmtL = function(v){ return (Math.round(v*10)/10).toLocaleString()+' L'; };
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.drop+'Milk this month — where it went</h3><span class="hint">'+esc(r.label)+'</span></div>'+
+      (t.produced ? '<div class="donut-wrap">'+donutSVG(slices.map(function(x){ return {label:x[0], value:Math.round(x[1]*10)/10, color:x[2]}; }), fmtL(t.produced), 'milked')+
+        '<div class="donut-legend">'+slices.map(function(x){ return '<div class="donut-legend-row"><i style="background:'+x[2]+'"></i><span>'+x[0]+'</span><strong>'+fmtL(x[1])+'</strong></div>'; }).join('')+
+        (canSeeFinance() && t.soldL ? '<div class="donut-legend-row" style="margin-top:6px"><span>Milk sales</span><strong>'+fmtMoney(t.revenue)+'</strong></div><div class="donut-legend-row"><span>Average price</span><strong>'+fmtMoney(t.revenue/t.soldL)+' / L</strong></div>' : '')+
+        '</div></div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No milk logged this month.</div></div>')+'</div>';
   }
   function livestockJournalFormHtml(spKey, id){
     var sp = livestockSpecies(spKey);
@@ -4138,8 +4199,9 @@
       '<input type="hidden" name="id" value="'+(j?j.id:'')+'">'+
       '<div class="field-grid">'+
         '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+(j?j.date:todayISO())+'" max="'+todayISO()+'" required></div>'+
-        '<div class="field-row"><label>'+sp.journalUnit+'</label><input class="field" type="number" min="0" step="0.1" name="quantity" value="'+(j?j.quantity:'')+'" autofocus required></div>'+
+        '<div class="field-row"><label>'+(isMilkJournal(sp)?'Milked (litres)':sp.journalUnit)+'</label><input class="field" type="number" min="0" step="0.1" name="quantity" value="'+(j?j.quantity:'')+'" autofocus required></div>'+
       '</div>'+
+      (isMilkJournal(sp) ? milkUseFieldsHTML(j) : '')+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" value="'+(j?esc(j.note||''):'')+'" placeholder="Optional"></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(j?'Save changes':'Add entry')+'</button></div>'+
     '</form>';
@@ -4171,6 +4233,8 @@
       if(sub==='herd' && !livestockData('cattle').herd.length) return cattleRegisterPageHTML();
       if(sub==='sales') return cattleGoneCardHTML() + livestockSalesPageHTML(sp);
     }
+    if(sub==='animals' && speciesHasRegister(sp)) return animalRegisterPageHTML(sp);
+    if(sub==='animal' && speciesHasRegister(sp)) return animalProfilePageHTML(sp.key, ui.animalId);
     if(sub==='herd') return livestockHerdPageHTML(sp);
     if(sub==='journal' && sp.hasJournal) return livestockJournalPageHTML(sp);
     if(sub==='sales') return livestockSalesPageHTML(sp);
@@ -4178,6 +4242,297 @@
   }
   function livestockPanel(){
     return sectionViewSwitcherHTML('livestock', livestockViews()) + livestockPanelBody();
+  }
+
+
+  /* ============================= INDIVIDUAL ANIMALS (all livestock) ============================= */
+  // Goats & sheep, pigs, rabbits, horses and the farm's own animal types can
+  // be registered one by one, next to the existing herd batches (which stay
+  // for animals kept only as a group). Dairy cattle keep their own, richer
+  // register (see CATTLE below); poultry, ducks, turkeys and geese stay as
+  // batches. Records live in state.livestock[species].animals:
+  //   {id, tag, name, kind, sex, breed, dob, dateAdded, source, damId, sire,
+  //    purpose, colour, registration, cage, note, acquisitionCost,
+  //    linkedAcqExpenseId, status, exit:{date, reason, saleAmount, buyer,
+  //    note, linkedIncomeId}, weights:[{id, date, kg, note}], photoURL}
+  // Each species asks only for the details that matter for it.
+  var ANIMAL_PROFILES = {
+    goatsheep: { prefix:'GS', kinds:[['goat','Goat'],['sheep','Sheep']], female:'Female (doe / ewe)', male:'Male (buck / ram)',
+      purposes:['Dairy','Meat','Wool','Breeding','Mixed'], extra:[] },
+    pigs: { prefix:'PG', kinds:null, female:'Female (sow / gilt)', male:'Male (boar)',
+      purposes:['Breeding','Fattening / meat'], extra:['cage'] , cageLabel:'Pen' },
+    rabbits: { prefix:'RB', kinds:null, female:'Doe (female)', male:'Buck (male)',
+      purposes:['Breeding','Meat','Fur','Pet / show'], extra:['cage'], cageLabel:'Hutch / cage' },
+    horses: { prefix:'HS', kinds:null, female:'Mare (female)', male:'Stallion / gelding (male)',
+      purposes:['Riding','Work','Breeding','Racing','Companion'], extra:['colour','registration'] },
+    _default: { prefix:'AN', kinds:null, female:'Female', male:'Male', purposes:[], extra:[] }
+  };
+  function animalProfile(spKey){ return ANIMAL_PROFILES[spKey] || ANIMAL_PROFILES._default; }
+  // Which species get an individual register here (not cattle — it has its
+  // own — and not birds kept in groups).
+  function speciesHasRegister(sp){ return !!sp && sp.key!=='cattle' && sp.group!=='poultry'; }
+  function animalsOf(spKey){ return (lsRO(spKey).animals||[]); }
+  function animalById(spKey, id){ return animalsOf(spKey).find(function(a){ return a.id===id; }) || null; }
+  function animalLabel(a){ return cattleName(a); }
+  function animalActive(a){ return (a.status||'active')==='active'; }
+  function animalAgeText(a){
+    if(!a || !a.dob) return '—';
+    var days = daysBetween(parseISO(a.dob), new Date());
+    if(days < 0) return '—';
+    if(days < 60) return days+' day'+(days===1?'':'s');
+    if(days < 730) return Math.floor(days/30.44)+' months';
+    var y = Math.floor(days/365.25), m = Math.floor((days - y*365.25)/30.44);
+    return y+' yr'+(y===1?'':'s')+(m ? ' '+m+' mo' : '');
+  }
+  function animalSexLabel(spKey, a){ var p = animalProfile(spKey); return a.sex==='male' ? p.male : (a.sex==='female' ? p.female : 'Unknown'); }
+  function animalKindLabel(spKey, a){ var p = animalProfile(spKey); if(!p.kinds) return ''; var k = p.kinds.find(function(x){ return x[0]===a.kind; }); return k ? k[1] : ''; }
+  function animalLatestWeight(a){ var w = (a.weights||[]).slice().sort(function(x,y){ return x.date<y.date?-1:1; }); return w.length ? w[w.length-1] : null; }
+  function animalStatusPill(a){
+    var st = a.status||'active';
+    var map = { active:['good','On the farm'], sold:['info','Sold'], died:['bad','Died'], culled:['warn','Culled'], transferred:['info','Transferred'], other:['info','Left the farm'] };
+    var m = map[st] || map.other;
+    return '<span class="status '+m[0]+'">'+m[1]+(a.exit && a.exit.date && st!=='active' ? ' · '+fmtDate(parseISO(a.exit.date)) : '')+'</span>';
+  }
+  function nextAnimalTag(s, spKey){
+    var p = animalProfile(spKey), max = 0;
+    ((s.livestock && s.livestock[spKey] && s.livestock[spKey].animals) || []).forEach(function(a){
+      var m = String(a.tag||'').match(new RegExp('^'+p.prefix+'-(\\d+)$'));
+      if(m) max = Math.max(max, Number(m[1]));
+    });
+    return p.prefix+'-'+String(max+1).padStart(4,'0');
+  }
+  // Keeps one Expense or Income row in step with an amount on an animal
+  // (purchase price, sale price) — created, updated or removed as it changes.
+  function syncAnimalMoney(s, holder, linkKey, listName, amount, date, category, note){
+    s[listName] = s[listName] || [];
+    var cur = holder[linkKey] ? s[listName].find(function(x){ return x.id===holder[linkKey]; }) : null;
+    if(amount>0){
+      if(cur){ cur.amount = amount; cur.date = date; cur.category = category; cur.note = note; }
+      else { var rec = {id:uid(listName==='incomes'?'inc':'exp'), date:date, category:category, amount:amount, note:note, recordedByRole: roleLabel(currentUser)}; s[listName].push(rec); holder[linkKey] = rec.id; }
+    } else if(cur){
+      s[listName] = s[listName].filter(function(x){ return x.id!==cur.id; }); holder[linkKey] = null;
+    }
+  }
+
+  function animalRegisterPageHTML(sp){
+    var p = animalProfile(sp.key);
+    var f = (ui.animalFilter && ui.animalFilter[sp.key]) || {};
+    var all = animalsOf(sp.key);
+    var q = (f.q||'').toLowerCase();
+    var list = all.filter(function(a){
+      var st = f.status || 'active';
+      if(st==='active' && !animalActive(a)) return false;
+      if(st==='gone' && animalActive(a)) return false;
+      if(f.sex && a.sex!==f.sex) return false;
+      if(f.kind && a.kind!==f.kind) return false;
+      if(q && [a.tag,a.name,a.breed,a.purpose,a.cage,a.note].join(' ').toLowerCase().indexOf(q)===-1) return false;
+      return true;
+    });
+    var sort = f.sort || 'tag';
+    list.sort(function(a,b){
+      if(sort==='age') return (a.dob||'9999') < (b.dob||'9999') ? -1 : 1;
+      if(sort==='added') return (a.dateAdded||'') < (b.dateAdded||'') ? 1 : -1;
+      if(sort==='weight'){ var wa = animalLatestWeight(a), wb = animalLatestWeight(b); return (wb?wb.kg:-1)-(wa?wa.kg:-1); }
+      return String(a.tag||a.name||'').localeCompare(String(b.tag||b.name||''), undefined, {numeric:true});
+    });
+    var page = paginate('animals-'+sp.key, list);
+    var rows = page.items.map(function(a){
+      var w = animalLatestWeight(a);
+      var thumb = a.photoURL ? '<img src="'+esc(a.photoURL)+'" alt="" loading="lazy" style="width:36px;height:36px;border-radius:10px;object-fit:cover;display:block">' : '<span class="species-ico" style="width:36px;height:36px;display:block">'+sp.icon+'</span>';
+      return '<tr style="cursor:pointer" data-action="open-animal:'+sp.key+':'+a.id+'">'+
+        '<td>'+thumb+'</td>'+
+        '<td><strong>'+esc(a.tag||'—')+'</strong>'+(a.name?'<div class="hint">'+esc(a.name)+'</div>':'')+'</td>'+
+        '<td>'+esc([animalKindLabel(sp.key,a), a.sex==='male'?'Male':(a.sex==='female'?'Female':'')].filter(Boolean).join(' · ')||'—')+'</td>'+
+        '<td>'+esc(a.breed||'—')+'</td>'+
+        '<td>'+animalAgeText(a)+'</td>'+
+        '<td class="num">'+(w ? w.kg.toLocaleString()+' kg' : '—')+'</td>'+
+        '<td>'+animalStatusPill(a)+'</td></tr>';
+    }).join('');
+    var active = all.filter(animalActive);
+    var females = active.filter(function(a){ return a.sex==='female'; }).length, males = active.filter(function(a){ return a.sex==='male'; }).length;
+    var young = active.filter(function(a){ return a.dob && daysBetween(parseISO(a.dob), new Date()) < 180; }).length;
+    var opt = function(v, l, cur){ return '<option value="'+v+'" '+(cur===v?'selected':'')+'>'+l+'</option>'; };
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Registered on the farm', icon:NAV_ICONS.livestock, value:active.length.toLocaleString(), foot:'<span>'+(all.length-active.length)+' sold, died or moved</span>'})+
+        kpiHTML({label:'Females', icon:NAV_ICONS.breeding, tone:'gold', value:females.toLocaleString(), foot:'<span>'+esc(p.female)+'</span>'})+
+        kpiHTML({label:'Males', icon:NAV_ICONS.breeding, tone:'earth', value:males.toLocaleString(), foot:'<span>'+esc(p.male)+'</span>'})+
+        kpiHTML({label:'Under 6 months', icon:NAV_ICONS.baby, value:young.toLocaleString(), foot:'<span>young stock</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.livestock+esc(sp.label)+' register</h3>'+
+        (readOnly ? '' : '<button class="btn sm primary" data-action="open-add-animal:'+sp.key+'">'+NAV_ICONS.plus+'Register '+esc(sp.singular)+'</button>')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:14px">'+
+          '<input class="field" type="search" placeholder="Search tag, name, breed…" value="'+esc(f.q||'')+'" data-change="animal-filter:'+sp.key+':q" aria-label="Search animals">'+
+          '<select class="field" data-change="animal-filter:'+sp.key+':status" aria-label="Status">'+opt('active','On the farm',f.status||'active')+opt('gone','Sold, died or moved',f.status||'active')+opt('all','All animals',f.status||'active')+'</select>'+
+          '<select class="field" data-change="animal-filter:'+sp.key+':sex" aria-label="Sex">'+opt('','Any sex',f.sex||'')+opt('female','Females',f.sex||'')+opt('male','Males',f.sex||'')+'</select>'+
+          (p.kinds ? '<select class="field" data-change="animal-filter:'+sp.key+':kind" aria-label="Kind">'+opt('','Goats and sheep',f.kind||'')+p.kinds.map(function(k){ return opt(k[0], k[1]+'s', f.kind||''); }).join('')+'</select>' : '')+
+          '<select class="field" data-change="animal-filter:'+sp.key+':sort" aria-label="Sort">'+opt('tag','Sort: tag',sort)+opt('age','Sort: oldest first',sort)+opt('added','Sort: recently added',sort)+opt('weight','Sort: heaviest',sort)+'</select>'+
+        '</div>'+
+        '<div class="table-wrap">'+
+        (list.length ? '<table><thead><tr><th></th><th>Tag / name</th><th>Animal</th><th>Breed</th><th>Age</th><th class="num">Weight</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table>'
+          : '<div class="empty">'+ICONS.empty+'<div>'+(all.length ? 'No animals match these filters.' : 'No '+esc(sp.plural)+' registered one by one yet. Register each animal to keep its own weight, health and breeding history. Group counts stay under “Herd”.')+'</div></div>')+
+        '</div>'+pagerHtml('animals-'+sp.key, page.pageCount, page.page)+'</div>';
+  }
+
+  function animalFormHtml(spKey, id){
+    var sp = livestockSpecies(spKey), p = animalProfile(spKey);
+    var a = id ? animalById(spKey, id) : null;
+    var females = animalsOf(spKey).filter(function(x){ return x.sex==='female' && x.id!==(a&&a.id); });
+    var sel = function(name, opts, cur){ return '<select class="field" name="'+name+'">'+opts.map(function(o){ return '<option value="'+esc(o[0])+'" '+(cur===o[0]?'selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>'; };
+    var acq = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(state.settings.displayCurrency)).toFixed(0) : '';
+    return '<div class="modal-head"><h3>'+(a?'Edit '+esc(animalLabel(a)):'Register '+esc(sp.singular))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    '<form data-form="animal">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+(a?a.id:'')+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Tag / ID number</label><input class="field" type="text" name="tag" maxlength="30" value="'+(a?esc(a.tag||''):'')+'" placeholder="Leave empty for '+p.prefix+'-0001…"></div>'+
+        '<div class="field-row"><label>Name (optional)</label><input class="field" type="text" name="name" maxlength="40" value="'+(a?esc(a.name||''):'')+'"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (p.kinds ? '<div class="field-row"><label>Kind</label>'+sel('kind', p.kinds, a?a.kind:p.kinds[0][0])+'</div>' : '')+
+        '<div class="field-row"><label>Sex</label>'+sel('sex', [['female',p.female],['male',p.male],['unknown','Not sure yet']], a?a.sex:'female')+'</div>'+
+        '<div class="field-row"><label>Breed</label><input class="field" type="text" name="breed" maxlength="40" value="'+(a?esc(a.breed||''):'')+'" placeholder="e.g. Galla, Large White"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Date of birth</label><input class="field" type="date" name="dob" max="'+todayISO()+'" value="'+(a?esc(a.dob||''):'')+'"></div>'+
+        '<div class="field-row"><label>How it came</label>'+sel('source', [['born','Born on the farm'],['bought','Bought'],['gift','Gift / other']], a?a.source:'bought')+'</div>'+
+        '<div class="field-row"><label>Date added</label><input class="field" type="date" name="dateAdded" max="'+todayISO()+'" value="'+(a?esc(a.dateAdded||''):todayISO())+'" required></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (p.purposes.length ? '<div class="field-row"><label>Kept for</label>'+sel('purpose', [['','—']].concat(p.purposes.map(function(x){ return [x,x]; })), a?(a.purpose||''):'')+'</div>' : '')+
+        '<div class="field-row"><label>Mother</label><select class="field" name="damId"><option value="">Not registered / unknown</option>'+females.map(function(x){ return '<option value="'+x.id+'" '+(a&&a.damId===x.id?'selected':'')+'>'+esc(animalLabel(x))+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Father / sire</label><input class="field" type="text" name="sire" maxlength="40" value="'+(a?esc(a.sire||''):'')+'"></div>'+
+      '</div>'+
+      ((p.extra.length) ? '<div class="field-grid" style="margin-top:12px">'+
+        (p.extra.indexOf('cage')!==-1 ? '<div class="field-row"><label>'+esc(p.cageLabel||'Pen')+'</label><input class="field" type="text" name="cage" maxlength="20" value="'+(a?esc(a.cage||''):'')+'"></div>' : '')+
+        (p.extra.indexOf('colour')!==-1 ? '<div class="field-row"><label>Colour &amp; markings</label><input class="field" type="text" name="colour" maxlength="60" value="'+(a?esc(a.colour||''):'')+'" placeholder="e.g. Bay, white blaze"></div>' : '')+
+        (p.extra.indexOf('registration')!==-1 ? '<div class="field-row"><label>Passport / registration no.</label><input class="field" type="text" name="registration" maxlength="40" value="'+(a?esc(a.registration||''):'')+'"></div>' : '')+
+      '</div>' : '')+
+      '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Bought for (optional)</label><input class="field" type="number" name="acquisitionCost" min="0" step="1" value="'+acq+'" placeholder="0"></div>'+
+        '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
+      '</div>'+
+      '<p class="hint" style="margin:6px 0 0">A purchase price is added to Expenses under “Livestock Purchase”.</p>'+
+      (a ? '' : '<div class="field-row" style="margin-top:12px"><label>Weight today, kg (optional)</label><input class="field" type="number" name="weightKg" min="0" step="0.1" placeholder="e.g. 24.5"></div>')+
+      '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="200" value="'+(a?esc(a.note||''):'')+'" placeholder="Optional"></div>'+
+      '<div id="animal-form-error"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(a?'Save changes':'Register')+'</button></div>'+
+    '</form>';
+  }
+  function animalWeightFormHtml(spKey, id){
+    var a = animalById(spKey, id); if(!a) return '';
+    var last = animalLatestWeight(a);
+    return '<div class="modal-head"><h3>Record weight — '+esc(animalLabel(a))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    (last ? '<p class="hint" style="margin:0">Last weighed '+fmtDate(parseISO(last.date))+': <strong>'+last.kg+' kg</strong></p>' : '')+
+    '<form data-form="animal-weight">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+a.id+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(a.dob||'')+'" required></div>'+
+        '<div class="field-row"><label>Weight (kg)</label><input class="field" type="number" name="kg" min="0.05" max="2000" step="0.05" required autofocus></div>'+
+      '</div>'+
+      '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="120" placeholder="Optional — e.g. body condition"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save weight</button></div>'+
+    '</form>';
+  }
+  function animalExitFormHtml(spKey, id){
+    var a = animalById(spKey, id); if(!a) return '';
+    var showMoney = !isVetUser();
+    return '<div class="modal-head"><h3>'+esc(animalLabel(a))+' leaves the farm</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    '<form data-form="animal-exit">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+a.id+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>What happened</label><select class="field" name="reason"><option value="sold">Sold</option><option value="died">Died</option><option value="culled">Culled / slaughtered</option><option value="transferred">Transferred / given away</option></select></div>'+
+        '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(a.dateAdded||'')+'" required></div>'+
+      '</div>'+
+      (showMoney ? '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Sale price (if sold)</label><input class="field" type="number" name="saleAmount" min="0" step="1" placeholder="0"></div>'+
+        '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
+        '<div class="field-row"><label>Buyer / to whom</label><input class="field" type="text" name="buyer" maxlength="60"></div>'+
+      '</div><p class="hint" style="margin:6px 0 0">A sale price is added to Income under “'+esc(livestockSpecies(spKey).incomeCategory||'Other')+'”.</p>' : '')+
+      '<div class="field-row" style="margin-top:12px"><label>Note — cause of death, where it went…</label><input class="field" type="text" name="note" maxlength="200"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn danger" type="submit">Save</button></div>'+
+    '</form>';
+  }
+
+  function animalProfilePageHTML(spKey, id){
+    var sp = livestockSpecies(spKey), p = animalProfile(spKey);
+    var a = animalById(spKey, id);
+    if(!sp || !a) return '<div class="card"><div class="empty">'+ICONS.empty+'<div>That animal is no longer in the register.</div></div></div>';
+    var active = animalActive(a);
+    var dam = a.damId ? animalById(spKey, a.damId) : null;
+    var link = function(x){ return '<button type="button" class="linklike" data-action="open-animal:'+spKey+':'+x.id+'">'+esc(animalLabel(x))+'</button>'; };
+    var facts = [
+      ['Tag', esc(a.tag||'—')],
+      p.kinds ? ['Kind', esc(animalKindLabel(spKey,a)||'—')] : null,
+      ['Sex', esc(animalSexLabel(spKey,a))],
+      ['Breed', esc(a.breed||'—')],
+      ['Born', a.dob ? fmtDate(parseISO(a.dob))+' · '+animalAgeText(a) : '—'],
+      ['Mother', dam ? link(dam) : '—'],
+      ['Father / sire', esc(a.sire||'—')],
+      ['Came', ({born:'Born on the farm', bought:'Bought', gift:'Gift / other'})[a.source]||'—'],
+      ['Added', a.dateAdded ? fmtDate(parseISO(a.dateAdded)) : '—'],
+      a.purpose ? ['Kept for', esc(a.purpose)] : null,
+      a.cage ? [p.cageLabel||'Pen', esc(a.cage)] : null,
+      a.colour ? ['Colour', esc(a.colour)] : null,
+      a.registration ? ['Registration', esc(a.registration)] : null,
+      (a.acquisitionCost && canSeeFinance()) ? ['Bought for', fmtMoney(a.acquisitionCost)] : null,
+      (a.exit && a.exit.saleAmount && canSeeFinance()) ? ['Sold for', fmtMoney(a.exit.saleAmount)+(a.exit.buyer?' to '+esc(a.exit.buyer):'')] : null,
+      (a.exit && a.exit.note) ? ['Exit note', esc(a.exit.note)] : null,
+      a.note ? ['Note', esc(a.note)] : null
+    ].filter(Boolean);
+    var photo = a.photoURL ? '<img src="'+esc(a.photoURL)+'" alt="'+esc(animalLabel(a))+'" style="width:96px;height:96px;border-radius:20px;object-fit:cover;flex:none">'
+      : '<span class="species-ico" style="width:96px;height:96px;flex:none;display:grid;place-items:center;border-radius:20px;background:var(--surface-2)"><span style="width:64px;height:64px;display:block">'+sp.icon+'</span></span>';
+    var photoCtl = readOnly ? '' : '<label class="btn sm" style="margin:0">'+ICONS.camera+(a.photoURL?'Change photo':'Add photo')+'<input type="file" accept="image/*" data-change="attach-photo:animal:'+spKey+'~'+a.id+'" style="display:none"></label>';
+    var btns = readOnly ? '' : (
+      (active ? '<button class="btn sm primary" data-action="open-animal-weight:'+spKey+':'+a.id+'">'+NAV_ICONS.plus+'Weight</button>' : '')+
+      '<button class="btn sm" data-action="open-animal-health:'+spKey+':'+a.id+'">'+NAV_ICONS.health+'Health record</button>'+
+      '<button class="btn sm" data-action="edit-animal:'+spKey+':'+a.id+'">'+ICONS.edit+'Edit</button>'+
+      (active ? '<button class="btn sm" data-action="open-animal-exit:'+spKey+':'+a.id+'">Sold / died / moved</button>' : '<button class="btn sm" data-action="animal-restore:'+spKey+':'+a.id+'">Back on the farm</button>'));
+    // Weight & growth
+    var weights = (a.weights||[]).slice().sort(function(x,y){ return x.date<y.date?-1:1; });
+    var growth = '';
+    if(weights.length>=2){
+      var w0 = weights[weights.length-2], w1 = weights[weights.length-1];
+      var d = Math.max(1, daysBetween(parseISO(w0.date), parseISO(w1.date)));
+      growth = '<span class="hint">'+((w1.kg-w0.kg)>=0?'+':'')+(Math.round((w1.kg-w0.kg)/d*1000))+' g a day since '+fmtDate(parseISO(w0.date),{day:'numeric',month:'short'})+'</span>';
+    }
+    var weightCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Weight &amp; growth</h3>'+growth+'</div>'+
+      (weights.length ? (weights.length>=2 ? areaChartSVG(weights.map(function(w){ return {label:fmtDate(parseISO(w.date)), short:fmtDate(parseISO(w.date),{day:'numeric',month:'short'}), value:w.kg}; }), 'var(--chart-1)', function(v){ return v.toLocaleString(); }, 'kg') : '')+
+        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th class="num">Weight</th><th>Note</th><th></th></tr></thead><tbody>'+
+        weights.slice().reverse().map(function(w){ return '<tr><td>'+fmtDate(parseISO(w.date))+'</td><td class="num">'+w.kg.toLocaleString()+' kg</td><td>'+esc(w.note||'—')+'</td><td><div class="row-actions">'+(readOnly?'':'<button class="icon-btn" data-action="delete-animal-weight:'+spKey+':'+a.id+':'+w.id+'" title="Delete">'+ICONS.trash+'</button>')+'</div></td></tr>'; }).join('')+
+        '</tbody></table></div>'
+      : '<div class="empty">'+ICONS.empty+'<div>No weights yet. Weigh regularly to follow growth and condition.</div></div>')+'</div>';
+    // Health
+    var health = (state.healthRecords||[]).filter(function(r){ return healthSpecies(r)===spKey && r.animalId===a.id; }).sort(function(x,y){ return x.date<y.date?1:-1; });
+    var groupHealth = (state.healthRecords||[]).filter(function(r){ return healthSpecies(r)===spKey && !r.animalId && !r.herdId; }).length;
+    var healthCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.health+'Health history</h3>'+(groupHealth?'<span class="hint">+ '+groupHealth+' whole-group record'+(groupHealth===1?'':'s')+' in Animal Health</span>':'')+'</div>'+
+      (health.length ? '<div class="task-list">'+health.map(function(r){
+          var st = r.type==='illness' ? (r.resolved?['good','Resolved']:['warn','Watching']) : (r.nextDueDate ? (r.nextDueDate<todayISO()?['bad','Overdue']:['info','Next '+fmtDate(parseISO(r.nextDueDate),{day:'numeric',month:'short'})]) : ['good','Done']);
+          return '<div class="task"><div class="task-body"><div class="task-title">'+esc(r.title)+'</div><div class="task-sub">'+healthTypeLabel(r.type)+' · '+fmtDate(parseISO(r.date))+(r.vet?' · '+esc(r.vet):'')+(r.note?' · '+esc(r.note):'')+'</div></div><span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions"><button class="icon-btn" data-action="edit-health:'+r.id+'" '+(readOnly?'disabled':'')+' title="Edit">'+ICONS.edit+'</button></div></div>';
+        }).join('')+'</div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No health records for this animal yet.</div></div>')+'</div>';
+    // Breeding & offspring
+    var matings = (lsRO(spKey).breedings||[]).filter(function(b){ return b.femaleId===a.id || b.maleId===a.id; }).sort(function(x,y){ return x.date<y.date?1:-1; });
+    var young = animalsOf(spKey).filter(function(x){ return x.damId===a.id; }).sort(function(x,y){ return (x.dob||'')<(y.dob||'')?1:-1; });
+    var breedCard = '';
+    if(a.sex!=='unknown'){
+      breedCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.breeding+'Breeding &amp; offspring</h3>'+
+        (a.sex==='female' && active && !readOnly ? '<button class="btn sm" data-action="open-add-breeding-for:'+spKey+':'+a.id+'">'+NAV_ICONS.plus+'Record mating</button>' : '')+'</div>'+
+        (matings.length ? '<div class="task-list">'+matings.map(function(b){
+            var st = breedingOutcomeStatus(b);
+            return '<div class="task"><div class="task-body"><div class="task-title">Mated '+fmtDate(parseISO(b.date))+(b.male?' with '+esc(b.male):'')+(b.female && b.maleId===a.id?' — '+esc(b.female):'')+'</div><div class="task-sub">'+(b.outcome==='born' ? (b.bornCount||0)+' born '+fmtDate(parseISO(b.bornDate)) : (b.expectedDate ? 'Expected '+fmtDate(parseISO(b.expectedDate)) : ''))+'</div></div><span class="status '+st[0]+'">'+st[1]+'</span>'+
+              (b.outcome==='born'||b.outcome==='failed'||readOnly ? '' : '<button class="btn sm" data-action="open-breeding-birth:'+spKey+':'+b.id+'">Record birth</button>')+'</div>';
+          }).join('')+'</div>' : '')+
+        (young.length ? '<div style="margin-top:'+(matings.length?'14':'0')+'px"><div class="hint" style="font-weight:700; margin-bottom:6px">Offspring registered ('+young.length+')</div>'+young.map(function(x){ return '<div class="kv-row">'+link(x)+'<span class="hint">'+(x.dob?fmtDate(parseISO(x.dob)):'')+' · '+animalStatusPill(x)+'</span></div>'; }).join('')+'</div>' : '')+
+        (!matings.length && !young.length ? '<div class="empty">'+ICONS.empty+'<div>No matings or offspring recorded.</div></div>' : '')+
+      '</div>';
+    }
+    return '<div class="card"><div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap">'+photo+
+        '<div style="flex:1; min-width:200px"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap"><h2 style="margin:0; font-size:22px">'+esc(animalLabel(a))+'</h2>'+animalStatusPill(a)+'</div>'+
+        '<div class="hint" style="margin-top:4px">'+esc([animalKindLabel(spKey,a)||sp.label, a.breed, animalAgeText(a)!=='—'?animalAgeText(a)+' old':''].filter(Boolean).join(' · '))+'</div>'+
+        '<div class="toolbar" style="margin-top:12px">'+photoCtl+btns+'</div>'+
+        '<button type="button" class="linklike" style="margin-top:10px" data-action="view-select:livestock:'+spKey+'-animals">← All '+esc(sp.plural)+' in the register</button></div></div>'+
+        '<div class="cattle-facts">'+facts.map(function(f){ return '<div><span>'+f[0]+'</span>'+f[1]+'</div>'; }).join('')+'</div>'+
+      '</div>'+
+      weightCard + healthCard + breedCard;
   }
 
   /* ============================= CATTLE (per animal) ============================= */
@@ -11258,6 +11613,21 @@
   // Cloud Function needed, since this isn't security-sensitive the way a
   // profile/role claim is.
   var ATTACH_ARRAY_BY_TYPE = { health:'healthRecords', expense:'expenses' };
+  // Finds the record a photo belongs to. Animals live inside their species
+  // (state.livestock[species].animals), addressed as "<species>~<animalId>".
+  function photoRecordIn(s, type, id){
+    if(type==='animal'){
+      var parts = String(id).split('~');
+      var d = s.livestock && s.livestock[parts[0]];
+      return d && Array.isArray(d.animals) ? (d.animals.find(function(x){ return x.id===parts[1]; }) || null) : null;
+    }
+    var arrName = ATTACH_ARRAY_BY_TYPE[type];
+    return arrName ? ((s[arrName]||[]).find(function(x){ return x.id===id; }) || null) : null;
+  }
+  function reopenAfterPhoto(type, id){
+    if(type==='animal'){ closeModal(); render(); return; }
+    openModal(type==='health' ? healthFormHtml(id) : moneyFormHtml('expense', id));
+  }
   function attachPhotoTo(type, id, file){
     if(!file || !id) return;
     if(!storage){ toast('Photo upload needs an internet connection.'); return; }
@@ -11279,12 +11649,11 @@
           return ref.getDownloadURL();
         }).then(function(downloadURL){
           mutate(function(s){
-            var arrName = ATTACH_ARRAY_BY_TYPE[type];
-            var rec = (s[arrName]||[]).find(function(x){return x.id===id;});
+            var rec = photoRecordIn(s, type, id);
             if(rec) rec.photoURL = downloadURL;
           });
           toast('Photo attached.');
-          openModal(type==='health' ? healthFormHtml(id) : moneyFormHtml('expense', id));
+          reopenAfterPhoto(type, id);
         }).catch(function(err){ toast((err&&err.message) || 'Could not upload that photo — please try again.'); });
       }, 'image/jpeg', 0.85);
     };
@@ -14187,6 +14556,8 @@
         confirmModal('Delete this entry?', function(){
           mutate(function(s){
             var d = (s.livestock||{})[a1]; if(!d) return;
+            var gone = (d.journal||[]).find(function(j){ return j.id===a2; });
+            if(gone && gone.linkedIncomeId) s.incomes = (s.incomes||[]).filter(function(x){ return x.id!==gone.linkedIncomeId; });
             d.journal = (d.journal||[]).filter(function(j){return j.id!==a2;});
           });
         });
@@ -14473,6 +14844,28 @@
         });
         break;
       case 'open-add-breeding': openModal(breedingFormHtml()); break;
+      case 'open-add-breeding-for': openModal(breedingFormHtml(a1, null, a2)); break;
+      case 'open-animal': ui.animalId = a2; openSpeciesPage(a1, a1+'-animal'); break;
+      case 'open-add-animal': openModal(animalFormHtml(a1)); break;
+      case 'edit-animal': openModal(animalFormHtml(a1, a2)); break;
+      case 'open-animal-weight': openModal(animalWeightFormHtml(a1, a2)); break;
+      case 'open-animal-exit': openModal(animalExitFormHtml(a1, a2)); break;
+      case 'open-animal-health': openModal(healthFormHtml(null, {species:a1, animalId:a2, type:'vaccination'})); break;
+      case 'delete-animal-weight':
+        confirmModal('Delete this weight?', function(){
+          mutate(function(s){ var d = s.livestock && s.livestock[a1]; var an = d && (d.animals||[]).find(function(x){ return x.id===a2; }); if(an) an.weights = (an.weights||[]).filter(function(w){ return w.id!==a3; }); });
+        });
+        break;
+      case 'animal-restore':
+        confirmModal('Put this animal back on the farm? A linked sale in Income is removed.', function(){
+          mutate(function(s){
+            var d = s.livestock && s.livestock[a1]; var an = d && (d.animals||[]).find(function(x){ return x.id===a2; }); if(!an) return;
+            if(an.exit && an.exit.linkedIncomeId) s.incomes = (s.incomes||[]).filter(function(x){ return x.id!==an.exit.linkedIncomeId; });
+            an.status = 'active'; an.exit = null;
+          });
+          toast('Back on the farm.');
+        });
+        break;
       case 'edit-breeding': openModal(breedingFormHtml(a1, a2)); break;
       case 'open-breeding-birth': openModal(breedingBirthFormHtml(a1, a2)); break;
       case 'delete-breeding':
@@ -14522,15 +14915,14 @@
       }
       case 'remove-photo': {
         var rpType=a1, rpId=a2;
-        var rpArrName = ATTACH_ARRAY_BY_TYPE[rpType];
-        var rpRec = rpArrName ? (state[rpArrName]||[]).find(function(x){return x.id===rpId;}) : null;
+        var rpRec = photoRecordIn(state, rpType, rpId);
         var rpOldURL = rpRec && rpRec.photoURL;
         mutate(function(s){
-          var rec = (s[rpArrName]||[]).find(function(x){return x.id===rpId;});
+          var rec = photoRecordIn(s, rpType, rpId);
           if(rec) rec.photoURL = null;
         });
         if(storage && rpOldURL){ try{ storage.refFromURL(rpOldURL).delete().catch(function(){}); }catch(e){} }
-        openModal(rpType==='health' ? healthFormHtml(rpId) : moneyFormHtml('expense', rpId));
+        reopenAfterPhoto(rpType, rpId);
         break;
       }
       case 'restore-trash': restoreTrashItem(a1); break;
@@ -14949,6 +15341,13 @@
     if(name.indexOf('health-filter:')===0){
       ui.healthFilter = Object.assign({}, ui.healthFilter||{}); ui.healthFilter[name.split(':')[1]] = el.value;
       setPageFor('health-log', 1); render(); return;
+    }
+    if(name.indexOf('animal-filter:')===0){
+      var afParts = name.split(':');
+      ui.animalFilter = ui.animalFilter || {};
+      ui.animalFilter[afParts[1]] = Object.assign({}, ui.animalFilter[afParts[1]]||{});
+      ui.animalFilter[afParts[1]][afParts[2]] = el.value;
+      setPageFor('animals-'+afParts[1], 1); render(); return;
     }
     if(name.indexOf('inv-filter:')===0){
       ui.invFilter = Object.assign({}, ui.invFilter||{}); ui.invFilter[name.split(':')[1]] = el.value;
@@ -15619,11 +16018,29 @@
     if(name==='livestock-journal'){
       var ljSpKey = val('species'), ljId = val('id') || null;
       var ljDate = val('date'), ljQty = Math.max(0, Number(val('quantity')||0)), ljNote = val('note') || '';
+      var ljSp = livestockSpecies(ljSpKey);
+      if(!ljDate || ljDate > todayISO()){ toast('Pick a date up to today.'); return; }
+      var ljUses = {}, ljUsed = 0;
+      if(isMilkJournal(ljSp)){
+        MILK_USES.forEach(function(u){ var v = Math.max(0, Number(val(u[0])||0)); ljUses[u[0]] = Math.round(v*10)/10; ljUsed += v; });
+        if(ljUsed > ljQty + 0.001){ toast('Sold, home, calves and spoiled add up to '+(Math.round(ljUsed*10)/10)+' L — more than the '+ljQty+' L milked.'); return; }
+      }
+      var ljPriceRaw = Number(val('pricePerL')||0), ljCur = val('currency'), ljBuyer = String(val('buyer')||'').trim();
       mutate(function(s){
         s.livestock = s.livestock || {};
         var d = s.livestock[ljSpKey] = s.livestock[ljSpKey] || {herd:[], journal:[]};
-        if(ljId){ var j = d.journal.find(function(x){return x.id===ljId;}); if(j){ j.date=ljDate; j.quantity=ljQty; j.note=ljNote; } }
-        else { d.journal.push({id:uid('lvj'), date:ljDate, quantity:ljQty, note:ljNote}); }
+        var j = ljId ? d.journal.find(function(x){return x.id===ljId;}) : null;
+        if(!j){ j = {id:uid('lvj')}; d.journal.push(j); }
+        j.date = ljDate; j.quantity = ljQty; j.note = ljNote;
+        if(isMilkJournal(ljSp)){
+          Object.keys(ljUses).forEach(function(k){ if(ljUses[k]) j[k] = ljUses[k]; else delete j[k]; });
+          if(val('pricePerL')!==null){
+            j.pricePerL = ljPriceRaw>0 ? fromCurrency(ljPriceRaw, ljCur) : 0;
+            j.buyer = ljBuyer;
+            var rev = Math.round((j.soldL||0) * j.pricePerL * 100)/100;
+            syncAnimalMoney(s, j, 'linkedIncomeId', 'incomes', rev, ljDate, (ljSp && ljSp.incomeCategory) || 'Milk Sales', 'Milk: '+(j.soldL||0)+' L sold'+(ljBuyer?' to '+ljBuyer:''));
+          }
+        }
       });
       closeModal(); toast(ljId?'Saved.':'Logged.');
       return;
@@ -16186,6 +16603,13 @@
       var brSpecies = livestockSpecies(brSp);
       if(!brSpecies){ toast('Pick the animals.'); return; }
       var brDate = val('date'), brFemale = (val('female')||'').trim();
+      // A registered female/male picked from the list decides the species
+      // and fills in the name, so the mating shows on that animal's profile.
+      var brFRef = String(val('femaleRef')||'').split('~'), brMRef = String(val('maleRef')||'').split('~');
+      var brFemaleId = null, brMaleId = null, brMaleName = (val('male')||'').trim();
+      if(brFRef[1]){ var brFa = animalById(brFRef[0], brFRef[1]); if(brFa){ brSp = brFRef[0]; brSpecies = livestockSpecies(brSp); brFemaleId = brFa.id; brFemale = animalLabel(brFa); } }
+      if(brMRef[1] && brMRef[0]===brSp){ var brMa = animalById(brMRef[0], brMRef[1]); if(brMa){ brMaleId = brMa.id; brMaleName = animalLabel(brMa); } }
+      if(brFemaleId && brMRef[1] && brMRef[0]!==brSp){ toast('The male must be the same kind of animal as the female.'); return; }
       if(!brDate || !brFemale){ toast('Enter the date and the female.'); return; }
       var brExpected = val('expectedDate') || (gestationDaysFor(brSp) ? addDaysISO(brDate, gestationDaysFor(brSp)) : null);
       if(brExpected && brExpected < brDate){ toast('The expected birth can\'t be before the mating date.'); return; }
@@ -16195,11 +16619,78 @@
         d.breedings = Array.isArray(d.breedings) ? d.breedings : [];
         var b = brId ? d.breedings.find(function(x){ return x.id===brId; }) : null;
         if(!b){ b = {id:uid('brd'), outcome:'pending'}; d.breedings.push(b); }
-        b.date = brDate; b.female = brFemale; b.male = (val('male')||'').trim(); b.method = val('method')||'natural';
+        b.date = brDate; b.female = brFemale; b.male = brMaleName; b.method = val('method')||'natural';
+        b.femaleId = brFemaleId; b.maleId = brMaleId;
         b.expectedDate = brExpected; b.note = (val('note')||'').trim();
         var oc = val('outcome'); if(oc && b.outcome!=='born') b.outcome = oc;
       });
       closeModal(); toast(brId ? 'Saved.' : 'Mating recorded'+(brExpected ? ' — expected around '+fmtDate(parseISO(brExpected))+'.' : '.'));
+      return;
+    }
+    if(name==='animal'){
+      var anSp = val('species'), anId = val('id') || null, anSpecies = livestockSpecies(anSp);
+      if(!anSpecies || !speciesHasRegister(anSpecies)){ toast('Pick the animals.'); return; }
+      var anTag = String(val('tag')||'').trim(), anName = String(val('name')||'').trim();
+      var anDob = val('dob') || '', anAdded = val('dateAdded') || todayISO();
+      var anErr = function(msg){ var el = document.getElementById('animal-form-error'); if(el) el.innerHTML = '<div class="cattle-form-error">'+esc(msg)+'</div>'; else toast(msg); };
+      if(anDob && anDob > todayISO()) return anErr('The date of birth can\'t be in the future.');
+      if(anDob && anAdded < anDob) return anErr('The date added can\'t be before the date of birth.');
+      if(anTag && animalsOf(anSp).some(function(x){ return x.id!==anId && String(x.tag||'').toLowerCase()===anTag.toLowerCase(); })) return anErr('Tag “'+anTag+'” is already used by another '+anSpecies.singular+'. Each animal needs its own tag.');
+      var anWeight = Number(val('weightKg')||0);
+      var anCostRaw = Number(val('acquisitionCost')||0), anCur = val('currency');
+      var anSaved = null;
+      mutate(function(s){
+        s.livestock = s.livestock || {};
+        var d = s.livestock[anSp] = s.livestock[anSp] || {herd:[], journal:[]};
+        d.animals = Array.isArray(d.animals) ? d.animals : [];
+        var a = anId ? d.animals.find(function(x){ return x.id===anId; }) : null;
+        if(!a){ a = {id:uid('ani'), status:'active', weights:[]}; d.animals.push(a); }
+        a.tag = anTag || a.tag || nextAnimalTag(s, anSp); a.name = anName;
+        if(val('kind')) a.kind = val('kind');
+        a.sex = val('sex') || 'unknown'; a.breed = String(val('breed')||'').trim();
+        a.dob = anDob; a.dateAdded = anAdded; a.source = val('source') || 'bought';
+        a.damId = val('damId') || null; a.sire = String(val('sire')||'').trim();
+        ['purpose','cage','colour','registration'].forEach(function(k){ var v = val(k); if(v!==null) a[k] = String(v).trim(); });
+        a.note = String(val('note')||'').trim();
+        if(!anId && anWeight>0) a.weights = [{id:uid('wt'), date:todayISO(), kg:Math.round(anWeight*100)/100, note:'At registration'}];
+        var cost = anCostRaw>0 ? fromCurrency(anCostRaw, anCur) : 0;
+        a.acquisitionCost = cost;
+        syncAnimalMoney(s, a, 'linkedAcqExpenseId', 'expenses', cost, anAdded, 'Livestock Purchase', 'Bought '+anSpecies.singular+' '+(a.name||a.tag));
+        anSaved = a.id;
+      });
+      closeModal();
+      toast(anId ? 'Saved.' : 'Registered as '+(animalById(anSp, anSaved)||{}).tag+'.');
+      if(!anId){ ui.animalId = anSaved; setView('livestock', anSp+'-animal'); render(); }
+      return;
+    }
+    if(name==='animal-weight'){
+      var wSp = val('species'), wId = val('id'), wDate = val('date'), wKg = Number(val('kg')||0);
+      var wA = animalById(wSp, wId);
+      if(!wA){ toast('That animal is no longer listed.'); closeModal(); return; }
+      if(!(wKg>0) || wKg>2000){ toast('Enter a weight in kg.'); return; }
+      if(!wDate || wDate > todayISO() || (wA.dob && wDate < wA.dob)){ toast('Pick a date between birth and today.'); return; }
+      mutate(function(s){
+        var a = s.livestock[wSp].animals.find(function(x){ return x.id===wId; }); if(!a) return;
+        a.weights = (a.weights||[]).filter(function(w){ return w.date!==wDate; }).concat([{id:uid('wt'), date:wDate, kg:Math.round(wKg*100)/100, note:String(val('note')||'').trim()}]);
+      });
+      closeModal(); toast('Weight saved.');
+      return;
+    }
+    if(name==='animal-exit'){
+      var xSp = val('species'), xId = val('id'), xReason = val('reason') || 'sold', xDate = val('date');
+      var xA = animalById(xSp, xId), xSpecies = livestockSpecies(xSp);
+      if(!xA || !xSpecies){ toast('That animal is no longer listed.'); closeModal(); return; }
+      if(!xDate || xDate > todayISO() || (xA.dateAdded && xDate < xA.dateAdded)){ toast('Pick a date between when it was added and today.'); return; }
+      var xAmtRaw = Number(val('saleAmount')||0), xCur = val('currency');
+      mutate(function(s){
+        var a = s.livestock[xSp].animals.find(function(x){ return x.id===xId; }); if(!a) return;
+        var exit = Object.assign({}, a.exit||{}, {date:xDate, reason:xReason, note:String(val('note')||'').trim(), buyer:String(val('buyer')||'').trim()});
+        var amt = (xReason==='sold' && xAmtRaw>0) ? fromCurrency(xAmtRaw, xCur) : 0;
+        exit.saleAmount = amt;
+        syncAnimalMoney(s, exit, 'linkedIncomeId', 'incomes', amt, xDate, xSpecies.incomeCategory || 'Other', 'Sold '+xSpecies.singular+' '+(a.name||a.tag)+(exit.buyer?' to '+exit.buyer:''));
+        a.exit = exit; a.status = xReason;
+      });
+      closeModal(); toast(xReason==='sold' ? 'Sale recorded.' : 'Recorded.');
       return;
     }
     if(name==='breeding-birth'){
@@ -16208,20 +16699,30 @@
       var bbSpecies = livestockSpecies(bbSp);
       if(!bbSpecies || !bbDate){ toast('Pick the date of birth.'); return; }
       if(!bbAlive && !bbDead){ toast('Enter how many were born.'); return; }
-      var bbAdd = !!val('addToHerd');
+      var bbMode = val('addMode') || (val('addToHerd') ? 'herd' : 'none');
+      var bbAdd = bbMode!=='none';
       mutate(function(s){
         var d = s.livestock && s.livestock[bbSp]; if(!d || !Array.isArray(d.breedings)) return;
         var b = d.breedings.find(function(x){ return x.id===bbId; }); if(!b) return;
         b.outcome = 'born'; b.bornDate = bbDate; b.bornCount = bbAlive; b.bornDead = bbDead;
         if(val('note')) b.note = ((b.note?b.note+' · ':'')+val('note')).slice(0, 300);
-        if(bbAdd && bbAlive>0){
+        if(bbMode==='register' && bbAlive>0){
+          d.animals = Array.isArray(d.animals) ? d.animals : [];
+          b.youngIds = [];
+          for(var yi=0; yi<bbAlive; yi++){
+            var young = {id:uid('ani'), tag:nextAnimalTag(s, bbSp), name:'', sex:'unknown', breed:'', dob:bbDate, dateAdded:bbDate, source:'born', damId:b.femaleId||null, sire:b.male||'', status:'active', weights:[], note:'Born to '+(b.female||'')};
+            var dam = b.femaleId ? d.animals.find(function(x){ return x.id===b.femaleId; }) : null;
+            if(dam){ young.breed = dam.breed||''; if(dam.kind) young.kind = dam.kind; }
+            d.animals.push(young); b.youngIds.push(young.id);
+          }
+        } else if(bbMode==='herd' && bbAlive>0){
           d.herd = Array.isArray(d.herd) ? d.herd : [];
           var hb = {id:uid('herd'), dateAdded:bbDate, label:'Born to '+(b.female||bbSpecies.label), count:bbAlive, source:'Born on the farm', removals:[]};
           d.herd.push(hb); b.herdId = hb.id;
         }
       });
       closeModal();
-      if(bbAlive) celebrate({ title:'🎉 '+bbAlive+' '+(bbAlive===1?bbSpecies.singular:bbSpecies.plural)+' born!', subtitle: bbAdd ? 'Added to the '+bbSpecies.label+' herd.' : 'Birth recorded.' });
+      if(bbAlive) celebrate({ title:'🎉 '+bbAlive+' '+(bbAlive===1?bbSpecies.singular:bbSpecies.plural)+' born!', subtitle: bbMode==='register' ? 'Registered with their own tags — set each one\'s sex from its profile.' : (bbAdd ? 'Added to the '+bbSpecies.label+' herd.' : 'Birth recorded.') });
       else toast('Birth recorded.');
       return;
     }
