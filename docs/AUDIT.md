@@ -78,7 +78,7 @@ section at the end is updated as each phase finishes.
 | Invoices / money customers owe (credit sales) | ✅ Added in Phase 5 |
 | Customers directory with purchase history | ✅ Exists |
 | Team accounts, roles, configurable permissions, messages, audit log | ✅ Exists |
-| **Attendance, leave, assigned duties, performance** | ❌ Missing |
+| Attendance, leave, assigned duties, performance | ✅ Added in Phase 5 |
 | Sensors: devices, keys, readings, history, thresholds, alerts | ✅ Exists (shows "not connected" honestly) |
 | Careers & recruitment, contact inbox | ✅ Exists |
 | Reports with date ranges, PDF and Excel export | ✅ Exists |
@@ -146,3 +146,19 @@ Tests: 22 end-to-end checks covering registration, duplicate tags, weights, grow
 Not changed: customer names and phone numbers stay in the shared farm record, visible to the team, because supervisors and farmhands record sales to customers by name.
 
 Tests: 24 emulator checks (money rules + the real move function), 16 end-to-end checks of the move (owner, Trash, farmhand device), 16 end-to-end checks of suppliers, credit, payments, invoices and balances; all earlier suites re-run with no failures.
+
+### Phase 5 (employees) — what changed and how it was tested
+
+| Item | Change |
+| --- | --- |
+| HR details | Department, start date, contract, annual leave allowance and emergency contact per person (Attendance → tap a name). Administrator and co-administrator only; each person sees their own. |
+| Attendance | Daily register for supervisors and managers (Present, Late, Half day, Absent, On leave, Day off) with a date picker and month summary with attendance rate. Everyone can check themselves in (marked late after the "Work starts at" time in Farm Rules) but cannot overwrite a supervisor's mark. Approved leave counts automatically. |
+| Leave | Employees request leave (annual, sick, compassionate, maternity, paternity, unpaid, other); days counted Monday–Saturday; overlaps refused. Managers approve or decline with a note, record leave for someone, see who is off and everyone's balance. Supervisors cannot see leave reasons. |
+| Duties | Supervisors and managers assign duties with a due date and priority; the person marks them done with a note; overdue highlighted; filters by status and person. |
+| Performance | Managers write reviews (five areas rated 1–5, strengths, improvements, goals), private by default; shared reviews can be read, acknowledged and commented on by the employee. |
+| Notifications | New leave request → administrator and co-administrator; decision → employee; new duty → the person; duty done → whoever assigned it. In-app plus phone alert (functions/hr.js). |
+| Dashboard | "Team today" for supervisors and managers; "My day" (check-in and duties) for everyone else. |
+
+Tests: 32 rule checks in the Firestore emulator (privacy between staff, check-in limits, approvals, duty and review permissions), 5 trigger checks for notifications, and 16 end-to-end checks as owner and farmhand. All earlier suites re-run with no failures.
+
+Not done: configurable permissions for these features (they follow fixed roles: managers, supervisors, everyone); payroll is not linked to attendance.

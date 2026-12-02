@@ -74,6 +74,8 @@ Object.assign(exports, payrollMod.triggers);
 // Team recognition ("Kudos") — congratulations + an optional reward note,
 // to one team member or everyone at once — see kudos.js.
 Object.assign(exports, require('./kudos')(admin, db).triggers);
+// Employee features: leave and duty notifications — see hr.js.
+Object.assign(exports, require('./hr')(admin, db).triggers);
 
 const MPESA_CONSUMER_KEY = defineSecret('MPESA_CONSUMER_KEY');
 const MPESA_CONSUMER_SECRET = defineSecret('MPESA_CONSUMER_SECRET');

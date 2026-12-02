@@ -1197,6 +1197,10 @@
     {key:'team-group', label:'Team', icon:NAV_ICONS.team, children:[
       {key:'team', label:'Manage team', icon:NAV_ICONS.team},
       {key:'directory', label:'Team directory', icon:NAV_ICONS.directory},
+      {key:'attendance', label:'Attendance', icon:NAV_ICONS.calendar},
+      {key:'duties', label:'Duties', icon:NAV_ICONS.inventory},
+      {key:'leave', label:'Leave', icon:NAV_ICONS.calendar},
+      {key:'performance', label:'Performance', icon:NAV_ICONS.reports},
       {key:'messages', label:'Messages', icon:NAV_ICONS.messages},
       {key:'signoffs', label:'Pending signatures', icon:NAV_ICONS.signoffs}
     ]},
@@ -1497,7 +1501,7 @@
   var ZONE_OF_SECTION = { flock:'poultry', eggs:'poultry', feed:'poultry', health:'poultry', sensors:'poultry', breeding:'cattle', production:'poultry', inventory:'poultry',
     livestock:'cattle', crops:'crops',
     income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', suppliers:'money', payroll:'money', mypay:'money',
-    team:'team', directory:'team', messages:'team', signoffs:'team' };
+    team:'team', directory:'team', messages:'team', signoffs:'team', attendance:'team', leave:'team', duties:'team', performance:'team' };
   // One consistent brand colour for the phone status bar on every page
   // (forest green), matching the single palette in styles.css.
   var ZONE_STATUS_BAR = { // phone status-bar colour per zone: [light, dark]
@@ -1532,7 +1536,7 @@
   // remembered per page (section + its Viewing choice). Works on every
   // section automatically, so new cards get their own tab too. The home
   // Overview dashboard and the Messages feed stay as one page on purpose.
-  var CARD_TABS_SKIP = { overview:1, messages:1 };
+  var CARD_TABS_SKIP = { overview:1, messages:1, attendance:1, duties:1 };
   function cardTabKey(label){ return String(label||'').replace(/\([^)]*\)/g,'').replace(/[0-9]+/g,'').replace(/\s+/g,' ').trim(); }
   function applyCardTabs(){
     var panel = document.getElementById('panel');
@@ -2302,6 +2306,8 @@
     var row2 = money ? [money, production] : [production, feed];
     var row3 = money ? [dashBalancesCardHTML() || feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
     if(money && dashBalancesCardHTML()) row2.push(feed);
+    var teamCard = dashTeamCardHTML();
+    if(teamCard) row3.unshift(teamCard);
     var isEmpty = totalAnimals===0 && state.eggs.length===0 && state.expenses.length===0 && state.incomes.length===0;
     return dashHeroHTML() + dashSectorsHTML() +
       (isEmpty ? '<div class="banner good">Welcome! Start by adding your animals — open <strong>&nbsp;Poultry&nbsp;</strong> or <strong>&nbsp;Livestock&nbsp;</strong> in the menu — then log production, feed and money as you go.</div>' : '') +
@@ -4190,7 +4196,8 @@
   var MILK_USES = [['soldL','Sold'],['homeL','Used at home'],['calvesL','Fed to calves'],['spoiledL','Spoiled / thrown away']];
   function isMilkJournal(sp){ return !!sp && sp.journalLabel==='Milk'; }
   function milkUseFieldsHTML(j){
-    var price = j && j.pricePerL ? (j.pricePerL * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var defPrice = j ? j.pricePerL : farmRules().milkPriceLitre;
+    var price = defPrice ? (defPrice * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
     return '<div class="hint" style="margin:12px 0 6px; font-weight:700">Where the milk went (optional)</div>'+
       '<div class="field-grid">'+MILK_USES.map(function(u){ return '<div class="field-row"><label>'+u[1]+' (L)</label><input class="field" type="number" min="0" step="0.1" name="'+u[0]+'" value="'+(j&&j[u[0]]?j[u[0]]:'')+'" placeholder="0"></div>'; }).join('')+'</div>'+
       (isVetUser() ? '' : '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Price per litre sold</label><input class="field" type="number" min="0" step="0.01" name="pricePerL" value="'+price+'" placeholder="e.g. 55"></div><div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div><div class="field-row"><label>Buyer</label><input class="field" type="text" name="buyer" maxlength="60" value="'+(j?esc(j.buyer||''):'')+'" placeholder="e.g. Brookside, neighbours"></div></div>'+
@@ -8336,6 +8343,368 @@
       '<div class="table-wrap"><table><thead><tr><th>Date</th><th>'+(kind==='income'?'Customer':'Supplier')+'</th><th>Category</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   }
 
+
+  /* ============================= EMPLOYEES (attendance, leave, duties, reviews) ============================= */
+  // Personal staff records live in their own collections, never in the
+  // shared farm record (see firestore.rules → "Employee features"):
+  //   staffProfiles/{uid}   department, start date, contract, leave allowance
+  //   attendance/{date_uid} one mark per person per day
+  //   leaveRequests/{id}    requested by the employee, decided by a manager
+  //   duties/{id}           work assigned to a person, marked done by them
+  //   performanceReviews/{id} written by a manager, optionally shared
+  // Managers = administrator & co-administrator; team leads = managers and
+  // supervisors. Everyone else sees only their own records.
+  var hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] };
+  var hrSyncKey = null, hrUnsubs = [];
+  var LEAVE_TYPES = [['annual','Annual leave'],['sick','Sick leave'],['compassionate','Compassionate leave'],['maternity','Maternity leave'],['paternity','Paternity leave'],['unpaid','Unpaid leave'],['other','Other']];
+  var ATT_STATUSES = [['present','Present','good'],['late','Late','warn'],['half','Half day','warn'],['absent','Absent','bad'],['leave','On leave','info'],['off','Day off','info']];
+  var REVIEW_AREAS = [['reliability','Reliability & attendance'],['quality','Quality of work'],['animalCare','Animal care'],['teamwork','Teamwork'],['initiative','Initiative']];
+  var DEFAULT_LEAVE_DAYS = 21;
+  function isHrManagerUI(){ return isAdminLevel(); }
+  function isTeamLeadUI(){ return isAdminLevel() || isSupervisorUser(); }
+  function leaveTypeLabel(t){ var x = LEAVE_TYPES.find(function(l){ return l[0]===t; }); return x ? x[1] : 'Leave'; }
+  function attStatus(k){ return ATT_STATUSES.find(function(a){ return a[0]===k; }) || null; }
+  function staffList(){ return (teamUsers||[]).filter(function(u){ return !u.disabled; }).sort(function(a,b){ return staffName(a).localeCompare(staffName(b)); }); }
+  function staffName(u){ return (u && (u.name || u.email)) || 'Team member'; }
+  function staffByUid(uid){ return (teamUsers||[]).find(function(u){ return u.uid===uid; }) || (currentUser && currentUser.uid===uid ? currentUser : null); }
+  function staffNameByUid(uid){ return staffName(staffByUid(uid)); }
+  function staffProfile(uid){ return hr.profiles[uid] || {}; }
+  function staffDept(uid){ return staffProfile(uid).department || ''; }
+  function leaveDaysBetween(a, b){
+    if(!a || !b || b < a) return 0;
+    var n = 0, d = parseISO(a), end = parseISO(b);
+    while(d <= end){ if(d.getDay()!==0) n++; d = addDays(d, 1); }   // Sundays are rest days
+    return n;
+  }
+  function leaveCovering(uid, iso){ return hr.leave.find(function(l){ return l.uid===uid && l.status==='approved' && l.start<=iso && l.end>=iso; }) || null; }
+  function leaveTakenThisYear(uid, type){
+    var y = todayISO().slice(0,4);
+    return hr.leave.filter(function(l){ return l.uid===uid && l.status==='approved' && (!type || l.type===type) && l.start.slice(0,4)===y; }).reduce(function(a,l){ return a+(l.days||0); }, 0);
+  }
+  function leaveAllowance(uid){ var p = staffProfile(uid); return p.leaveDays!=null && p.leaveDays!=='' ? Number(p.leaveDays) : DEFAULT_LEAVE_DAYS; }
+
+  function stopHrSync(){ hrUnsubs.forEach(function(u){ try{ u(); }catch(e){} }); hrUnsubs = []; hrSyncKey = null; hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] }; }
+  function startHrSync(){
+    if(!db || !currentUser || !currentUser.role) return;
+    var key = currentUser.uid+'|'+(isHrManagerUI()?'mgr':(isTeamLeadUI()?'lead':'self'));
+    if(hrSyncKey===key) return;
+    stopHrSync(); hrSyncKey = key;
+    var uid = currentUser.uid;
+    function listen(q, apply){ hrUnsubs.push(q.onSnapshot(function(snap){ apply(snap); render(); }, function(){ /* keep last known */ })); }
+    function rows(snap){ var out = []; snap.forEach(function(d){ out.push(Object.assign({id:d.id}, d.data())); }); return out; }
+    if(isHrManagerUI()) listen(db.collection('staffProfiles'), function(snap){ hr.profiles = {}; snap.forEach(function(d){ hr.profiles[d.id] = d.data(); }); });
+    else hrUnsubs.push(db.collection('staffProfiles').doc(uid).onSnapshot(function(d){ hr.profiles = {}; if(d.exists) hr.profiles[uid] = d.data(); render(); }, function(){}));
+    var since = toISO(startOfMonth(addDays(startOfMonth(new Date()), -1)));
+    listen(isTeamLeadUI() ? db.collection('attendance').where('date','>=',since) : db.collection('attendance').where('uid','==',uid), function(snap){ hr.attendance = rows(snap); });
+    listen(isHrManagerUI() ? db.collection('leaveRequests') : db.collection('leaveRequests').where('uid','==',uid), function(snap){ hr.leave = rows(snap); });
+    listen(isTeamLeadUI() ? db.collection('duties') : db.collection('duties').where('assigneeUid','==',uid), function(snap){ hr.duties = rows(snap); });
+    listen(isHrManagerUI() ? db.collection('performanceReviews') : db.collection('performanceReviews').where('uid','==',uid).where('shared','==',true), function(snap){ hr.reviews = rows(snap); });
+  }
+  function hrWrite(promise, okMsg){
+    return promise.then(function(){ if(okMsg) toast(okMsg); }).catch(function(err){
+      toast(err && err.code==='permission-denied' ? 'Not saved — your account can\'t change that record.' : 'Not saved — check your connection and try again.');
+    });
+  }
+  function staffOptionsHTML(cur, includeEmpty){
+    return (includeEmpty ? '<option value="">Choose a person…</option>' : '')+staffList().map(function(u){ return '<option value="'+esc(u.uid)+'" '+(cur===u.uid?'selected':'')+'>'+esc(staffName(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</option>'; }).join('');
+  }
+
+  // ---- HR details (manager) ----
+  function staffHrFormHtml(uid){
+    var u = staffByUid(uid), p = staffProfile(uid);
+    var depts = {}; Object.keys(hr.profiles).forEach(function(k){ if(hr.profiles[k].department) depts[hr.profiles[k].department] = 1; });
+    ['Poultry','Dairy','Livestock','Crops','Office & finance','Maintenance','Security'].forEach(function(d){ depts[d] = 1; });
+    var inp = function(name, label, type, ph){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(p[name]==null?'':p[name])+'" placeholder="'+esc(ph||'')+'" maxlength="80"></div>'; };
+    return '<div class="modal-head"><h3>HR details — '+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">'+esc(roleLabel(u||{}))+' · Only you and the co-administrator can see this; '+esc(staffName(u))+' sees their own.</p>'+
+      '<form data-form="staff-hr"><input type="hidden" name="uid" value="'+esc(uid)+'">'+
+        '<div class="field-grid"><div class="field-row"><label>Department</label><input class="field" name="department" list="dept-list" value="'+esc(p.department||'')+'" maxlength="40"><datalist id="dept-list">'+Object.keys(depts).sort().map(function(d){ return '<option value="'+esc(d)+'">'; }).join('')+'</datalist></div>'+
+          inp('startDate','Start date','date')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Contract</label><select class="field" name="contract">'+[['permanent','Permanent'],['contract','Fixed-term contract'],['casual','Casual / daily'],['intern','Intern / attachment']].map(function(o){ return '<option value="'+o[0]+'" '+(p.contract===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+          '<div class="field-row"><label>Annual leave (days a year)</label><input class="field" type="number" min="0" max="60" name="leaveDays" value="'+esc(p.leaveDays==null?DEFAULT_LEAVE_DAYS:p.leaveDays)+'"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyName','Emergency contact')+inp('emergencyPhone','Emergency phone','tel')+'</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Notes</label><input class="field" name="notes" maxlength="300" value="'+esc(p.notes||'')+'"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+
+  // ---- Attendance ----
+  function attFor(uid, iso){ return hr.attendance.find(function(a){ return a.uid===uid && a.date===iso; }) || null; }
+  function attendancePanel(){
+    startHrSync();
+    var today = todayISO();
+    if(!isTeamLeadUI()){
+      var mine = attFor(currentUser.uid, today);
+      var month = getRange('month');
+      var list = hr.attendance.filter(function(a){ return a.uid===currentUser.uid && a.date>=month.startISO && a.date<=month.endISO; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      var counts = {}; list.forEach(function(a){ counts[a.status] = (counts[a.status]||0)+1; });
+      return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Today</h3><span class="hint">'+fmtDate(new Date(),{weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
+          (mine ? '<p style="margin:0">'+attStatusPill(mine)+(mine.checkIn?' <span class="hint">at '+esc(mine.checkIn)+'</span>':'')+(mine.markedBy!==currentUser.uid?' <span class="hint">· confirmed by '+esc(staffNameByUid(mine.markedBy))+'</span>':'')+'</p>'
+            : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0">'+attStatusPill({status:'leave'})+' — enjoy your leave.</p>' : '<button class="btn primary" data-action="att-checkin">'+ICONS.check+'Check in now</button>'))+'</div>'+
+        '<div class="card"><div class="card-title"><h3>This month</h3><span class="hint">'+esc(month.label)+'</span></div>'+
+          '<div class="mini-stats" style="margin-bottom:12px">'+ATT_STATUSES.slice(0,4).map(function(s){ return '<div class="mini-stat"><span>'+s[1]+'</span><strong>'+(counts[s[0]]||0)+'</strong></div>'; }).join('')+'</div>'+
+          (list.length ? '<div class="task-list">'+list.map(function(a){ return '<div class="task"><div class="task-body"><div class="task-title">'+fmtDate(parseISO(a.date),{weekday:'short',day:'numeric',month:'short'})+'</div><div class="task-sub">'+(a.checkIn?'In '+esc(a.checkIn):'')+(a.note?' · '+esc(a.note):'')+'</div></div>'+attStatusPill(a)+'</div>'; }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No attendance recorded this month yet.</div></div>')+
+        '</div>';
+    }
+    var date = ui.attDate || today;
+    var people = staffList();
+    var counts = {present:0, late:0, half:0, absent:0, leave:0, off:0, none:0};
+    var rows = people.map(function(u){
+      var a = attFor(u.uid, date), lv = leaveCovering(u.uid, date);
+      var st = a ? a.status : (lv ? 'leave' : null);
+      counts[st || 'none']++;
+      var btns = ATT_STATUSES.map(function(s){ return '<button type="button" class="chip'+(st===s[0]?' active':'')+'" data-action="att-mark:'+u.uid+':'+s[0]+'" '+(readOnly?'disabled':'')+'>'+s[1]+'</button>'; }).join('');
+      return '<tr><td><button type="button" class="linklike" data-action="'+(isHrManagerUI()?'open-staff-hr:'+u.uid:'nav:attendance')+'">'+esc(staffName(u))+'</button><div class="hint">'+esc(roleLabel(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</div></td>'+
+        '<td>'+(a && a.checkIn ? esc(a.checkIn)+(a.markedBy===u.uid?' <span class="hint">(self)</span>':'') : (lv && !a ? '<span class="hint">'+esc(leaveTypeLabel(lv.type))+'</span>' : '—'))+'</td>'+
+        '<td><div class="chip-row" style="gap:6px">'+btns+'</div></td></tr>';
+    }).join('');
+    // Month summary
+    var mr = getRange('month', parseISO(date));
+    var summary = people.map(function(u){
+      var c = {}; hr.attendance.forEach(function(a){ if(a.uid===u.uid && a.date>=mr.startISO && a.date<=mr.endISO) c[a.status] = (c[a.status]||0)+1; });
+      var worked = (c.present||0)+(c.late||0)+(c.half||0)*0.5, expected = worked + (c.absent||0);
+      return '<tr><td>'+esc(staffName(u))+'</td>'+ATT_STATUSES.map(function(s){ return '<td class="num">'+(c[s[0]]||0)+'</td>'; }).join('')+'<td class="num">'+(expected ? Math.round(100*worked/expected)+'%' : '—')+'</td></tr>';
+    }).join('');
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Present', icon:NAV_ICONS.team, value:(counts.present+counts.late+counts.half)+'/'+people.length, foot:'<span>'+counts.late+' late · '+counts.half+' half day</span>'})+
+        kpiHTML({label:'Absent', icon:NAV_ICONS.alert, tone: counts.absent?'bad':'', value:String(counts.absent), foot:'<span>without leave</span>'})+
+        kpiHTML({label:'On leave / off', icon:NAV_ICONS.calendar, tone:'info', value:String(counts.leave+counts.off), foot:'<span>approved leave counts automatically</span>'})+
+        kpiHTML({label:'Not marked yet', icon:NAV_ICONS.inventory, tone: counts.none?'gold':'', value:String(counts.none), foot:'<span>'+(date===today?'today':fmtDate(parseISO(date)))+'</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Daily register</h3>'+
+        '<div class="toolbar"><input class="field" type="date" value="'+esc(date)+'" max="'+today+'" data-change="att-date" aria-label="Date"></div></div>'+
+        (people.length ? '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Checked in</th><th>Mark</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+          : '<div class="empty">'+ICONS.empty+'<div>No team members yet. Add them in Team → Manage team.</div></div>')+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Month summary</h3><span class="hint">'+esc(mr.label)+'</span></div>'+
+        '<div class="table-wrap"><table><thead><tr><th>Person</th>'+ATT_STATUSES.map(function(s){ return '<th class="num">'+s[1]+'</th>'; }).join('')+'<th class="num">Attendance</th></tr></thead><tbody>'+summary+'</tbody></table></div>'+
+        '<p class="hint" style="margin:10px 0 0">Attendance = days worked ÷ (days worked + days absent). Leave and days off don\'t count against it.</p></div>';
+  }
+  function attStatusPill(a){ var s = attStatus(a.status); return s ? '<span class="status '+s[2]+'">'+s[1]+'</span>' : '—'; }
+  function markAttendance(uid, status, opts){
+    if(!db) return;
+    opts = opts || {};
+    var date = opts.date || ui.attDate || todayISO();
+    var cur = attFor(uid, date);
+    var now = new Date();
+    var rec = Object.assign({}, cur||{}, {
+      uid:uid, date:date, status:status, markedBy:currentUser.uid, markedAtMs:Date.now(),
+      checkIn: (cur && cur.checkIn) || ((status==='present'||status==='late'||status==='half') && date===todayISO() ? pad2(now.getHours())+':'+pad2(now.getMinutes()) : '')
+    });
+    delete rec.id;
+    if(opts.note!==undefined) rec.note = opts.note;
+    // Show it straight away; the listener confirms it.
+    hr.attendance = hr.attendance.filter(function(a){ return !(a.uid===uid && a.date===date); }).concat([Object.assign({id:date+'_'+uid}, rec)]);
+    render();
+    hrWrite(db.collection('attendance').doc(date+'_'+uid).set(rec), opts.toast);
+  }
+
+  // ---- Leave ----
+  function leavePanel(){
+    startHrSync();
+    var me = currentUser.uid, today = todayISO();
+    var mine = hr.leave.filter(function(l){ return l.uid===me; }).sort(function(a,b){ return a.start<b.start?1:-1; });
+    var allowance = leaveAllowance(me), taken = leaveTakenThisYear(me, 'annual');
+    var pendingMine = mine.filter(function(l){ return l.status==='pending'; }).reduce(function(a,l){ return a+(l.days||0); }, 0);
+    function leaveRow(l, manage){
+      var st = {pending:['warn','Waiting'], approved:['good','Approved'], rejected:['bad','Not approved'], cancelled:['info','Cancelled']}[l.status] || ['info', l.status];
+      var acts = '';
+      if(manage && l.status==='pending' && !readOnly) acts = '<button class="btn sm primary" data-action="leave-decide:'+l.id+':approved">Approve</button><button class="btn sm" data-action="leave-decide:'+l.id+':rejected">Decline</button>';
+      else if(!manage && l.status==='pending' && !readOnly) acts = '<button class="btn sm" data-action="leave-cancel:'+l.id+'">Cancel</button>';
+      return '<div class="task"><div class="task-date"><b>'+parseISO(l.start).getDate()+'</b><span>'+fmtDate(parseISO(l.start),{month:'short'})+'</span></div>'+
+        '<div class="task-body"><div class="task-title">'+(manage?esc(staffNameByUid(l.uid))+' · ':'')+esc(leaveTypeLabel(l.type))+' · '+(l.days||0)+' day'+(l.days===1?'':'s')+'</div>'+
+        '<div class="task-sub">'+fmtDate(parseISO(l.start))+(l.end!==l.start?' – '+fmtDate(parseISO(l.end)):'')+(l.reason?' · '+esc(l.reason):'')+(l.decisionNote?' · “'+esc(l.decisionNote)+'”':'')+'</div></div>'+
+        '<span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions">'+acts+'</div></div>';
+    }
+    var html = '<div class="kpi-grid">'+
+        kpiHTML({label:'Annual leave left', icon:NAV_ICONS.calendar, tone:'gold', value:String(Math.max(0, allowance - taken)), unit:'days', foot:'<span>'+taken+' of '+allowance+' used this year'+(pendingMine?' · '+pendingMine+' waiting':'')+'</span>'})+
+        kpiHTML({label:'Sick leave this year', icon:NAV_ICONS.health, tone:'info', value:String(leaveTakenThisYear(me,'sick')), unit:'days', foot:'<span>approved</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'My leave</h3>'+(readOnly?'':'<button class="btn sm primary" data-action="open-leave-request">'+NAV_ICONS.plus+'Request leave</button>')+'</div>'+
+        (mine.length ? '<div class="task-list">'+mine.map(function(l){ return leaveRow(l, false); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No leave requested yet.</div></div>')+'</div>';
+    if(isHrManagerUI()){
+      var pending = hr.leave.filter(function(l){ return l.status==='pending' && l.uid!==me; }).sort(function(a,b){ return a.start<b.start?-1:1; });
+      var upcoming = hr.leave.filter(function(l){ return l.status==='approved' && l.end>=today; }).sort(function(a,b){ return a.start<b.start?-1:1; });
+      var outToday = upcoming.filter(function(l){ return l.start<=today; });
+      html = '<div class="kpi-grid">'+
+          kpiHTML({label:'Waiting for you', icon:NAV_ICONS.alert, tone: pending.length?'gold':'', value:String(pending.length), foot:'<span>leave requests</span>'})+
+          kpiHTML({label:'On leave today', icon:NAV_ICONS.calendar, tone:'info', value:String(outToday.length), foot:'<span>'+esc(outToday.map(function(l){ return staffNameByUid(l.uid); }).join(', ')||'nobody')+'</span>'})+
+        '</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.alert+'Requests to decide</h3>'+(readOnly?'':'<button class="btn sm" data-action="open-leave-record">'+NAV_ICONS.plus+'Record leave for someone</button>')+'</div>'+
+          (pending.length ? '<div class="task-list">'+pending.map(function(l){ return leaveRow(l, true); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No leave requests waiting.</div></div>')+'</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Approved and upcoming</h3></div>'+
+          (upcoming.length ? '<div class="task-list">'+upcoming.map(function(l){ return leaveRow(l, true); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>Nobody has approved leave coming up.</div></div>')+'</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.team+'Leave balances</h3><span class="hint">'+todayISO().slice(0,4)+'</span></div><div class="table-wrap"><table><thead><tr><th>Person</th><th class="num">Allowance</th><th class="num">Annual used</th><th class="num">Left</th><th class="num">Sick</th></tr></thead><tbody>'+
+          staffList().map(function(u){ var al = leaveAllowance(u.uid), used = leaveTakenThisYear(u.uid,'annual'); return '<tr><td>'+esc(staffName(u))+'</td><td class="num">'+al+'</td><td class="num">'+used+'</td><td class="num">'+Math.max(0,al-used)+'</td><td class="num">'+leaveTakenThisYear(u.uid,'sick')+'</td></tr>'; }).join('')+
+        '</tbody></table></div></div>'+ html;
+    }
+    return html;
+  }
+  function leaveFormHtml(forOther){
+    return '<div class="modal-head"><h3>'+(forOther?'Record leave':'Request leave')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="leave-request"><input type="hidden" name="forOther" value="'+(forOther?'1':'')+'">'+
+        (forOther ? '<div class="field-row"><label>Person</label><select class="field" name="uid" required>'+staffOptionsHTML('', true)+'</select></div>' : '')+
+        '<div class="field-grid" style="margin-top:'+(forOther?'12':'0')+'px"><div class="field-row"><label>Type</label><select class="field" name="type">'+LEAVE_TYPES.map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('')+'</select></div>'+
+          '<div class="field-row"><label>From</label><input class="field" type="date" name="start" required value="'+todayISO()+'"></div>'+
+          '<div class="field-row"><label>To (last day)</label><input class="field" type="date" name="end" required value="'+todayISO()+'"></div></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Reason (optional)</label><input class="field" name="reason" maxlength="300"></div>'+
+        '<p class="hint" style="margin:8px 0 0">Days are counted Monday to Saturday; Sundays are not deducted.'+(forOther?' Leave you record here is approved straight away.':' The administrator is notified.')+'</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(forOther?'Save':'Send request')+'</button></div>'+
+      '</form>';
+  }
+  function leaveDecisionFormHtml(id, decision){
+    var l = hr.leave.find(function(x){ return x.id===id; }); if(!l) return '';
+    var al = leaveAllowance(l.uid), used = leaveTakenThisYear(l.uid, 'annual');
+    return '<div class="modal-head"><h3>'+(decision==='approved'?'Approve':'Decline')+' leave</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p style="margin:0 0 10px">'+esc(staffNameByUid(l.uid))+' · '+esc(leaveTypeLabel(l.type))+' · '+l.days+' day'+(l.days===1?'':'s')+', '+fmtDate(parseISO(l.start))+(l.end!==l.start?' – '+fmtDate(parseISO(l.end)):'')+'</p>'+
+      (l.type==='annual' ? '<p class="hint" style="margin:0 0 10px">'+used+' of '+al+' annual days used this year'+(used + l.days > al ? ' — <strong style="color:var(--bad)">this would go over the allowance</strong>' : '')+'.</p>' : '')+
+      '<form data-form="leave-decision"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="decision" value="'+esc(decision)+'">'+
+        '<div class="field-row"><label>Note to '+esc(staffNameByUid(l.uid))+' (optional)</label><input class="field" name="decisionNote" maxlength="200"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn '+(decision==='approved'?'primary':'danger')+'" type="submit">'+(decision==='approved'?'Approve':'Decline')+'</button></div>'+
+      '</form>';
+  }
+
+  // ---- Duties ----
+  function dutiesPanel(){
+    startHrSync();
+    var today = todayISO(), lead = isTeamLeadUI();
+    var f = ui.dutyFilter || {};
+    var list = hr.duties.filter(function(d){
+      if(!lead && d.assigneeUid!==currentUser.uid) return false;
+      var st = f.status || 'open';
+      if(st!=='all' && d.status!==st) return false;
+      if(f.who && d.assigneeUid!==f.who) return false;
+      return true;
+    }).sort(function(a,b){ return (a.dueDate||'9999') < (b.dueDate||'9999') ? -1 : 1; });
+    var open = hr.duties.filter(function(d){ return d.status==='open' && (lead || d.assigneeUid===currentUser.uid); });
+    var overdue = open.filter(function(d){ return d.dueDate && d.dueDate<today; });
+    var dueToday = open.filter(function(d){ return d.dueDate===today; });
+    var rows = list.map(function(d){
+      var st = d.status==='done' ? ['good','Done'] : (d.dueDate && d.dueDate<today ? ['bad','Overdue'] : (d.dueDate===today ? ['warn','Due today'] : ['info','Open']));
+      var due = d.dueDate ? parseISO(d.dueDate) : null;
+      return '<div class="task">'+(due ? '<div class="task-date"><b>'+due.getDate()+'</b><span>'+fmtDate(due,{month:'short'})+'</span></div>' : '<div class="task-date"><b>—</b><span>any</span></div>')+
+        '<div class="task-body"><div class="task-title">'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</div><div class="task-sub">'+(lead?esc(staffNameByUid(d.assigneeUid))+' · ':'')+esc(d.details||'')+(d.status==='done' && d.doneNote?' · Done: '+esc(d.doneNote):'')+'</div></div>'+
+        '<span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions">'+
+          (d.status==='open' && !readOnly && (lead || d.assigneeUid===currentUser.uid) ? '<button class="btn sm primary" data-action="open-duty-done:'+d.id+'">'+ICONS.check+'Done</button>' : '')+
+          (d.status==='done' && lead && !readOnly ? '<button class="btn sm" data-action="duty-reopen:'+d.id+'">Reopen</button>' : '')+
+          (lead && !readOnly ? '<button class="icon-btn" data-action="edit-duty:'+d.id+'" title="Edit">'+ICONS.edit+'</button><button class="icon-btn" data-action="delete-duty:'+d.id+'" title="Delete">'+ICONS.trash+'</button>' : '')+
+        '</div></div>';
+    }).join('');
+    var opt = function(v,l,cur){ return '<option value="'+v+'" '+(cur===v?'selected':'')+'>'+l+'</option>'; };
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:lead?'Open duties':'My open duties', icon:NAV_ICONS.inventory, value:String(open.length), foot:'<span>'+dueToday.length+' due today</span>'})+
+        kpiHTML({label:'Overdue', icon:NAV_ICONS.alert, tone: overdue.length?'bad':'', value:String(overdue.length), foot:'<span>past their due date</span>'})+
+        kpiHTML({label:'Done this week', icon:NAV_ICONS.reports, tone:'gold', value:String(hr.duties.filter(function(d){ var w = getRange('week'); return d.status==='done' && d.doneAtMs && toISO(new Date(d.doneAtMs))>=w.startISO && (lead || d.assigneeUid===currentUser.uid); }).length), foot:'<span>completed</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.inventory+(lead?'Duties':'My duties')+'</h3>'+(lead && !readOnly?'<button class="btn sm primary" data-action="open-add-duty">'+NAV_ICONS.plus+'Assign a duty</button>':'')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:12px"><select class="field" data-change="duty-filter:status" aria-label="Status">'+opt('open','Open',f.status||'open')+opt('done','Done',f.status||'open')+opt('all','All',f.status||'open')+'</select>'+
+          (lead ? '<select class="field" data-change="duty-filter:who" aria-label="Person"><option value="">Everyone</option>'+staffOptionsHTML(f.who||'', false)+'</select>' : '')+'</div>'+
+        (rows ? '<div class="task-list">'+rows+'</div>' : '<div class="empty">'+ICONS.empty+'<div>'+(lead?'No duties here. Assign daily or one-off work to anyone on the team.':'Nothing assigned to you right now.')+'</div></div>')+
+      '</div>';
+  }
+  function dutyFormHtml(id){
+    var d = id ? hr.duties.find(function(x){ return x.id===id; }) : null;
+    return '<div class="modal-head"><h3>'+(d?'Edit duty':'Assign a duty')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="duty"><input type="hidden" name="id" value="'+(d?esc(d.id):'')+'">'+
+        '<div class="field-row"><label>Duty</label><input class="field" name="title" maxlength="120" required autofocus value="'+(d?esc(d.title):'')+'" placeholder="e.g. Clean and disinfect brooder house"></div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Assign to</label><select class="field" name="assigneeUid" required>'+staffOptionsHTML(d?d.assigneeUid:'', true)+'</select></div>'+
+          '<div class="field-row"><label>Due</label><input class="field" type="date" name="dueDate" value="'+(d&&d.dueDate?esc(d.dueDate):todayISO())+'"></div>'+
+          '<div class="field-row"><label>Priority</label><select class="field" name="priority"><option value="normal">Normal</option><option value="high" '+(d&&d.priority==='high'?'selected':'')+'>High</option></select></div></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Details (optional)</label><input class="field" name="details" maxlength="500" value="'+(d?esc(d.details||''):'')+'"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(d?'Save':'Assign')+'</button></div>'+
+      '</form>';
+  }
+  function dutyDoneFormHtml(id){
+    var d = hr.duties.find(function(x){ return x.id===id; }); if(!d) return '';
+    return '<div class="modal-head"><h3>Done: '+esc(d.title)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="duty-done"><input type="hidden" name="id" value="'+esc(id)+'">'+
+        '<div class="field-row"><label>Note (optional)</label><input class="field" name="doneNote" maxlength="200" placeholder="Anything the supervisor should know"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Mark done</button></div></form>';
+  }
+
+  // ---- Performance reviews ----
+  function reviewAvg(r){ var v = REVIEW_AREAS.map(function(a){ return Number((r.ratings||{})[a[0]])||0; }).filter(Boolean); return v.length ? v.reduce(function(a,b){ return a+b; },0)/v.length : 0; }
+  function starsHTML(n){ n = Math.round(n||0); return '<span aria-label="'+n+' out of 5" style="color:var(--gold); letter-spacing:1px">'+'★★★★★'.slice(0,n)+'<span style="color:var(--border)">'+'★★★★★'.slice(n)+'</span></span>'; }
+  function reviewCardHTML(r, manage){
+    return '<div class="card"><div class="card-title"><h3>'+(manage?esc(staffNameByUid(r.uid))+' · ':'')+esc(r.period||'Review')+'</h3>'+starsHTML(reviewAvg(r))+'</div>'+
+      '<div class="hint" style="margin:-8px 0 10px">'+fmtDate(parseISO(r.date))+' · by '+esc(staffNameByUid(r.reviewerUid))+(manage ? ' · '+(r.shared?(r.acknowledgedAtMs?'<span class="status good">Seen by employee</span>':'<span class="status info">Shared</span>'):'<span class="status warn">Private</span>') : '')+'</div>'+
+      '<div class="cattle-facts" style="margin-top:0">'+REVIEW_AREAS.map(function(a){ return '<div><span>'+a[1]+'</span>'+starsHTML((r.ratings||{})[a[0]])+'</div>'; }).join('')+'</div>'+
+      (r.strengths ? '<p style="margin:12px 0 0"><strong>Going well:</strong> '+esc(r.strengths)+'</p>' : '')+
+      (r.improvements ? '<p style="margin:6px 0 0"><strong>To improve:</strong> '+esc(r.improvements)+'</p>' : '')+
+      (r.goals ? '<p style="margin:6px 0 0"><strong>Goals:</strong> '+esc(r.goals)+'</p>' : '')+
+      (r.employeeComment ? '<p style="margin:6px 0 0"><strong>Employee\'s comment:</strong> '+esc(r.employeeComment)+'</p>' : '')+
+      '<div class="toolbar" style="margin-top:12px">'+
+        (manage && !readOnly ? '<button class="btn sm" data-action="edit-review:'+r.id+'">'+ICONS.edit+'Edit</button><button class="btn sm" data-action="delete-review:'+r.id+'">'+ICONS.trash+'Delete</button>' : '')+
+        (!manage && !r.acknowledgedAtMs && !readOnly ? '<button class="btn sm primary" data-action="open-review-ack:'+r.id+'">'+ICONS.check+'I\'ve read this</button>' : '')+
+      '</div></div>';
+  }
+  function performancePanel(){
+    startHrSync();
+    if(!isHrManagerUI()){
+      var mine = hr.reviews.filter(function(r){ return r.uid===currentUser.uid && r.shared; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      return mine.length ? mine.map(function(r){ return reviewCardHTML(r, false); }).join('') : '<div class="card"><div class="empty">'+ICONS.empty+'<div>No reviews have been shared with you yet.</div></div></div>';
+    }
+    var rows = staffList().map(function(u){
+      var rs = hr.reviews.filter(function(r){ return r.uid===u.uid; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      var last = rs[0];
+      return '<tr><td>'+esc(staffName(u))+'<div class="hint">'+esc(roleLabel(u))+'</div></td><td>'+(last?fmtDate(parseISO(last.date)):'—')+'</td><td>'+(last?starsHTML(reviewAvg(last)):'—')+'</td><td class="num">'+rs.length+'</td>'+
+        '<td><div class="row-actions">'+(readOnly?'':'<button class="btn sm" data-action="open-add-review:'+u.uid+'">'+NAV_ICONS.plus+'Review</button>')+'</div></td></tr>';
+    }).join('');
+    var recent = hr.reviews.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Team performance</h3><span class="hint">Private to you and the co-administrator unless you share a review</span></div>'+
+        '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Last review</th><th>Score</th><th class="num">Reviews</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+
+      (recent.length ? recent.slice(0, 10).map(function(r){ return reviewCardHTML(r, true); }).join('') : '');
+  }
+  function reviewFormHtml(uid, id){
+    var r = id ? hr.reviews.find(function(x){ return x.id===id; }) : null;
+    var who = r ? r.uid : uid;
+    var q = new Date(), quarter = 'Q'+(Math.floor(q.getMonth()/3)+1)+' '+q.getFullYear();
+    return '<div class="modal-head"><h3>Performance review — '+esc(staffNameByUid(who))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="review"><input type="hidden" name="id" value="'+(r?esc(r.id):'')+'"><input type="hidden" name="uid" value="'+esc(who)+'">'+
+        '<div class="field-grid"><div class="field-row"><label>Period</label><input class="field" name="period" maxlength="40" required value="'+esc(r?r.period:quarter)+'"></div>'+
+          '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" max="'+todayISO()+'" required value="'+esc(r?r.date:todayISO())+'"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+REVIEW_AREAS.map(function(a){ var v = r&&r.ratings ? r.ratings[a[0]] : ''; return '<div class="field-row"><label>'+a[1]+'</label><select class="field" name="rate_'+a[0]+'"><option value="">—</option>'+[5,4,3,2,1].map(function(n){ return '<option value="'+n+'" '+(Number(v)===n?'selected':'')+'>'+n+' — '+['','Needs a lot of work','Below expectations','Meets expectations','Good','Excellent'][n]+'</option>'; }).join('')+'</select></div>'; }).join('')+'</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Going well</label><input class="field" name="strengths" maxlength="500" value="'+esc(r?r.strengths||'':'')+'"></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>To improve</label><input class="field" name="improvements" maxlength="500" value="'+esc(r?r.improvements||'':'')+'"></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Goals for next period</label><input class="field" name="goals" maxlength="500" value="'+esc(r?r.goals||'':'')+'"></div>'+
+        '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="shared" '+(r&&r.shared?'checked':'')+'> Share with '+esc(staffNameByUid(who))+' (they can read it and comment)</label>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save review</button></div>'+
+      '</form>';
+  }
+  function reviewAckFormHtml(id){
+    return '<div class="modal-head"><h3>Your review</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="review-ack"><input type="hidden" name="id" value="'+esc(id)+'">'+
+        '<div class="field-row"><label>Your comment (optional)</label><input class="field" name="employeeComment" maxlength="400"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">I\'ve read this</button></div></form>';
+  }
+
+  // ---- Dashboard card ----
+  function dashTeamCardHTML(){
+    if(!currentUser || !db) return '';
+    startHrSync();
+    var today = todayISO();
+    if(isTeamLeadUI()){
+      var people = staffList(); if(!people.length) return '';
+      var c = {in:0, absent:0, leave:0, none:0};
+      people.forEach(function(u){ var a = attFor(u.uid, today), lv = leaveCovering(u.uid, today); var st = a ? a.status : (lv ? 'leave' : null);
+        if(st==='present'||st==='late'||st==='half') c.in++; else if(st==='absent') c.absent++; else if(st==='leave'||st==='off') c.leave++; else c.none++; });
+      var overdue = hr.duties.filter(function(d){ return d.status==='open' && d.dueDate && d.dueDate<today; }).length;
+      var pending = isHrManagerUI() ? hr.leave.filter(function(l){ return l.status==='pending'; }).length : 0;
+      return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.team+'Team today</h3><button class="link-more" data-action="nav:attendance">Register '+NAV_ICONS.arrowRight+'</button></div>'+
+        '<div class="mini-stats" style="margin-bottom:12px"><div class="mini-stat good"><span>At work</span><strong>'+c.in+'/'+people.length+'</strong></div><div class="mini-stat '+(c.absent?'bad':'')+'"><span>Absent</span><strong>'+c.absent+'</strong></div><div class="mini-stat"><span>Leave / off</span><strong>'+c.leave+'</strong></div></div>'+
+        (c.none ? '<div class="kv-row"><span>Not marked yet</span><strong>'+c.none+'</strong></div>' : '')+
+        '<div class="kv-row"><span>Overdue duties</span><button class="linklike" data-action="nav:duties">'+overdue+'</button></div>'+
+        (isHrManagerUI() ? '<div class="kv-row"><span>Leave requests waiting</span><button class="linklike" data-action="nav:leave">'+pending+'</button></div>' : '')+
+      '</div>';
+    }
+    var mineOpen = hr.duties.filter(function(d){ return d.assigneeUid===currentUser.uid && d.status==='open'; }).sort(function(a,b){ return (a.dueDate||'9999')<(b.dueDate||'9999')?-1:1; });
+    var att = attFor(currentUser.uid, today);
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.inventory+'My day</h3><button class="link-more" data-action="nav:duties">My duties '+NAV_ICONS.arrowRight+'</button></div>'+
+      (att ? '<p style="margin:0 0 10px">'+attStatusPill(att)+(att.checkIn?' <span class="hint">since '+esc(att.checkIn)+'</span>':'')+'</p>' : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0 0 10px">'+attStatusPill({status:'leave'})+'</p>' : (readOnly ? '' : '<button class="btn primary sm" style="margin-bottom:10px" data-action="att-checkin">'+ICONS.check+'Check in</button>')))+
+      (mineOpen.length ? mineOpen.slice(0,4).map(function(d){ return '<div class="kv-row"><span>'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</span><span class="hint">'+(d.dueDate?(d.dueDate<today?'<span style="color:var(--bad)">overdue</span>':fmtDate(parseISO(d.dueDate),{day:'numeric',month:'short'})):'')+'</span></div>'; }).join('') : '<p class="hint" style="margin:0">No duties assigned to you.</p>')+
+    '</div>';
+  }
+
   /* ============================= SETTINGS ============================= */
   function categoryListHTML(type){
     var list = type==='expense' ? state.settings.expenseCategories : state.settings.incomeCategories;
@@ -8590,6 +8959,8 @@
     if(key==='signoffs') return isAdminLevel();
     if(key==='messages') return !!currentUser;
     if(key==='directory') return !!currentUser;
+    // Employee features: any signed-in team member (each sees what their role allows).
+    if(key==='attendance' || key==='leave' || key==='duties' || key==='performance') return !!currentUser;
     return true;
   }
   // Guests (Continue as Guest, or a visitor from a shared link) may open
@@ -11506,6 +11877,7 @@
         num('eggPricePiece', r.eggPricePiece, 'Egg price (KSh per egg)', '0.5', r.eggPriceTray ? String(Math.round(r.eggPriceTray/tray*10)/10) : 'e.g. 15', 'Leave empty to work it out from the tray price')+
         num('milkPriceLitre', r.milkPriceLitre, 'Milk price (KSh per litre)', '1', 'e.g. 60')+
         '<div class="field-row"><label>Financial year starts in</label><select class="field" name="fyStartMonth"'+dis+'>'+MONTH_NAMES.map(function(m, i){ return '<option value="'+(i+1)+'" '+((r.fyStartMonth||1)===i+1?'selected':'')+'>'+m+'</option>'; }).join('')+'</select><div class="hint">"Year" in reports follows this</div></div>'+
+          '<div class="field-row"><label>Work starts at</label><input class="field" type="time" name="workStart" value="'+esc(r.workStart||'')+'"'+dis+'><div class="hint">Self check-ins after this time show as “late”</div></div>'+
         num('payDay', r.payDay, 'Usual monthly pay day', '1', 'e.g. 30', 'Default for new employees in Payroll')+
       '</div>'+
       (readOnly ? '' : '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save rules</button></div>')+'</form></div>';
@@ -13595,14 +13967,18 @@
     team:{ topbar:function(){ return topbarHTML(t('title.team','Team'),t('sub.team','Accounts, approvals & access log'), '<button class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update</button>', PICS.team); }, panel:teamPanel },
     messages:{ topbar:function(){ return topbarHTML(t('title.messages','Messages'),t('sub.messages','Talk to the team'), '', PICS.messages); }, panel:messagesPanel },
     signoffs:{ topbar:function(){ return topbarHTML(t('title.signoffs','Pending signatures'),t('sub.signoffs','Documents waiting on your signature'), '', PICS.signoffs); }, panel:signoffsPanel },
-    directory:{ topbar:function(){ return topbarHTML(t('title.directory','Team Directory'),t('sub.directory','Everyone on the farm, in one place'), '', PICS.directory); }, panel:directoryPanel }
+    directory:{ topbar:function(){ return topbarHTML(t('title.directory','Team Directory'),t('sub.directory','Everyone on the farm, in one place'), '', PICS.directory); }, panel:directoryPanel },
+    attendance:{ topbar:function(){ return topbarHTML('Attendance', isTeamLeadUI() ? 'Who is at work, day by day' : 'Check in and see your days', '', NAV_ICONS.calendar); }, panel:attendancePanel },
+    leave:{ topbar:function(){ return topbarHTML('Leave', isHrManagerUI() ? 'Requests, approvals and balances' : 'Request leave and see your balance', readOnly ? '' : '<button class="btn primary" data-action="open-leave-request">'+NAV_ICONS.plus+'Request leave</button>', NAV_ICONS.calendar); }, panel:leavePanel },
+    duties:{ topbar:function(){ return topbarHTML('Duties', isTeamLeadUI() ? 'Work assigned to the team' : 'Work assigned to you', (isTeamLeadUI() && !readOnly) ? '<button class="btn primary" data-action="open-add-duty">'+NAV_ICONS.plus+'Assign a duty</button>' : '', NAV_ICONS.inventory); }, panel:dutiesPanel },
+    performance:{ topbar:function(){ return topbarHTML('Performance', isHrManagerUI() ? 'Reviews for each team member' : 'Reviews shared with you', '', NAV_ICONS.reports); }, panel:performancePanel }
   };
   // Plain display names for each section key — used by voice control's
   // confirmation toast ("Opened Flock.") since SECTIONS[key] only holds
   // functions, not a label string.
   var SECTION_LABELS = {
     overview:'Dashboard', flock:'Flock', eggs:'Eggs', feed:'Feed', livestock:'Livestock', crops:'Crops', health:'Animal Health', sensors:'Sensors',
-    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory', suppliers:'Suppliers & Purchases',
+    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory', suppliers:'Suppliers & Purchases', attendance:'Attendance', leave:'Leave', duties:'Duties', performance:'Performance',
     reports:'Reports', expenses:'Expenses', income:'Income', customers:'Customers',
     finance:'Finance', about:'About', settings:'Settings', team:'Team', messages:'Messages', signoffs:'Pending signatures'
   };
@@ -14582,6 +14958,7 @@
                 try{ localStorage.removeItem('coop-ledger-state'); }catch(e){}
               }
               currentUser = null;
+              stopHrSync();
               subscribeFarm('public');
               // A shared link to the public Careers / Contact us page (?go=careers)
               // opens it straight away for visitors, without the sign-in screen.
@@ -15248,6 +15625,28 @@
       }
       case 'open-add-inventory': openModal(inventoryFormHtml()); break;
       case 'open-money-payment': openModal(moneyPaymentFormHtml(a1, a2)); break;
+      case 'att-checkin': {
+        var ciNow = new Date(), ciLate = (farmRules && farmRules().workStart) ? (pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes()) > farmRules().workStart) : false;
+        markAttendance(currentUser.uid, ciLate ? 'late' : 'present', {date:todayISO(), toast:'Checked in at '+pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes())+'.'});
+        break;
+      }
+      case 'att-mark': markAttendance(a1, a2); break;
+      case 'open-staff-hr': openModal(staffHrFormHtml(a1)); break;
+      case 'open-leave-request': openModal(leaveFormHtml(false)); break;
+      case 'open-leave-record': openModal(leaveFormHtml(true)); break;
+      case 'leave-decide': openModal(leaveDecisionFormHtml(a1, a2)); break;
+      case 'leave-cancel':
+        confirmModal('Cancel this leave request?', function(){ hrWrite(db.collection('leaveRequests').doc(a1).update({status:'cancelled', cancelledAtMs:Date.now()}), 'Request cancelled.'); }, {confirmLabel:'Cancel request'});
+        break;
+      case 'open-add-duty': openModal(dutyFormHtml()); break;
+      case 'edit-duty': openModal(dutyFormHtml(a1)); break;
+      case 'open-duty-done': openModal(dutyDoneFormHtml(a1)); break;
+      case 'duty-reopen': hrWrite(db.collection('duties').doc(a1).update({status:'open', doneAtMs:null, doneBy:null}), 'Reopened.'); break;
+      case 'delete-duty': confirmModal('Delete this duty?', function(){ hrWrite(db.collection('duties').doc(a1).delete(), 'Deleted.'); }); break;
+      case 'open-add-review': openModal(reviewFormHtml(a1)); break;
+      case 'edit-review': openModal(reviewFormHtml(null, a1)); break;
+      case 'delete-review': confirmModal('Delete this review?', function(){ hrWrite(db.collection('performanceReviews').doc(a1).delete(), 'Deleted.'); }); break;
+      case 'open-review-ack': openModal(reviewAckFormHtml(a1)); break;
       case 'open-invoice': openInvoice(a1); break;
       case 'print-invoice': { var invX = (state.incomes||[]).find(function(i){ return i.id===a1; }); printReceiptNow(invX ? invoiceHTML(invX) : null); break; }
       case 'open-supplier': ui.supplierId = a1; if(ui.section!=='suppliers') goToSection('suppliers'); else render(); break;
@@ -15773,6 +16172,8 @@
       ui.healthFilter = Object.assign({}, ui.healthFilter||{}); ui.healthFilter[name.split(':')[1]] = el.value;
       setPageFor('health-log', 1); render(); return;
     }
+    if(name==='att-date'){ ui.attDate = el.value || null; render(); return; }
+    if(name.indexOf('duty-filter:')===0){ ui.dutyFilter = Object.assign({}, ui.dutyFilter||{}); ui.dutyFilter[name.split(':')[1]] = el.value; render(); return; }
     if(name==='money-pay-status'){
       var mpe = document.getElementById('money-credit-extra'), mpp = document.getElementById('money-part-row');
       if(mpe) mpe.style.display = el.value==='paid' ? 'none' : 'grid';
@@ -16599,7 +17000,7 @@
       if(readOnly || !isAdminLevel()) return;
       var rn = function(k, lo, hi){ var v = val(k); if(v==='' || v==null) return null; var n = Number(v); return isFinite(n) ? Math.max(lo, Math.min(hi, n)) : null; };
       var tray = rn('traySize', 6, 60) || 30;
-      mutate(function(s){ s.settings.traySize = tray; s.settings.rules = { eggPriceTray:rn('eggPriceTray', 0, 100000), eggPricePiece:rn('eggPricePiece', 0, 10000), milkPriceLitre:rn('milkPriceLitre', 0, 10000), fyStartMonth:rn('fyStartMonth', 1, 12) || 1, payDay:rn('payDay', 1, 31) }; });
+      mutate(function(s){ s.settings.traySize = tray; s.settings.rules = { eggPriceTray:rn('eggPriceTray', 0, 100000), eggPricePiece:rn('eggPricePiece', 0, 10000), milkPriceLitre:rn('milkPriceLitre', 0, 10000), fyStartMonth:rn('fyStartMonth', 1, 12) || 1, payDay:rn('payDay', 1, 31), workStart: /^\d{2}:\d{2}$/.test(val('workStart')||'') ? val('workStart') : '' }; });
       toast('Farm rules saved.');
       return;
     }
@@ -17226,6 +17627,71 @@
       });
       closeModal(); toast('Saved.');
       checkMonthlyEggProfitCelebration();
+      return;
+    }
+    if(name==='staff-hr'){
+      var shUid = val('uid'); if(!shUid || !isHrManagerUI()) return;
+      var shDays = Number(val('leaveDays'));
+      if(!(shDays>=0 && shDays<=60)){ toast('Annual leave must be between 0 and 60 days.'); return; }
+      var shRec = { department:String(val('department')||'').trim().slice(0,40), startDate:val('startDate')||'', contract:val('contract')||'permanent', leaveDays:shDays,
+        emergencyName:String(val('emergencyName')||'').trim(), emergencyPhone:String(val('emergencyPhone')||'').trim(), notes:String(val('notes')||'').trim(), updatedAtMs:Date.now(), updatedBy:currentUser.uid };
+      hr.profiles[shUid] = shRec; closeModal(); render();
+      hrWrite(db.collection('staffProfiles').doc(shUid).set(shRec), 'HR details saved.');
+      return;
+    }
+    if(name==='leave-request'){
+      var lrOther = !!val('forOther'), lrUid = lrOther ? val('uid') : currentUser.uid;
+      var lrStart = val('start'), lrEnd = val('end'), lrType = val('type') || 'annual';
+      if(!lrUid){ toast('Choose the person.'); return; }
+      if(!lrStart || !lrEnd || lrEnd < lrStart){ toast('The last day can\'t be before the first day.'); return; }
+      var lrDays = leaveDaysBetween(lrStart, lrEnd);
+      if(!lrDays){ toast('Those dates have no working days (Monday–Saturday).'); return; }
+      var lrClash = hr.leave.find(function(l){ return l.uid===lrUid && (l.status==='pending'||l.status==='approved') && l.start<=lrEnd && l.end>=lrStart; });
+      if(lrClash){ toast('There is already leave '+(lrClash.status==='pending'?'requested':'approved')+' for some of those days.'); return; }
+      var lrRec = { uid:lrUid, type:lrType, start:lrStart, end:lrEnd, days:lrDays, reason:String(val('reason')||'').trim().slice(0,300),
+        status: lrOther ? 'approved' : 'pending', createdAtMs:Date.now(), createdBy:currentUser.uid };
+      if(lrOther){ lrRec.decidedBy = currentUser.uid; lrRec.decidedAtMs = Date.now(); }
+      closeModal();
+      hrWrite(db.collection('leaveRequests').add(lrRec), lrOther ? 'Leave recorded ('+lrDays+' day'+(lrDays===1?'':'s')+').' : 'Request sent — '+lrDays+' day'+(lrDays===1?'':'s')+'.');
+      return;
+    }
+    if(name==='leave-decision'){
+      var ldId = val('id'), ldDec = val('decision');
+      if(ldDec!=='approved' && ldDec!=='rejected') return;
+      closeModal();
+      hrWrite(db.collection('leaveRequests').doc(ldId).update({status:ldDec, decisionNote:String(val('decisionNote')||'').trim().slice(0,200), decidedBy:currentUser.uid, decidedAtMs:Date.now()}), ldDec==='approved'?'Leave approved.':'Leave declined.');
+      return;
+    }
+    if(name==='duty'){
+      var duId = val('id') || null, duTitle = String(val('title')||'').trim(), duWho = val('assigneeUid');
+      if(!duTitle || !duWho){ toast('Enter the duty and who it is for.'); return; }
+      var duRec = { title:duTitle.slice(0,120), details:String(val('details')||'').trim().slice(0,500), assigneeUid:duWho, dueDate:val('dueDate')||'', priority:val('priority')||'normal' };
+      closeModal();
+      if(duId) hrWrite(db.collection('duties').doc(duId).update(duRec), 'Saved.');
+      else hrWrite(db.collection('duties').add(Object.assign(duRec, {status:'open', createdBy:currentUser.uid, createdAtMs:Date.now()})), 'Duty assigned to '+staffNameByUid(duWho)+'.');
+      return;
+    }
+    if(name==='duty-done'){
+      closeModal();
+      hrWrite(db.collection('duties').doc(val('id')).update({status:'done', doneAtMs:Date.now(), doneBy:currentUser.uid, doneNote:String(val('doneNote')||'').trim().slice(0,200)}), 'Marked done.');
+      return;
+    }
+    if(name==='review'){
+      var rvId = val('id') || null, rvUid = val('uid'), rvDate = val('date');
+      if(!rvUid || !rvDate || rvDate > todayISO()){ toast('Pick a date up to today.'); return; }
+      var rvRatings = {}; REVIEW_AREAS.forEach(function(a){ var v = Number(val('rate_'+a[0])||0); if(v>=1 && v<=5) rvRatings[a[0]] = v; });
+      if(!Object.keys(rvRatings).length){ toast('Give at least one rating.'); return; }
+      var rvRec = { uid:rvUid, period:String(val('period')||'').trim().slice(0,40), date:rvDate, ratings:rvRatings,
+        strengths:String(val('strengths')||'').trim(), improvements:String(val('improvements')||'').trim(), goals:String(val('goals')||'').trim(),
+        shared:!!val('shared'), reviewerUid:currentUser.uid, updatedAtMs:Date.now() };
+      closeModal();
+      if(rvId) hrWrite(db.collection('performanceReviews').doc(rvId).update(rvRec), 'Review saved.');
+      else hrWrite(db.collection('performanceReviews').add(rvRec), rvRec.shared ? 'Review saved and shared.' : 'Review saved (private).');
+      return;
+    }
+    if(name==='review-ack'){
+      closeModal();
+      hrWrite(db.collection('performanceReviews').doc(val('id')).update({acknowledgedAtMs:Date.now(), employeeComment:String(val('employeeComment')||'').trim().slice(0,400)}), 'Thanks — marked as read.');
       return;
     }
     if(name==='money-payment'){
