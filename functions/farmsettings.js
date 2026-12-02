@@ -78,7 +78,9 @@ module.exports = function (admin, db, platform) {
   });
 
   // ---- Backups ------------------------------------------------------------------------
-  const EXTRA = ['payrollEmployees', 'payslips', 'jobs', 'applications', 'contactMessages', 'announcements'];
+  // incomes/expenses: their own collections once moved out of the farm
+  // record (see money.js) — empty, and harmless, before that.
+  const EXTRA = ['payrollEmployees', 'payslips', 'jobs', 'applications', 'contactMessages', 'announcements', 'incomes', 'expenses'];
   async function makeBackup(reason, byUid) {
     const farm = await db.collection('farms').doc('kenokip').get();
     const out = { kind: 'kenokip-backup', version: 2, createdAtMs: Date.now(), createdAt: new Date().toISOString(), reason, farm: farm.exists ? farm.data() : null, meta: {}, collections: {} };
@@ -181,5 +183,7 @@ module.exports = function (admin, db, platform) {
     return { year, json: zlib.gunzipSync(buf).toString('utf8') };
   });
 
-  return { triggers: { saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
+  const migrateMoneyRecords = require('./money')(admin, db).migrateTrigger(platform, makeBackup);
+
+  return { triggers: { migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
 };

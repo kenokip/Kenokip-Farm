@@ -93,11 +93,56 @@ service cloud.firestore {
     // mode) read farmsPublic/kenokip instead: the same record with money,
     // buyers, customers and prices removed (rebuilt by publishPublicFarm in
     // functions/platform.js on every save).
+    // ---- Income & expense records (after the one-time move, see
+    // functions/money.js) — one document per record. The administrator,
+    // co-administrator and Financial Staff see and manage them all. Anyone
+    // else on the team sees and changes only what they recorded themselves
+    // (e.g. a farmhand's egg sale or feed cost), and only supervisors and
+    // farmhands record money at all — the same people who could before.
+    function moneyManager() {
+      return isAdminLevel() || (isTeam() && request.auth.token.get('jobTitle', '') == 'financial');
+    }
+    function moneyRecorder() {
+      return moneyManager() || (isTeam() && request.auth.token.get('jobTitle', '') in ['supervisor', 'farmhand']);
+    }
+    function validMoney(d) {
+      return d.amount is number && d.amount >= 0 && d.amount < 1000000000 &&
+        d.date is string && d.date.size() == 10 &&
+        d.category is string && d.category.size() > 0 && d.category.size() <= 80 &&
+        d.get('note', '') is string && d.get('note', '').size() <= 1000 &&
+        d.id is string;
+    }
+    function ownMoney(d) {
+      return d.get('recordedByUid', null) == request.auth.uid;
+    }
+    match /incomes/{id} {
+      allow read: if moneyManager() || (isTeam() && ownMoney(resource.data));
+      allow create: if moneyRecorder() && validMoney(request.resource.data) && request.resource.data.id == id &&
+        (moneyManager() || ownMoney(request.resource.data));
+      allow update: if moneyRecorder() && validMoney(request.resource.data) && request.resource.data.id == id &&
+        (moneyManager() || (ownMoney(resource.data) && ownMoney(request.resource.data)));
+      allow delete: if moneyManager() || (moneyRecorder() && ownMoney(resource.data));
+    }
+    match /expenses/{id} {
+      allow read: if moneyManager() || (isTeam() && ownMoney(resource.data));
+      allow create: if moneyRecorder() && validMoney(request.resource.data) && request.resource.data.id == id &&
+        (moneyManager() || ownMoney(request.resource.data));
+      allow update: if moneyRecorder() && validMoney(request.resource.data) && request.resource.data.id == id &&
+        (moneyManager() || (ownMoney(resource.data) && ownMoney(request.resource.data)));
+      allow delete: if moneyManager() || (moneyRecorder() && ownMoney(resource.data));
+    }
+    // Once money has moved out, the farm record must not take it back (an
+    // old app version still open somewhere would otherwise write a stale
+    // copy). Such a save is refused, and the app asks to be updated.
+    function moneyStaysOut() {
+      return resource == null || !('moneySplit' in resource.data) ||
+        (!('incomes' in request.resource.data) && !('expenses' in request.resource.data) && 'moneySplit' in request.resource.data);
+    }
     match /farms/kenokip {
       allow read: if isTeam();
       // Team accounts only: a login with no team role (e.g. self-registered
       // through Firebase Auth) must not be able to change even 'settings'.
-      allow write: if isTeam() && farmWriteAllowed();
+      allow write: if isTeam() && farmWriteAllowed() && moneyStaysOut();
     }
 
     // Finance — money. Only the administrator and Financial Staff can even

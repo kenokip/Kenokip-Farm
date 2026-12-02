@@ -95,6 +95,7 @@ module.exports = function (admin, db) {
   }
   const FINANCE_REF = db.collection('finance').doc('kenokip');
   const FARM_REF = db.collection('farms').doc('kenokip');
+  const money = require('./money')(admin, db);
   const META_REF = db.collection('meta').doc('roles');
 
   // Finance and Income are meant to stay in step: money the farm actually
@@ -123,18 +124,9 @@ module.exports = function (admin, db) {
 
       if (mirrorFn && farmSnap && farmSnap.exists) {
         const mirror = mirrorFn(data);
-        if (mirror) {
-          const farmData = farmSnap.data();
-          const incomes = Array.isArray(farmData.incomes) ? farmData.incomes.slice() : [];
-          const idx = incomes.findIndex((x) => x.id === mirror.incomeId);
-          if (mirror.incomeEntry) {
-            const nextEntry = Object.assign({}, mirror.incomeEntry, { id: mirror.incomeId });
-            if (idx >= 0) incomes[idx] = nextEntry; else incomes.push(nextEntry);
-          } else if (idx >= 0) {
-            incomes.splice(idx, 1);
-          }
-          t.set(FARM_REF, Object.assign({}, farmData, { incomes }), { merge: true });
-        }
+        // Wherever income records live (farm record, or their own
+        // collection after the move — see money.js).
+        if (mirror) money.txPutIncome(t, farmSnap, mirror.incomeId, mirror.incomeEntry);
       }
 
       t.set(FINANCE_REF, data, { merge: true });

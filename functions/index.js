@@ -419,6 +419,7 @@ async function sendOrderNotification(order, orderId, kind, extra) {
 
 const FINANCE_REF = () => db.collection('finance').doc('kenokip');
 const FARM_REF = () => db.collection('farms').doc('kenokip');
+const moneyStore = require('./money')(admin, db);
 const MPESA_QUERIES_REF = () => db.collection('mpesaQueries');
 
 // Same egg price the app itself uses (see EGG_UNIT_VALUE_KSH in index.html)
@@ -625,13 +626,10 @@ async function addTransactionIfNew(txn) {
     const farmSnap = txn.type === 'deposit' ? await t.get(farmRef) : null;
 
     if (farmSnap && farmSnap.exists) {
-      const farmData = farmSnap.data();
-      const incomes = Array.isArray(farmData.incomes) ? farmData.incomes.slice() : [];
+      // Idempotent: the income id is fixed per transaction, so a retried
+      // webhook rewrites the same record rather than adding a second one.
       const incomeId = 'inc_fin_' + txn.id;
-      if (!incomes.some((x) => x.id === incomeId)) {
-        incomes.push({ id: incomeId, date: txn.date, category: txn.category || 'M-Pesa / Bank', amount: txn.amount, note: txn.note || 'Received into Finance', linkedFinanceId: txn.id });
-        t.set(farmRef, Object.assign({}, farmData, { incomes }), { merge: true });
-      }
+      moneyStore.txPutIncome(t, farmSnap, incomeId, { date: txn.date, category: txn.category || 'M-Pesa / Bank', amount: txn.amount, note: txn.note || 'Received into Finance', linkedFinanceId: txn.id });
     }
 
     t.set(ref, Object.assign({}, data, { transactions: existing.concat([txn]) }), { merge: true });

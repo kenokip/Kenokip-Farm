@@ -49,7 +49,8 @@ module.exports = function (admin, db) {
       try {
         const snap = await db.collection(FARM_COLLECTION).doc(FARM_DOC).get();
         if (!snap.exists) { logger.info('weeklyDigest: no farm document yet, skipping.'); return; }
-        const state = snap.data() || {};
+        // Incomes/expenses may live in their own collections (see money.js).
+        const state = await require('./money')(admin, db).withMoney(snap.data() || {});
 
         // "Yesterday" (Sunday, Nairobi time) is the end of the week that
         // just finished; 6 days before that is its Monday.

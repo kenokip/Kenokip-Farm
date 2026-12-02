@@ -165,6 +165,13 @@
   var TRASH_TYPE_LABELS = { egg:'Egg entry', eggloss:'Egg sale/loss', feed:'Feed entry', health:'Health record', expense:'Expense', income:'Income', customer:'Customer', flock:'Flock batch', brooding:'Brooding record', inventory:'Inventory item' };
   var TRASH_RETENTION_MS = 30*24*3600*1000;
   function trashPush(s, type, record, linked){
+    // After the money move, deleted incomes/expenses stay in their own
+    // protected storage (marked deleted — see flushMoney), never in the
+    // farm record's Trash. Linked money is kept as a reference only.
+    if(moneySplitActive()){
+      if(type==='income' || type==='expense') return;
+      linked = (linked||[]).map(function(l){ return (l.arr==='incomes' || l.arr==='expenses') ? {arr:l.arr, ref:l.record && l.record.id} : l; });
+    }
     s.trash = s.trash || [];
     s.trash.push({ id:uid('trash'), type:type, record:record, linked:linked||[], deletedAt:new Date().toISOString(), deletedByRole: roleLabel(currentUser) });
   }
@@ -173,13 +180,25 @@
     s.trash = (s.trash||[]).filter(function(x){ return new Date(x.deletedAt).getTime() >= cutoff; });
   }
   function restoreTrashItem(id){
+    if(String(id).indexOf('money~')===0){
+      var mp = id.split('~'), rec = moneyDeleted[mp[1]] && moneyDeleted[mp[1]][mp[2]];
+      if(!rec){ toast('That record is no longer in Trash.'); return; }
+      var back = JSON.parse(JSON.stringify(rec)); delete back.deletedAtMs; delete back.deletedByUid;
+      mutate(function(s){ s[mp[1]] = (s[mp[1]]||[]).filter(function(x){ return x.id!==back.id; }).concat([back]); });
+      toast('Restored.');
+      return;
+    }
     mutate(function(s){
       var idx = (s.trash||[]).findIndex(function(x){return x.id===id;});
       if(idx===-1) return;
       var item = s.trash[idx];
       var arrName = TRASH_ARRAY_BY_TYPE[item.type];
       if(arrName){ s[arrName] = s[arrName] || []; s[arrName].push(item.record); }
-      (item.linked||[]).forEach(function(l){ s[l.arr] = s[l.arr] || []; s[l.arr].push(l.record); });
+      (item.linked||[]).forEach(function(l){
+        var rec = l.record;
+        if(!rec && l.ref){ var md = moneyDeleted[l.arr] && moneyDeleted[l.arr][l.ref]; if(md){ rec = JSON.parse(JSON.stringify(md)); delete rec.deletedAtMs; delete rec.deletedByUid; } }
+        if(rec){ s[l.arr] = s[l.arr] || []; s[l.arr].push(rec); }
+      });
       // Restoring a feed entry re-applies its draw on stock on hand — it
       // was added back when the entry was first deleted, so this undoes
       // that and keeps the stock number consistent either way.
@@ -192,6 +211,13 @@
     toast('Restored.');
   }
   function purgeTrashItem(id){
+    if(String(id).indexOf('money~')===0){
+      var pp = id.split('~');
+      if(db) db.collection(pp[1]).doc(pp[2]).delete().catch(function(){ toast('Could not delete that record.'); });
+      if(moneyDeleted[pp[1]]) delete moneyDeleted[pp[1]][pp[2]];
+      render();
+      return;
+    }
     mutate(function(s){ s.trash = (s.trash||[]).filter(function(x){return x.id!==id;}); });
   }
   function trashDaysLeft(deletedAt){
@@ -203,7 +229,7 @@
   // just because it happened to get deleted.
   var TRASH_TYPE_SECTION = { egg:'eggs', eggloss:'eggs', feed:'feed', health:'health', expense:'expenses', income:'income', customer:'customers', flock:'flock', brooding:'flock', inventory:'inventory' };
   function visibleTrashItems(){
-    return (state.trash||[]).filter(function(x){ return sectionAllowed(TRASH_TYPE_SECTION[x.type]||'overview'); });
+    return (state.trash||[]).concat(moneySplitActive() ? moneyTrashItems() : []).filter(function(x){ return sectionAllowed(TRASH_TYPE_SECTION[x.type]||'overview'); });
   }
   function describeTrashItem(item){
     var r = item.record;
@@ -2045,6 +2071,7 @@
   function overviewGreetingHTML(){ return dashHeroHTML(); }
   function dashAlertsHTML(){
     var out = [];
+    if(isAdmin() && !readOnly && cloudMode && !moneySplitActive() && farmSource==='private') out.push('<button type="button" class="dash-alert warn" data-action="nav:settings">'+NAV_ICONS.alert+'<span>Every team member\'s device can currently read income and expenses. Protect them in one step.</span><span class="dash-alert-go">Settings → Backup &amp; data →</span></button>');
     var overdue = overdueHealthCount();
     if(overdue>0) out.push('<button type="button" class="dash-alert bad" data-action="nav:health">'+NAV_ICONS.alert+'<span>'+overdue+' health task'+(overdue===1?' is':'s are')+' overdue</span><span class="dash-alert-go">Open Animal Health →</span></button>');
     if(sectionAllowed('feed')){
@@ -11193,6 +11220,16 @@
     db.collection('archives').onSnapshot(function(snap){ archivesList = []; snap.forEach(function(d){ archivesList.push(d.data()); }); archivesList.sort(function(a,b){ return b.year-a.year; }); if(ui.section==='settings') render(); }, function(){});
   }
   function fsCall(name, data, okMsg, after, btn){ return careersCall(name, data, okMsg, after, btn); }
+  // One-time move of income & expense records into protected storage (see
+  // functions/money.js). Shown to the farm owner until it has been done.
+  function moneyMoveCardHTML(){
+    if(!isAdmin() || readOnly || !cloudMode || moneySplitActive()) return '';
+    var n = (state.incomes||[]).length + (state.expenses||[]).length;
+    return '<div class="card" id="money-move-card"><div class="card-title"><h3>'+NAV_ICONS.money+'Protect money records</h3><span class="status warn">Recommended</span></div>'+
+      '<p style="margin:0 0 8px">Income and expense records ('+n.toLocaleString()+') are stored inside the shared farm record, so every team member\'s phone downloads them — even people whose pages hide money. Moving them to protected storage means only you, the co-administrator and Financial Staff can see them; others see only the sales and costs they recorded themselves.</p>'+
+      '<ul class="hint" style="margin:0 0 12px; padding-left:18px; line-height:1.6"><li>A full backup is made first.</li><li>Every record keeps its id, so receipts, linked sales and reports keep working.</li><li>Team members on an old version of the app will be asked to update before they can save.</li><li>Deploy the latest functions and rules before pressing this.</li></ul>'+
+      '<button type="button" class="btn primary" data-action="money-move">Move money records now</button></div>';
+  }
 
   // ---- Cards -------------------------------------------------------------------------
   function farmSettingsCardsHtml(){
@@ -11301,7 +11338,7 @@
     var cb = cloudBackups;
     var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+'</td><td class="num">'+b.kb+' KB</td>'+
       '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'">Restore</button></div></td></tr>'; }).join('') : '';
-    return '<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
+    return moneyMoveCardHTML()+'<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
       '<div class="size-meter"><div class="size-meter-bar"><i style="width:'+Math.min(100, pct)+'%;background:'+(pct>80?'var(--bad)':pct>60?'var(--gold)':'var(--fresh)')+'"></i></div>'+
         '<div class="hint">Farm record size: <strong>'+Math.round(bytes/1024).toLocaleString()+' KB</strong> of about 1,000 KB the database allows ('+pct+'%).'+(pct>60?' Archive finished years below to make room.':' Plenty of room.')+'</div></div>'+
       '<h4 class="fp-sub">Automatic backups</h4>'+
@@ -11367,7 +11404,7 @@
     confirmModal('Archive '+n.toLocaleString()+' records from '+year+'? They move into a safe archive file and leave the app (and its reports) until you put them back. A full backup is made first.', function(){
       toast('Archiving '+year+'…', {duration:3000});
       firebase.functions().httpsCallable('saveArchive')({ year:year, data:c }).then(function(){
-        var ids = {}; ARCHIVE_LISTS.forEach(function(k){ c[k].forEach(function(x){ ids[x.id] = 1; }); });
+        var ids = {}; ARCHIVE_LISTS.forEach(function(k){ c[k].forEach(function(x){ ids[x.id] = 1; if(k==='incomes' || k==='expenses') moneyHardDelete[x.id] = 1; }); });
         mutate(function(s){ ARCHIVE_LISTS.forEach(function(k){ s[k] = (s[k]||[]).filter(function(x){ return !ids[x.id]; }); }); s.archivedYears = (s.archivedYears||[]).filter(function(y){ return y!==year; }).concat([year]); });
         toast('📦 '+year+' archived — '+n.toLocaleString()+' records moved.');
       }).catch(function(err){ toast((err && err.message) || 'Could not archive — nothing was changed.'); });
@@ -13988,11 +14025,13 @@
     syncInFlight = true; syncAgain = false;
     setSyncStatus('saving');
     var ref = db.collection(FARM_COLLECTION).doc(FARM_DOC);
-    var sentLocal = JSON.parse(JSON.stringify(state)), sentBase = syncBase;
+    var sentLocal = farmOnly(JSON.parse(JSON.stringify(state))), sentBase = farmOnly(syncBase);
     db.runTransaction(function(t){
       return t.get(ref).then(function(doc){
-        var server = doc.exists ? migrateState(doc.data()) : null;
+        var server = doc.exists ? farmOnly(migrateState(doc.data())) : null;
         var merged = server ? syncMerge3(sentBase, sentLocal, server, null) : sentLocal;
+        // Money moved out after this device last looked: never write it back.
+        if(merged && merged.moneySplit){ delete merged.incomes; delete merged.expenses; }
         merged = JSON.parse(JSON.stringify(merged));
         t.set(ref, merged);
         return merged;
@@ -14001,8 +14040,8 @@
       syncInFlight = false; syncBlocked = false;
       syncBase = JSON.parse(JSON.stringify(merged));
       // Keep anything typed while the save was on its way.
-      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(sentLocal, state, merged, null))));
-      syncPending = !syncEq(state, merged);
+      state = keepMoneyFrom(migrateState(JSON.parse(JSON.stringify(syncMerge3(sentLocal, farmOnly(state), merged, null)))), state);
+      syncPending = !syncEq(farmOnly(state), merged);
       syncSaveLocalMeta();
       persistLocalFallback();
       render();
@@ -14025,17 +14064,141 @@
   }
   // A new cloud version arrived: rebase any unsent local changes onto it.
   function syncReceive(server){
+    var prev = state;
+    if(server && server.moneySplit){ delete server.incomes; delete server.expenses; }
     if(syncPending && syncBase){
-      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(syncBase, state, server, null))));
+      var wasSplit = moneySplitActive();
+      var nextSplit = !!(server && server.moneySplit);
+      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(nextSplit ? farmOnly(syncBase) : syncBase, nextSplit ? farmOnly(state) : state, server, null))));
       syncBase = JSON.parse(JSON.stringify(server));
+      if(wasSplit || nextSplit) keepMoneyFrom(state, prev);
       syncSaveLocalMeta();
       if(!syncInFlight) flushSync();
     } else {
       state = server;
       syncBase = JSON.parse(JSON.stringify(server));
+      if(server && server.moneySplit) keepMoneyFrom(state, moneyLoaded.incomes ? prev : {incomes:[], expenses:[]});
     }
+    if(server && server.moneySplit) startMoneySync();
   }
   if(typeof window!=='undefined') window.addEventListener('online', function(){ syncBlocked = false; flushSync(); });
+  // ---- Income & expense records in their own protected storage ---------
+  // After the administrator's one-time move (Settings → Backup & data, see
+  // functions/money.js), incomes and expenses are no longer inside the
+  // shared farm record. Each is its own document in the `incomes` /
+  // `expenses` collections: the administrator, co-administrator and
+  // Financial Staff load them all; everyone else loads only what they
+  // recorded themselves. The app keeps using state.incomes / state.expenses
+  // as before — this layer fills them from those collections and writes
+  // back only the records that changed. Deleted records stay there for 30
+  // days, marked deleted, so Trash can restore them without the farm record
+  // ever holding money again.
+  var MONEY_LISTS = ['incomes','expenses'];
+  var moneyUnsubs = [], moneySubscribedFor = null;
+  var moneyBase = {incomes:{}, expenses:{}};      // id → record as last loaded/sent (not deleted)
+  var moneyDeleted = {incomes:{}, expenses:{}};   // id → soft-deleted record (for Trash)
+  var moneyLoaded = {incomes:false, expenses:false};
+  // Ids removed because they went into a year archive: delete outright
+  // (they are safe in the archive file) instead of sending them to Trash.
+  var moneyHardDelete = {};
+  function moneySplitActive(){ return !!((syncBase && syncBase.moneySplit) || (state && state.moneySplit)); }
+  function canManageMoney(){ return canSeeFinance(); }
+  // The farm record without the money lists (once they have moved out).
+  function farmOnly(o){
+    if(!o || !moneySplitActive()) return o;
+    var c = Object.assign({}, o); delete c.incomes; delete c.expenses; return c;
+  }
+  function keepMoneyFrom(target, source){
+    if(moneySplitActive() && target && source){ target.incomes = source.incomes || []; target.expenses = source.expenses || []; }
+    return target;
+  }
+  function moneySortKey(x){ return (x.date||'')+'|'+(x.id||''); }
+  function stopMoneySync(){
+    moneyUnsubs.forEach(function(u){ try{ u(); }catch(e){} });
+    moneyUnsubs = []; moneySubscribedFor = null;
+    moneyBase = {incomes:{}, expenses:{}}; moneyDeleted = {incomes:{}, expenses:{}}; moneyLoaded = {incomes:false, expenses:false};
+  }
+  function startMoneySync(){
+    if(!db || !currentUser || !moneySplitActive()) return;
+    var key = currentUser.uid+'|'+(canManageMoney()?'all':'own');
+    if(moneySubscribedFor===key) return;
+    stopMoneySync(); moneySubscribedFor = key;
+    MONEY_LISTS.forEach(function(list){
+      var q = db.collection(list);
+      if(!canManageMoney()) q = q.where('recordedByUid','==',currentUser.uid);
+      moneyUnsubs.push(q.onSnapshot(function(snap){
+        var live = [], base = {}, gone = {};
+        snap.docs.forEach(function(d){
+          var r = d.data(); if(!r || !r.id) return;
+          if(r.deletedAtMs){ gone[r.id] = r; return; }
+          live.push(r); base[r.id] = syncStable(r);
+        });
+        live.sort(function(a,b){ return moneySortKey(a) < moneySortKey(b) ? -1 : 1; });
+        // Keep any local change not yet acknowledged (the write is queued
+        // and Firestore already shows it here, so normally nothing is lost).
+        state[list] = live; moneyBase[list] = base; moneyDeleted[list] = gone; moneyLoaded[list] = true;
+        if(canManageMoney()) purgeOldMoney(list, gone);
+        if(farmSource==='private') persistLocalFallback();   // keep the offline copy complete
+        render();
+      }, function(err){
+        if(err && err.code==='permission-denied') toast('Money records could not be loaded for this account.');
+      }));
+    });
+  }
+  function purgeOldMoney(list, gone){
+    var cutoff = Date.now() - TRASH_RETENTION_MS;
+    Object.keys(gone).forEach(function(id){ if(gone[id].deletedAtMs < cutoff){ db.collection(list).doc(id).delete().catch(function(){}); } });
+  }
+  // Writes this device's changes to income/expense records (new, edited,
+  // deleted) as individual documents. Firestore queues them while offline.
+  function flushMoney(){
+    if(!db || !currentUser || !moneySplitActive() || !moneyLoaded.incomes || !moneyLoaded.expenses) return;
+    var batch = db.batch(), n = 0, invalid = 0;
+    MONEY_LISTS.forEach(function(list){
+      var local = {};
+      (state[list]||[]).forEach(function(r){ if(r && r.id) local[r.id] = r; });
+      Object.keys(local).forEach(function(id){
+        var r = local[id], str = syncStable(r);
+        if(moneyBase[list][id]===str) return;
+        if(!(typeof r.amount==='number' && isFinite(r.amount) && r.amount>=0) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date||'') || !r.category){ invalid++; return; }
+        var prev = moneyBase[list][id] ? JSON.parse(moneyBase[list][id]) : null;
+        var out = JSON.parse(JSON.stringify(r));
+        delete out.deletedAtMs; delete out.deletedByUid;
+        out.recordedByUid = (prev && prev.recordedByUid!==undefined) ? prev.recordedByUid : (r.recordedByUid!==undefined ? r.recordedByUid : currentUser.uid);
+        r.recordedByUid = out.recordedByUid;
+        batch.set(db.collection(list).doc(id), out); n++;
+        moneyBase[list][id] = syncStable(r);
+        delete moneyDeleted[list][id];
+      });
+      Object.keys(moneyBase[list]).forEach(function(id){
+        if(local[id]) return;
+        if(moneyHardDelete[id]){ batch.delete(db.collection(list).doc(id)); n++; delete moneyHardDelete[id]; delete moneyBase[list][id]; return; }
+        var old = JSON.parse(moneyBase[list][id]);
+        old.deletedAtMs = Date.now(); old.deletedByUid = currentUser.uid;
+        batch.set(db.collection(list).doc(id), old); n++;
+        moneyDeleted[list][id] = old;
+        delete moneyBase[list][id];
+      });
+    });
+    if(invalid) toast(invalid+' money record'+(invalid===1?' has':'s have')+' a missing date, amount or category and was not saved.');
+    if(!n) return;
+    batch.commit().catch(function(err){
+      if(err && err.code==='permission-denied') toast('A money record was not saved — your account can only change records it created.');
+      else setSyncStatus('err');
+    });
+  }
+  // Trash entries for money records that were deleted after the move.
+  function moneyTrashItems(){
+    var out = [];
+    MONEY_LISTS.forEach(function(list){
+      Object.keys(moneyDeleted[list]).forEach(function(id){
+        var r = moneyDeleted[list][id];
+        out.push({ id:'money~'+list+'~'+id, type: list==='incomes'?'income':'expense', record:r, linked:[], deletedAt:new Date(r.deletedAtMs).toISOString(), money:true });
+      });
+    });
+    return out;
+  }
+
 
   // ---- Which copy of the farm record this device follows ----------------
   // 'private' = farms/<id>, the full record (team accounts only, see
@@ -14049,6 +14212,7 @@
     if(!db) return;
     if(farmSource===source && farmUnsub) return;
     if(farmUnsub){ try{ farmUnsub(); }catch(e){} farmUnsub = null; }
+    stopMoneySync();
     farmSource = source; farmPrivateLoaded = false;
     var isPrivate = source==='private' || source==='legacy';
     var ref = db.collection(isPrivate ? FARM_COLLECTION : 'farmsPublic').doc(FARM_DOC);
@@ -14100,6 +14264,7 @@
     syncPending = true; syncBlocked = false;
     syncSaveLocalMeta();
     flushSync();
+    flushMoney();
   }
   function initArtifact(){
     standaloneMode = true;
@@ -14290,6 +14455,17 @@
       })(); break;
       case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
       case 'backup-now': fsCall('backupNow', {}, function(d){ return '💾 Backup saved ('+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
+      case 'money-move':
+        confirmModal('Move all income and expense records to protected storage? A backup is made first. This only needs doing once.', function(){
+          // Send any unsaved change first so nothing is left behind.
+          flushSync();
+          toast('Moving money records…', {duration:4000});
+          firebase.functions().httpsCallable('migrateMoneyRecords')({}).then(function(r){
+            var d = (r && r.data) || {};
+            toast(d.already ? 'Money records were already protected.' : '🔒 Done — '+((d.counts&&d.counts.incomes)||0)+' incomes and '+((d.counts&&d.counts.expenses)||0)+' expenses are now protected.');
+          }).catch(function(err){ toast((err && err.message) || 'Could not move the records — nothing was changed. Check the functions are deployed.'); });
+        }, {danger:false, confirmLabel:'Move now', title:'Protect money records'});
+        break;
       case 'cloud-backups-list': if(!(window.firebase && firebase.functions)) break; firebase.functions().httpsCallable('listBackups')({}).then(function(r){ cloudBackups = (r.data && r.data.backups) || []; render(); }).catch(function(err){ toast((err&&err.message)||'Could not load the backups.'); }); break;
       case 'cloud-backup-download': case 'cloud-backup-restore': (function(){
         var bname = parts.slice(1).join(':'); toast('Fetching the backup…', {duration:2000});
