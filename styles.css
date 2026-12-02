@@ -1914,3 +1914,19 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .intro-films{ display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-soft); }
 .intro-films strong{ display:block; font-size:14px; }
 .intro-films span{ font-size:12px; color:var(--ink-3); }
+
+/* ---- Working hours, shifts & check-out ---- */
+.wh-h{ margin:16px 0 8px; font-size:14px; color:var(--ink-2); }
+.wh-table td, .wh-table th{ white-space:nowrap; vertical-align:middle; }
+.wh-table .field{ min-width:0; }
+.wh-time{ width:118px; padding-left:8px; padding-right:6px; }
+.wh-span{ display:flex; align-items:center; gap:6px; }
+.wh-span span{ color:var(--ink-3); }
+.kv-row.today strong{ color:var(--accent-strong, #2D6A4F); }
+.shift-pick{ display:grid; gap:10px; margin-top:4px; }
+.shift-opt{ display:flex; flex-direction:column; gap:3px; text-align:left; padding:14px 16px; border-radius:14px; border:1px solid var(--border-soft); background:var(--surface-2); color:var(--ink); font:inherit; cursor:pointer; transition:border-color .15s ease, background .15s ease; }
+.shift-opt strong{ font-size:15px; }
+.shift-opt span{ font-size:13px; color:var(--ink-3); }
+.shift-opt:hover, .shift-opt.on{ border-color:#40916C; background:color-mix(in srgb, #40916C 10%, var(--surface)); }
+.wh-table .field.wh-time{ width:120px; max-width:120px; }
+.wh-table input.field[name$="_label"]{ width:150px; min-width:150px; }

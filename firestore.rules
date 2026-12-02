@@ -152,7 +152,9 @@ service cloud.firestore {
     }
     function validAttendance(d, id) {
       return d.uid is string && d.date is string && d.date.size() == 10 && id == d.date + '_' + d.uid &&
-        d.status in ['present', 'late', 'half', 'absent', 'leave', 'off'] && shortText(d, 'note', 200);
+        d.status in ['present', 'late', 'half', 'absent', 'leave', 'off'] && shortText(d, 'note', 200) &&
+        shortText(d, 'shift', 40) && shortText(d, 'checkIn', 5) && shortText(d, 'checkOut', 5) && shortText(d, 'checkOutNote', 120) &&
+        (!('workedMins' in d) || d.workedMins == null || (d.workedMins is number && d.workedMins >= 0 && d.workedMins <= 1440));
     }
     match /attendance/{id} {
       allow read: if teamLead() || (isTeam() && resource.data.uid == request.auth.uid);
@@ -161,6 +163,13 @@ service cloud.firestore {
       allow create, update: if validAttendance(request.resource.data, id) && (teamLead() ||
         (isTeam() && request.resource.data.uid == request.auth.uid && request.resource.data.markedBy == request.auth.uid &&
          request.resource.data.status in ['present', 'late'] && (resource == null || resource.data.markedBy == request.auth.uid)));
+      // Anyone may check themselves out ("done for today") on their own
+      // record — even one a team lead marked — changing only the
+      // check-out fields.
+      allow update: if validAttendance(request.resource.data, id) && isTeam() &&
+        resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkOut', 'checkOutAtMs', 'workedMins', 'checkOutNote']) &&
+        request.resource.data.checkOut is string && request.resource.data.checkOut.size() == 5;
       allow delete: if teamLead();
     }
     function validLeave(d) {

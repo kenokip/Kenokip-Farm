@@ -29,6 +29,10 @@ await t('administrator edits HR details', assertSucceeds(updateDoc(doc(owner,'st
 await t('employee checks in for today', assertSucceeds(setDoc(doc(fh,'attendance/2026-12-03_fh1'), {uid:'fh1', date:'2026-12-03', status:'present', markedBy:'fh1', checkIn:'07:02'})));
 await t('employee cannot overwrite a supervisor\'s "absent"', assertFails(setDoc(doc(fh,'attendance/2026-12-02_fh1'), {uid:'fh1', date:'2026-12-02', status:'present', markedBy:'fh1'})));
 await t('employee cannot mark someone else', assertFails(setDoc(doc(fh,'attendance/2026-12-03_fh2'), {uid:'fh2', date:'2026-12-03', status:'present', markedBy:'fh1'})));
+await t('employee checks out of their own day', assertSucceeds(updateDoc(doc(fh,'attendance/2026-12-03_fh1'), {checkOut:'13:31', checkOutAtMs:1, workedMins:389})));
+await t('employee checks out even when a supervisor marked them', assertSucceeds(updateDoc(doc(fh,'attendance/2026-12-02_fh1'), {checkOut:'17:00', checkOutAtMs:1, workedMins:0})));
+await t('employee cannot change their status while checking out', assertFails(updateDoc(doc(fh,'attendance/2026-12-02_fh1'), {checkOut:'17:05', status:'present'})));
+await t('employee cannot check someone else out', assertFails(updateDoc(doc(fh,'attendance/2026-12-01_fh2'), {checkOut:'17:00', checkOutAtMs:1, workedMins:0})));
 await t('employee cannot mark themselves on leave', assertFails(setDoc(doc(fh,'attendance/2026-12-04_fh1'), {uid:'fh1', date:'2026-12-04', status:'leave', markedBy:'fh1'})));
 await t('document id must be date_uid', assertFails(setDoc(doc(sup,'attendance/whatever'), {uid:'fh1', date:'2026-12-03', status:'present', markedBy:'sup1'})));
 await t('supervisor marks anyone', assertSucceeds(setDoc(doc(sup,'attendance/2026-12-03_fh2'), {uid:'fh2', date:'2026-12-03', status:'late', markedBy:'sup1'})));

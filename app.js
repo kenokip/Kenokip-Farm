@@ -1122,6 +1122,7 @@
   // page headers, animal cards and the sector chooser.
   function lineIcon(paths){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg>'; }
   var NAV_ICONS = {
+    logout:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
     dashboard: lineIcon('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
     // Poultry: a simple poultry house — roof, walls and an egg in the door —
     // drawn from the farm's own Golden Eggs house so it reads at 19px.
@@ -8432,6 +8433,170 @@
       '</form>';
   }
 
+  // ---- Working hours, shifts and check-out ------------------------------
+  // Farm opening hours per day and each role's shift(s), set by the owner
+  // in Settings → Working hours (state.settings.workHours, merged over the
+  // recommended defaults below). Times are "HH:MM", 24-hour, farm time.
+  // A shift's `wk` times apply Sunday to Thursday, `fri` on Friday and `sat`
+  // on Saturday; null means that shift doesn't work that day.
+  var DAY_KEYS = ['sun','mon','tue','wed','thu','fri','sat'];
+  var DAY_LABELS = {sun:'Sunday', mon:'Monday', tue:'Tuesday', wed:'Wednesday', thu:'Thursday', fri:'Friday', sat:'Saturday'};
+  var WORK_ROLE_LABELS = { farmhand:'Farmhands', supervisor:'Supervisor', vet:'Vet / Doctor', technician:'Technician', financial:'Financial Staff', coadmin:'Co-Administrator' };
+  var WORK_HOURS_DEFAULT = {
+    farm: { sun:['05:00','21:00'], mon:['05:00','21:00'], tue:['05:00','21:00'], wed:['05:00','21:00'], thu:['05:00','21:00'], fri:['05:00','17:00'], sat:['18:01','22:00'] },
+    graceMins: 10,
+    roles: {
+      // Farmhands cover the whole working day between them: an early and a
+      // late shift with a 30-minute handover, or one long day when needed.
+      farmhand: [
+        {id:'morning', label:'Morning shift', wk:['05:00','13:30'], fri:['05:00','11:30'], sat:null},
+        {id:'evening', label:'Evening shift', wk:['13:00','21:00'], fri:['11:00','17:00'], sat:['18:01','22:00']},
+        {id:'long',    label:'Long day',      wk:['05:00','20:00'], fri:['05:00','17:00'], sat:['18:01','22:00']}
+      ],
+      supervisor: [ {id:'day', label:'Day shift',      wk:['06:00','15:00'], fri:['06:00','13:00'], sat:null} ],
+      vet:        [ {id:'day', label:'Morning rounds', wk:['07:00','13:00'], fri:['07:00','12:00'], sat:null} ],
+      technician: [ {id:'day', label:'Day shift',      wk:['08:00','16:00'], fri:['08:00','13:00'], sat:null} ],
+      financial:  [ {id:'day', label:'Office hours',   wk:['08:00','17:00'], fri:['08:00','13:00'], sat:null} ],
+      coadmin:    [ {id:'day', label:'Office hours',   wk:['08:00','17:00'], fri:['08:00','14:00'], sat:null} ]
+    }
+  };
+  function workHours(){
+    var w = (state.settings && state.settings.workHours) || {};
+    var out = { farm:{}, graceMins: (w.graceMins!=null && isFinite(w.graceMins)) ? Number(w.graceMins) : WORK_HOURS_DEFAULT.graceMins, roles:{} };
+    DAY_KEYS.forEach(function(d){ out.farm[d] = (w.farm && d in w.farm) ? w.farm[d] : WORK_HOURS_DEFAULT.farm[d]; });
+    Object.keys(WORK_HOURS_DEFAULT.roles).forEach(function(r){ out.roles[r] = (w.roles && Array.isArray(w.roles[r]) && w.roles[r].length) ? w.roles[r] : WORK_HOURS_DEFAULT.roles[r]; });
+    return out;
+  }
+  function hmToMins(hm){ var m = /^(\d{1,2}):(\d{2})$/.exec(hm||''); return m ? (+m[1])*60 + (+m[2]) : null; }
+  function nowHM(){ var n = new Date(); return pad2(n.getHours())+':'+pad2(n.getMinutes()); }
+  function fmtMins(m){ if(m==null || !isFinite(m)) return '—'; m = Math.max(0, Math.round(m)); var h = Math.floor(m/60), r = m%60; return h ? h+'h'+(r?' '+r+'m':'') : r+'m'; }
+  function to12(hm){ var m = hmToMins(hm); if(m==null) return hm||''; var h = Math.floor(m/60), mi = m%60, ap = h<12 ? 'am' : 'pm'; var h12 = h%12 || 12; return h12+':'+pad2(mi)+' '+ap; }
+  function spanText(a){ return a ? to12(a[0])+' – '+to12(a[1]) : 'Closed'; }
+  function dayKeyOf(date){ return DAY_KEYS[(date||new Date()).getDay()]; }
+  function slotOf(dk){ return dk==='fri' ? 'fri' : (dk==='sat' ? 'sat' : 'wk'); }
+  function farmHoursOn(date){ var f = workHours().farm[dayKeyOf(date)]; return (f && f[0] && f[1]) ? f : null; }
+  function workRoleOf(u){ if(!u) return null; return u.role==='employee' ? (u.jobTitle||null) : (u.role==='coadmin' ? 'coadmin' : null); }
+  function shiftsFor(u, date){
+    var role = workRoleOf(u), list = role ? (workHours().roles[role] || []) : [], slot = slotOf(dayKeyOf(date));
+    return list.map(function(s){ var t = s[slot]; return (t && t[0] && t[1]) ? {id:s.id, label:s.label, start:t[0], end:t[1]} : null; }).filter(Boolean);
+  }
+  function shiftText(s){ return s ? esc(s.label)+' · '+to12(s.start)+' – '+to12(s.end) : ''; }
+  function farmOpenNow(){ var f = farmHoursOn(new Date()), n = hmToMins(nowHM()); return !!f && n >= hmToMins(f[0]) - 30 && n <= hmToMins(f[1]) + 30; }
+  function workedMinsBetween(a, b){ var x = hmToMins(a), y = hmToMins(b); if(x==null || y==null) return null; var d = y - x; return d < 0 ? d + 1440 : d; }
+  function attHoursText(a){ if(!a || !a.checkIn) return ''; return a.checkOut ? to12(a.checkIn)+' – '+to12(a.checkOut)+' · '+fmtMins(a.workedMins!=null ? a.workedMins : workedMinsBetween(a.checkIn, a.checkOut)) : 'In since '+to12(a.checkIn); }
+  // The block at the top of someone's own Attendance page (and the
+  // Dashboard's "My day"): today's shift, then Check in → Check out → done.
+  function myShiftTodayHTML(compact){
+    var today = todayISO(), now = new Date(), att = attFor(currentUser.uid, today), lv = leaveCovering(currentUser.uid, today);
+    var shifts = shiftsFor(currentUser, now), farm = farmHoursOn(now);
+    var sched = att && att.shift ? '<span class="hint">'+esc(att.shift)+(att.shiftStart?' · '+to12(att.shiftStart)+' – '+to12(att.shiftEnd):'')+'</span>'
+      : (shifts.length===1 ? '<span class="hint">Your shift today: '+shiftText(shifts[0])+'</span>'
+      : (shifts.length>1 ? '<span class="hint">Your shifts today: '+shifts.map(function(s){ return esc(s.label)+' '+to12(s.start)+'–'+to12(s.end); }).join(' · ')+'</span>'
+      : '<span class="hint">No shift scheduled for you today'+(farm ? ' · farm open '+spanText(farm) : ' · the farm is closed today')+'</span>'));
+    var body;
+    if(lv && !att) body = '<p style="margin:0">'+attStatusPill({status:'leave'})+' — enjoy your leave.</p>';
+    else if(!att || !att.checkIn) body = att ? '<p style="margin:0">'+attStatusPill(att)+'</p>' : (readOnly ? '' : '<button class="btn primary'+(compact?' sm':'')+'" data-action="att-checkin">'+ICONS.check+'Check in'+(compact?'':' now')+'</button>');
+    else if(!att.checkOut){
+      var endM = hmToMins(att.shiftEnd), late = endM!=null && hmToMins(nowHM()) > endM + 30;
+      body = '<p style="margin:0 0 10px">'+attStatusPill(att)+' <span class="hint">on duty since '+to12(att.checkIn)+'</span></p>'+
+        (late ? '<div class="banner warn" style="margin:0 0 10px"><div>Your shift ended at '+to12(att.shiftEnd)+' — remember to check out when you leave.</div></div>' : '')+
+        (readOnly ? '' : '<button class="btn primary'+(compact?' sm':'')+'" data-action="att-checkout">'+NAV_ICONS.logout+'Check out — done for today</button>');
+    } else {
+      body = '<p style="margin:0">'+attStatusPill(att)+' <span class="status good">Done for today</span> <span class="hint">'+attHoursText(att)+'</span></p>';
+    }
+    return (compact ? '<div style="margin:0 0 10px">' : '')+'<div style="margin:0 0 10px">'+sched+'</div>'+body+(compact ? '</div>' : '');
+  }
+  function shiftPickerHtml(shifts){
+    var last = null; try{ last = localStorage.getItem('kf-last-shift'); }catch(e){}
+    return '<div class="modal-head"><h3>Which shift are you starting?</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="shift-pick">'+shifts.map(function(s){
+        return '<button type="button" class="shift-opt'+(s.id===last?' on':'')+'" data-action="att-checkin-shift:'+esc(s.id)+'"><strong>'+esc(s.label)+'</strong><span>'+to12(s.start)+' – '+to12(s.end)+' · '+fmtMins(workedMinsBetween(s.start, s.end))+'</span></button>';
+      }).join('')+'</div>';
+  }
+  function doCheckIn(shift){
+    var hm = nowHM(), status = 'present';
+    if(shift){ if(hmToMins(hm) > hmToMins(shift.start) + workHours().graceMins) status = 'late'; }
+    else if(farmRules().workStart && hm > farmRules().workStart) status = 'late';
+    try{ if(shift) localStorage.setItem('kf-last-shift', shift.id); }catch(e){}
+    markAttendance(currentUser.uid, status, { date: todayISO(), checkIn: hm,
+      extra: shift ? { shift: shift.label, shiftId: shift.id, shiftStart: shift.start, shiftEnd: shift.end } : {},
+      toast: 'Checked in at '+to12(hm)+(status==='late' ? ' — marked late (shift started '+to12(shift ? shift.start : farmRules().workStart)+').' : '. Have a good shift!') });
+  }
+  function startCheckIn(){
+    var shifts = shiftsFor(currentUser, new Date());
+    var go = function(){
+      if(shifts.length > 1) openModal(shiftPickerHtml(shifts));
+      else doCheckIn(shifts[0] || null);
+    };
+    if(!farmOpenNow()){
+      var f = farmHoursOn(new Date());
+      confirmModal('The farm is closed right now ('+(f ? 'open today '+spanText(f) : 'closed all day today')+'). Check in anyway?', go, {danger:false, confirmLabel:'Check in', title:'Outside farm hours'});
+    } else if(!shifts.length && workRoleOf(currentUser)){
+      confirmModal('You have no shift scheduled today. Check in anyway?', go, {danger:false, confirmLabel:'Check in', title:'No shift today'});
+    } else go();
+  }
+  function saveCheckOut(uid, date, hm, note){
+    var cur = attFor(uid, date);
+    if(!cur || !cur.checkIn){ toast('There is no check-in to close for that day.'); return; }
+    var upd = { checkOut: hm, checkOutAtMs: Date.now(), workedMins: workedMinsBetween(cur.checkIn, hm) };
+    if(note) upd.checkOutNote = String(note).slice(0, 120);
+    hr.attendance = hr.attendance.map(function(a){ return (a.uid===uid && a.date===date) ? Object.assign({}, a, upd) : a; });
+    render();
+    hrWrite(db.collection('attendance').doc(date+'_'+uid).update(upd), uid===currentUser.uid ? 'Checked out at '+to12(hm)+' — '+fmtMins(upd.workedMins)+' today. Thank you!' : 'Check-out saved.');
+  }
+  function startCheckOut(){
+    var today = todayISO(), att = attFor(currentUser.uid, today), hm = nowHM();
+    if(!att || !att.checkIn){ toast('Check in first.'); return; }
+    var endM = hmToMins(att.shiftEnd);
+    if(endM!=null && hmToMins(hm) < endM - 15){
+      confirmModal('Your shift ends at '+to12(att.shiftEnd)+'. Check out now and finish early?', function(){ saveCheckOut(currentUser.uid, today, hm, 'Left before the end of the shift'); }, {danger:false, confirmLabel:'Check out', title:'Finish early?'});
+    } else {
+      confirmModal('Check out now ('+to12(hm)+')? This ends your working day.', function(){ saveCheckOut(currentUser.uid, today, hm); }, {danger:false, confirmLabel:'Check out', title:'Done for today?'});
+    }
+  }
+  // Team leads: record or correct someone's check-out time.
+  function checkOutForHtml(uid, date){
+    var a = attFor(uid, date) || {};
+    var def = a.checkOut || (date===todayISO() ? nowHM() : (a.shiftEnd || '17:00'));
+    return '<div class="modal-head"><h3>Check-out — '+esc(staffNameByUid(uid))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="att-checkout-for"><input type="hidden" name="uid" value="'+esc(uid)+'"><input type="hidden" name="date" value="'+esc(date)+'">'+
+        '<p class="hint" style="margin:0 0 10px">'+fmtDate(parseISO(date),{weekday:'long',day:'numeric',month:'long'})+' · checked in '+to12(a.checkIn)+(a.shift?' · '+esc(a.shift):'')+'</p>'+
+        '<div class="field-grid"><div class="field-row"><label>Checked out at</label><input class="field" type="time" name="time" value="'+esc(def)+'" required></div>'+
+        '<div class="field-row"><label>Note (optional)</label><input class="field" name="note" maxlength="120" value="'+esc(a.checkOutNote||'')+'" placeholder="e.g. forgot to check out"></div></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+  function farmHoursCardHtml(){
+    var w = workHours(), today = dayKeyOf(new Date());
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Farm hours</h3><span class="hint">When the farm is open</span></div>'+
+      DAY_KEYS.map(function(d){ var f = w.farm[d]; return '<div class="kv-row'+(d===today?' today':'')+'"><span>'+DAY_LABELS[d]+(d===today?' <span class="status info">Today</span>':'')+'</span><strong>'+spanText(f && f[0] ? f : null)+'</strong></div>'; }).join('')+
+    '</div>';
+  }
+  // Settings → Working hours (owner and co-administrator can change it).
+  function workHoursCardHtml(){
+    var w = workHours(), dis = (readOnly || !isAdminLevel()) ? ' disabled' : '';
+    var t = function(name, v){ return '<input class="field wh-time" type="time" name="'+name+'" value="'+esc(v||'')+'"'+dis+'>'; };
+    var farmRows = DAY_KEYS.map(function(d){ var f = w.farm[d] || [];
+      return '<tr><td>'+DAY_LABELS[d]+'</td><td>'+t('f_'+d+'_o', f[0])+'</td><td>'+t('f_'+d+'_c', f[1])+'</td></tr>'; }).join('');
+    var roleRows = Object.keys(WORK_HOURS_DEFAULT.roles).map(function(r){
+      return w.roles[r].map(function(s, i){
+        var cell = function(slot){ var v = s[slot] || []; return '<td><div class="wh-span">'+t('r_'+r+'_'+i+'_'+slot+'_s', v[0])+'<span>–</span>'+t('r_'+r+'_'+i+'_'+slot+'_e', v[1])+'</div></td>'; };
+        return '<tr><td>'+(i===0 ? '<strong>'+esc(WORK_ROLE_LABELS[r])+'</strong>' : '')+'</td><td><input class="field" name="r_'+r+'_'+i+'_label" maxlength="30" value="'+esc(s.label)+'"'+dis+'><input type="hidden" name="r_'+r+'_'+i+'_id" value="'+esc(s.id)+'"></td>'+cell('wk')+cell('fri')+cell('sat')+'</tr>';
+      }).join('');
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>Working hours</h3><span class="hint">Farm opening hours and each role\'s shifts — used for check-in, late marks and check-out</span></div>'+
+      '<form data-form="work-hours">'+
+        '<h4 class="wh-h">Farm opening hours</h4>'+
+        '<div class="table-wrap"><table class="wh-table"><thead><tr><th>Day</th><th>Opens</th><th>Closes</th></tr></thead><tbody>'+farmRows+'</tbody></table></div>'+
+        '<p class="hint" style="margin:6px 0 0">Leave both times empty for a day the farm is closed.</p>'+
+        '<h4 class="wh-h">Shifts by role</h4>'+
+        '<div class="table-wrap"><table class="wh-table"><thead><tr><th>Role</th><th>Shift</th><th>Sunday – Thursday</th><th>Friday</th><th>Saturday</th></tr></thead><tbody>'+roleRows+'</tbody></table></div>'+
+        '<p class="hint" style="margin:6px 0 0">Leave a day empty when that shift doesn\'t work. Farmhands pick their shift when they check in. Keep weekly hours within what the law allows for farm workers — check with the labour office.</p>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Late after (minutes past shift start)</label><input class="field" type="number" min="0" max="120" name="graceMins" value="'+w.graceMins+'"'+dis+'></div></div>'+
+        (dis ? '' : '<div class="modal-foot" style="justify-content:space-between"><button type="button" class="btn" data-action="work-hours-reset">Use recommended hours</button><button class="btn primary" type="submit">Save working hours</button></div>')+
+      '</form></div>';
+  }
+
   // ---- Attendance ----
   function attFor(uid, iso){ return hr.attendance.find(function(a){ return a.uid===uid && a.date===iso; }) || null; }
   function attendancePanel(){
@@ -8443,12 +8608,13 @@
       var list = hr.attendance.filter(function(a){ return a.uid===currentUser.uid && a.date>=month.startISO && a.date<=month.endISO; }).sort(function(a,b){ return a.date<b.date?1:-1; });
       var counts = {}; list.forEach(function(a){ counts[a.status] = (counts[a.status]||0)+1; });
       return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Today</h3><span class="hint">'+fmtDate(new Date(),{weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
-          (mine ? '<p style="margin:0">'+attStatusPill(mine)+(mine.checkIn?' <span class="hint">at '+esc(mine.checkIn)+'</span>':'')+(mine.markedBy!==currentUser.uid?' <span class="hint">· confirmed by '+esc(staffNameByUid(mine.markedBy))+'</span>':'')+'</p>'
-            : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0">'+attStatusPill({status:'leave'})+' — enjoy your leave.</p>' : '<button class="btn primary" data-action="att-checkin">'+ICONS.check+'Check in now</button>'))+'</div>'+
+          myShiftTodayHTML(false)+
+          (mine && mine.markedBy!==currentUser.uid ? '<p class="hint" style="margin:8px 0 0">Confirmed by '+esc(staffNameByUid(mine.markedBy))+'</p>' : '')+'</div>'+
         '<div class="card"><div class="card-title"><h3>This month</h3><span class="hint">'+esc(month.label)+'</span></div>'+
           '<div class="mini-stats" style="margin-bottom:12px">'+ATT_STATUSES.slice(0,4).map(function(s){ return '<div class="mini-stat"><span>'+s[1]+'</span><strong>'+(counts[s[0]]||0)+'</strong></div>'; }).join('')+'</div>'+
-          (list.length ? '<div class="task-list">'+list.map(function(a){ return '<div class="task"><div class="task-body"><div class="task-title">'+fmtDate(parseISO(a.date),{weekday:'short',day:'numeric',month:'short'})+'</div><div class="task-sub">'+(a.checkIn?'In '+esc(a.checkIn):'')+(a.note?' · '+esc(a.note):'')+'</div></div>'+attStatusPill(a)+'</div>'; }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No attendance recorded this month yet.</div></div>')+
-        '</div>';
+          (list.length ? '<div class="kv-row" style="margin-bottom:8px"><span>Hours worked this month</span><strong>'+fmtMins(list.reduce(function(t,a){ return t + (a.checkOut ? (a.workedMins!=null ? a.workedMins : workedMinsBetween(a.checkIn, a.checkOut)) || 0 : 0); }, 0))+'</strong></div>' : '')+
+          (list.length ? '<div class="task-list">'+list.map(function(a){ return '<div class="task"><div class="task-body"><div class="task-title">'+fmtDate(parseISO(a.date),{weekday:'short',day:'numeric',month:'short'})+(a.shift?' · '+esc(a.shift):'')+'</div><div class="task-sub">'+attHoursText(a)+(a.checkOutNote?' · '+esc(a.checkOutNote):'')+(a.note?' · '+esc(a.note):'')+'</div></div>'+attStatusPill(a)+'</div>'; }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No attendance recorded this month yet.</div></div>')+
+        '</div>'+farmHoursCardHtml();
     }
     var date = ui.attDate || today;
     var people = staffList();
@@ -8459,7 +8625,11 @@
       counts[st || 'none']++;
       var btns = ATT_STATUSES.map(function(s){ return '<button type="button" class="chip'+(st===s[0]?' active':'')+'" data-action="att-mark:'+u.uid+':'+s[0]+'" '+(readOnly?'disabled':'')+'>'+s[1]+'</button>'; }).join('');
       return '<tr><td><button type="button" class="linklike" data-action="'+(isHrManagerUI()?'open-staff-hr:'+u.uid:'nav:attendance')+'">'+esc(staffName(u))+'</button><div class="hint">'+esc(roleLabel(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</div></td>'+
-        '<td>'+(a && a.checkIn ? esc(a.checkIn)+(a.markedBy===u.uid?' <span class="hint">(self)</span>':'') : (lv && !a ? '<span class="hint">'+esc(leaveTypeLabel(lv.type))+'</span>' : '—'))+'</td>'+
+        '<td>'+(a && a.shift ? esc(a.shift) : (function(){ var sh = shiftsFor(u, parseISO(date)); return sh.length===1 ? '<span class="hint">'+esc(sh[0].label)+'</span>' : (sh.length ? '<span class="hint">'+sh.length+' shifts</span>' : '<span class="hint">—</span>'); })())+'</td>'+
+        '<td>'+(a && a.checkIn ? to12(a.checkIn)+(a.markedBy===u.uid?' <span class="hint">(self)</span>':'') : (lv && !a ? '<span class="hint">'+esc(leaveTypeLabel(lv.type))+'</span>' : '—'))+'</td>'+
+        '<td>'+(a && a.checkOut ? '<button type="button" class="linklike" data-action="att-out-for:'+u.uid+'" title="Change check-out time">'+to12(a.checkOut)+'</button>'+(a.checkOutNote?' <span class="hint" title="'+esc(a.checkOutNote)+'">ⓘ</span>':'')
+          : (a && a.checkIn ? (readOnly ? '<span class="status warn">On duty</span>' : '<button type="button" class="btn sm" data-action="att-out-for:'+u.uid+'">Check out</button>') : '—'))+'</td>'+
+        '<td class="num">'+(a && a.checkOut ? fmtMins(a.workedMins!=null ? a.workedMins : workedMinsBetween(a.checkIn, a.checkOut)) : '—')+'</td>'+
         '<td><div class="chip-row" style="gap:6px">'+btns+'</div></td></tr>';
     }).join('');
     // Month summary
@@ -8467,7 +8637,8 @@
     var summary = people.map(function(u){
       var c = {}; hr.attendance.forEach(function(a){ if(a.uid===u.uid && a.date>=mr.startISO && a.date<=mr.endISO) c[a.status] = (c[a.status]||0)+1; });
       var worked = (c.present||0)+(c.late||0)+(c.half||0)*0.5, expected = worked + (c.absent||0);
-      return '<tr><td>'+esc(staffName(u))+'</td>'+ATT_STATUSES.map(function(s){ return '<td class="num">'+(c[s[0]]||0)+'</td>'; }).join('')+'<td class="num">'+(expected ? Math.round(100*worked/expected)+'%' : '—')+'</td></tr>';
+      var mins = hr.attendance.reduce(function(t,a){ return (a.uid===u.uid && a.date>=mr.startISO && a.date<=mr.endISO && a.checkOut) ? t + ((a.workedMins!=null ? a.workedMins : workedMinsBetween(a.checkIn, a.checkOut)) || 0) : t; }, 0);
+      return '<tr><td>'+esc(staffName(u))+'</td>'+ATT_STATUSES.map(function(s){ return '<td class="num">'+(c[s[0]]||0)+'</td>'; }).join('')+'<td class="num">'+(mins ? fmtMins(mins) : '—')+'</td><td class="num">'+(expected ? Math.round(100*worked/expected)+'%' : '—')+'</td></tr>';
     }).join('');
     return '<div class="kpi-grid">'+
         kpiHTML({label:'Present', icon:NAV_ICONS.team, value:(counts.present+counts.late+counts.half)+'/'+people.length, foot:'<span>'+counts.late+' late · '+counts.half+' half day</span>'})+
@@ -8477,12 +8648,12 @@
       '</div>'+
       '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Daily register</h3>'+
         '<div class="toolbar"><input class="field" type="date" value="'+esc(date)+'" max="'+today+'" data-change="att-date" aria-label="Date"></div></div>'+
-        (people.length ? '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Checked in</th><th>Mark</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+        (people.length ? '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Shift</th><th>In</th><th>Out</th><th class="num">Hours</th><th>Mark</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
           : '<div class="empty">'+ICONS.empty+'<div>No team members yet. Add them in Team → Manage team.</div></div>')+
       '</div>'+
       '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Month summary</h3><span class="hint">'+esc(mr.label)+'</span></div>'+
-        '<div class="table-wrap"><table><thead><tr><th>Person</th>'+ATT_STATUSES.map(function(s){ return '<th class="num">'+s[1]+'</th>'; }).join('')+'<th class="num">Attendance</th></tr></thead><tbody>'+summary+'</tbody></table></div>'+
-        '<p class="hint" style="margin:10px 0 0">Attendance = days worked ÷ (days worked + days absent). Leave and days off don\'t count against it.</p></div>';
+        '<div class="table-wrap"><table><thead><tr><th>Person</th>'+ATT_STATUSES.map(function(s){ return '<th class="num">'+s[1]+'</th>'; }).join('')+'<th class="num">Hours</th><th class="num">Attendance</th></tr></thead><tbody>'+summary+'</tbody></table></div>'+
+        '<p class="hint" style="margin:10px 0 0">Attendance = days worked ÷ (days worked + days absent). Leave and days off don\'t count against it. Hours count days with a check-out.</p></div>'+farmHoursCardHtml();
   }
   function attStatusPill(a){ var s = attStatus(a.status); return s ? '<span class="status '+s[2]+'">'+s[1]+'</span>' : '—'; }
   function markAttendance(uid, status, opts){
@@ -8493,8 +8664,8 @@
     var now = new Date();
     var rec = Object.assign({}, cur||{}, {
       uid:uid, date:date, status:status, markedBy:currentUser.uid, markedAtMs:Date.now(),
-      checkIn: (cur && cur.checkIn) || ((status==='present'||status==='late'||status==='half') && date===todayISO() ? pad2(now.getHours())+':'+pad2(now.getMinutes()) : '')
-    });
+      checkIn: (cur && cur.checkIn) || opts.checkIn || ((status==='present'||status==='late'||status==='half') && date===todayISO() ? pad2(now.getHours())+':'+pad2(now.getMinutes()) : '')
+    }, opts.extra || {});
     delete rec.id;
     if(opts.note!==undefined) rec.note = opts.note;
     // Show it straight away; the listener confirms it.
@@ -8704,7 +8875,7 @@
     var mineOpen = hr.duties.filter(function(d){ return d.assigneeUid===currentUser.uid && d.status==='open'; }).sort(function(a,b){ return (a.dueDate||'9999')<(b.dueDate||'9999')?-1:1; });
     var att = attFor(currentUser.uid, today);
     return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.inventory+'My day</h3><button class="link-more" data-action="nav:duties">My duties '+NAV_ICONS.arrowRight+'</button></div>'+
-      (att ? '<p style="margin:0 0 10px">'+attStatusPill(att)+(att.checkIn?' <span class="hint">since '+esc(att.checkIn)+'</span>':'')+'</p>' : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0 0 10px">'+attStatusPill({status:'leave'})+'</p>' : (readOnly ? '' : '<button class="btn primary sm" style="margin-bottom:10px" data-action="att-checkin">'+ICONS.check+'Check in</button>')))+
+      myShiftTodayHTML(true)+
       (mineOpen.length ? mineOpen.slice(0,4).map(function(d){ return '<div class="kv-row"><span>'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</span><span class="hint">'+(d.dueDate?(d.dueDate<today?'<span style="color:var(--bad)">overdue</span>':fmtDate(parseISO(d.dueDate),{day:'numeric',month:'short'})):'')+'</span></div>'; }).join('') : '<p class="hint" style="margin:0">No duties assigned to you.</p>')+
     '</div>';
   }
@@ -11884,7 +12055,7 @@
       list.push({key:'you-owe', label:'You owe', rows:function(){ return payables().map(function(x){ return {date:x.date, supplier:partyName('expense', x), category:x.category, amount:x.amount, paid:moneyPaid(x), balance:moneyBalance(x), dueDate:x.dueDate||''}; }); }});
     }
     // Staff records the viewer is allowed to see (see EMPLOYEES).
-    if(currentUser && hr.attendance.length) list.push({key:'attendance', label:'Attendance', rows:function(){ return hr.attendance.map(function(a){ return {date:a.date, person:staffNameByUid(a.uid), status:(attStatus(a.status)||[0,a.status])[1], checkIn:a.checkIn||'', note:a.note||''}; }); }});
+    if(currentUser && hr.attendance.length) list.push({key:'attendance', label:'Attendance', rows:function(){ return hr.attendance.map(function(a){ return {date:a.date, person:staffNameByUid(a.uid), status:(attStatus(a.status)||[0,a.status])[1], shift:a.shift||'', checkIn:a.checkIn||'', checkOut:a.checkOut||'', hours: a.checkOut ? Math.round(((a.workedMins!=null ? a.workedMins : workedMinsBetween(a.checkIn, a.checkOut))||0)/6)/10 : '', note:[a.note, a.checkOutNote].filter(Boolean).join(' · ')}; }); }});
     if(currentUser && hr.leave.length) list.push({key:'leave', label:'Leave', rows:function(){ return hr.leave.map(function(l){ return {date:l.start, end:l.end, person:staffNameByUid(l.uid), type:leaveTypeLabel(l.type), days:l.days, status:l.status, reason:l.reason||'', decisionNote:l.decisionNote||''}; }); }});
     if(currentUser && hr.duties.length) list.push({key:'duties', label:'Duties', rows:function(){ return hr.duties.map(function(d){ return {date:d.dueDate||'', duty:d.title, person:staffNameByUid(d.assigneeUid), priority:d.priority||'normal', status:d.status, doneNote:d.doneNote||''}; }); }});
     return list;
@@ -12054,7 +12225,7 @@
   function farmSettingsCardsHtml(){
     if(!isAdminLevel()) return '';
     initBackupAdminSync();
-    return farmProfileCardHtml()+farmRulesCardHtml()+vaccineCardHtml()+teamSecurityCardHtml()+backupDataCardHtml();
+    return farmProfileCardHtml()+farmRulesCardHtml()+workHoursCardHtml()+vaccineCardHtml()+teamSecurityCardHtml()+backupDataCardHtml();
   }
   function farmProfileCardHtml(){
     var p = farmProfile || {}, pr = farmProfilePrivate || {}, own = isAdmin() && !readOnly, dis = own ? '' : ' disabled';
@@ -12087,7 +12258,7 @@
         num('eggPricePiece', r.eggPricePiece, 'Egg price (KSh per egg)', '0.5', r.eggPriceTray ? String(Math.round(r.eggPriceTray/tray*10)/10) : 'e.g. 15', 'Leave empty to work it out from the tray price')+
         num('milkPriceLitre', r.milkPriceLitre, 'Milk price (KSh per litre)', '1', 'e.g. 60')+
         '<div class="field-row"><label>Financial year starts in</label><select class="field" name="fyStartMonth"'+dis+'>'+MONTH_NAMES.map(function(m, i){ return '<option value="'+(i+1)+'" '+((r.fyStartMonth||1)===i+1?'selected':'')+'>'+m+'</option>'; }).join('')+'</select><div class="hint">"Year" in reports follows this</div></div>'+
-          '<div class="field-row"><label>Work starts at</label><input class="field" type="time" name="workStart" value="'+esc(r.workStart||'')+'"'+dis+'><div class="hint">Self check-ins after this time show as “late”</div></div>'+
+          '<div class="field-row"><label>Work starts at</label><input class="field" type="time" name="workStart" value="'+esc(r.workStart||'')+'"'+dis+'><div class="hint">Only for people with no shift in Working hours — shifts set their own start</div></div>'+
         num('payDay', r.payDay, 'Usual monthly pay day', '1', 'e.g. 30', 'Default for new employees in Payroll')+
       '</div>'+
       (readOnly ? '' : '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save rules</button></div>')+'</form></div>';
@@ -15854,11 +16025,14 @@
       case 'open-add-inventory': openModal(inventoryFormHtml()); break;
       case 'open-money-payment': openModal(moneyPaymentFormHtml(a1, a2)); break;
       case 'mgmt-xlsx': mgmtReportsXlsx(a1 || null); break;
-      case 'att-checkin': {
-        var ciNow = new Date(), ciLate = (farmRules && farmRules().workStart) ? (pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes()) > farmRules().workStart) : false;
-        markAttendance(currentUser.uid, ciLate ? 'late' : 'present', {date:todayISO(), toast:'Checked in at '+pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes())+'.'});
+      case 'att-checkin': startCheckIn(); break;
+      case 'att-checkin-shift': { closeModal(); var pick = shiftsFor(currentUser, new Date()).find(function(x){ return x.id===a1; }); doCheckIn(pick || null); break; }
+      case 'att-checkout': startCheckOut(); break;
+      case 'att-out-for': openModal(checkOutForHtml(a1, ui.attDate || todayISO())); break;
+      case 'work-hours-reset':
+        if(!isAdminLevel() || readOnly) break;
+        confirmModal('Put back the recommended farm hours and shifts? Your changes to working hours are replaced.', function(){ mutate(function(s){ delete s.settings.workHours; }); toast('Recommended working hours restored.'); }, {danger:false, confirmLabel:'Use recommended'});
         break;
-      }
       case 'att-mark': markAttendance(a1, a2); break;
       case 'open-staff-hr': openModal(staffHrFormHtml(a1)); break;
       case 'open-leave-request': openModal(leaveFormHtml(false)); break;
@@ -17223,6 +17397,33 @@
       var fp = {}; ['name','tagline','ownerName','location','phone','whatsapp','email','website','kraPin','businessReg'].forEach(function(k){ fp[k] = (val(k)||'').trim(); });
       var lv = val('logo'); if(lv==='__remove__') fp.logo = null; else if(lv) fp.logo = lv;
       fsCall('saveFarmProfile', fp, 'Farm profile saved.', null, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='att-checkout-for'){
+      var coT = val('time');
+      if(!/^\d{2}:\d{2}$/.test(coT||'')){ toast('Enter a time.'); return; }
+      closeModal(); saveCheckOut(val('uid'), val('date'), coT, (val('note')||'').trim());
+      return;
+    }
+    if(name==='work-hours'){
+      if(readOnly || !isAdminLevel()) return;
+      var okT = function(v){ return /^\d{2}:\d{2}$/.test(v||'') ? v : ''; };
+      var wh = { farm:{}, roles:{}, graceMins: Math.max(0, Math.min(120, Number(val('graceMins'))||0)) };
+      var bad = '';
+      DAY_KEYS.forEach(function(d){ var o = okT(val('f_'+d+'_o')), c = okT(val('f_'+d+'_c'));
+        if(o && c){ if(c <= o) bad = bad || DAY_LABELS[d]+': closing time must be after opening time.'; wh.farm[d] = [o, c]; }
+        else wh.farm[d] = null; });
+      Object.keys(WORK_HOURS_DEFAULT.roles).forEach(function(r){
+        wh.roles[r] = workHours().roles[r].map(function(sh, i){
+          var one = { id: val('r_'+r+'_'+i+'_id') || sh.id, label: ((val('r_'+r+'_'+i+'_label')||'').trim() || sh.label).slice(0,30) };
+          ['wk','fri','sat'].forEach(function(slot){ var a = okT(val('r_'+r+'_'+i+'_'+slot+'_s')), b = okT(val('r_'+r+'_'+i+'_'+slot+'_e'));
+            if(a && b){ if(b <= a) bad = bad || WORK_ROLE_LABELS[r]+' · '+one.label+': a shift must end after it starts.'; one[slot] = [a, b]; } else one[slot] = null; });
+          return one;
+        });
+      });
+      if(bad){ toast(bad); return; }
+      mutate(function(s){ s.settings.workHours = wh; });
+      toast('Working hours saved.');
       return;
     }
     if(name==='farm-rules'){
