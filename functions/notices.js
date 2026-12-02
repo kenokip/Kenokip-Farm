@@ -165,7 +165,8 @@ module.exports = function (admin, db, platform) {
     const s = kind === 'weekly' ? addDaysISO(today, -7) : today;
     const e = kind === 'weekly' ? addDaysISO(today, -1) : today;
     const snap = await db.collection('farms').doc('kenokip').get();
-    const sum = buildSummary(snap.exists ? snap.data() : {}, s, e, await extras(s, e, today));
+    const farmData = await require('./money')(admin, db).withMoney(snap.exists ? snap.data() : {});
+    const sum = buildSummary(farmData, s, e, await extras(s, e, today));
     const st = await summarySettings();
     const uids = onlyUids || st.recipients;
     const url = await appUrl();

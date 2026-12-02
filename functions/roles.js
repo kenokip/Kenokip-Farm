@@ -35,7 +35,20 @@ function genId(prefix) {
   return prefix + '_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
 }
 
+// Signed in AND part of the farm team. A login that exists in Firebase
+// Auth but was never given a team role (e.g. a self-registered account)
+// is refused here, not just later.
 function requireAuth(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const role = request.auth.token && request.auth.token.role;
+  if (role !== 'administrator' && role !== 'coadmin' && role !== 'employee') {
+    throw new HttpsError('permission-denied', 'This account is not part of the farm team. Ask the administrator to add you.');
+  }
+  return request.auth;
+}
+// Signed in only — used by bootstrapFirstAdmin, which by design runs before
+// the first account has any role (and refuses once an administrator exists).
+function requireSignedIn(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   return request.auth;
 }
@@ -82,6 +95,7 @@ module.exports = function (admin, db) {
   }
   const FINANCE_REF = db.collection('finance').doc('kenokip');
   const FARM_REF = db.collection('farms').doc('kenokip');
+  const money = require('./money')(admin, db);
   const META_REF = db.collection('meta').doc('roles');
 
   // Finance and Income are meant to stay in step: money the farm actually
@@ -110,18 +124,9 @@ module.exports = function (admin, db) {
 
       if (mirrorFn && farmSnap && farmSnap.exists) {
         const mirror = mirrorFn(data);
-        if (mirror) {
-          const farmData = farmSnap.data();
-          const incomes = Array.isArray(farmData.incomes) ? farmData.incomes.slice() : [];
-          const idx = incomes.findIndex((x) => x.id === mirror.incomeId);
-          if (mirror.incomeEntry) {
-            const nextEntry = Object.assign({}, mirror.incomeEntry, { id: mirror.incomeId });
-            if (idx >= 0) incomes[idx] = nextEntry; else incomes.push(nextEntry);
-          } else if (idx >= 0) {
-            incomes.splice(idx, 1);
-          }
-          t.set(FARM_REF, Object.assign({}, farmData, { incomes }), { merge: true });
-        }
+        // Wherever income records live (farm record, or their own
+        // collection after the move — see money.js).
+        if (mirror) money.txPutIncome(t, farmSnap, mirror.incomeId, mirror.incomeEntry);
       }
 
       t.set(FINANCE_REF, data, { merge: true });
@@ -137,7 +142,7 @@ module.exports = function (admin, db) {
   // becomes Administrator. It refuses to run again once an administrator
   // exists, so it can safely stay in the app permanently.
   const bootstrapFirstAdmin = onCall({ region: 'us-central1' }, async (request) => {
-    const auth = requireAuth(request);
+    const auth = requireSignedIn(request);
     const metaSnap = await META_REF.get();
     if (metaSnap.exists && metaSnap.data().adminCreated) {
       throw new HttpsError('already-exists', 'An administrator already exists for this farm.');

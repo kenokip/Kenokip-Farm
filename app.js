@@ -128,7 +128,7 @@
     logo: 'brand/kenokip-farm-logo.webp', logoPng: 'brand/kenokip-farm-logo.png',
     logoSm: 'brand/kenokip-farm-logo-420.webp', logoSmPng: 'brand/kenokip-farm-logo-420.png',
     logoRatio: 698/900,
-    icon: 'brand/kenokip-app-icon.png', icon192: 'brand/pwa-192x192.png'
+    icon: 'brand/kenokip-app-icon-192.png', icon192: 'brand/pwa-192x192.png'
   };
   // <picture> for the emblem: WebP with a PNG fallback, never stretched.
   function brandLogoHtml(cls, opts){
@@ -148,7 +148,7 @@
   };
   function speciesPhotoIcon(key){
     var p = SPECIES_PHOTOS[key];
-    return p ? '<img src="'+FARM_PHOTOS.icons[p.icon]+'" alt="" class="clickable" data-action="view-photo:'+p.icon+'" title="View photo">' : '';
+    return p ? '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[p.icon]+'" alt="" class="clickable" data-action="view-photo:'+p.icon+'" title="View photo">' : '';
   }
 
   /* ============================= UTILS ============================= */
@@ -165,6 +165,13 @@
   var TRASH_TYPE_LABELS = { egg:'Egg entry', eggloss:'Egg sale/loss', feed:'Feed entry', health:'Health record', expense:'Expense', income:'Income', customer:'Customer', flock:'Flock batch', brooding:'Brooding record', inventory:'Inventory item' };
   var TRASH_RETENTION_MS = 30*24*3600*1000;
   function trashPush(s, type, record, linked){
+    // After the money move, deleted incomes/expenses stay in their own
+    // protected storage (marked deleted — see flushMoney), never in the
+    // farm record's Trash. Linked money is kept as a reference only.
+    if(moneySplitActive()){
+      if(type==='income' || type==='expense') return;
+      linked = (linked||[]).map(function(l){ return (l.arr==='incomes' || l.arr==='expenses') ? {arr:l.arr, ref:l.record && l.record.id} : l; });
+    }
     s.trash = s.trash || [];
     s.trash.push({ id:uid('trash'), type:type, record:record, linked:linked||[], deletedAt:new Date().toISOString(), deletedByRole: roleLabel(currentUser) });
   }
@@ -173,13 +180,25 @@
     s.trash = (s.trash||[]).filter(function(x){ return new Date(x.deletedAt).getTime() >= cutoff; });
   }
   function restoreTrashItem(id){
+    if(String(id).indexOf('money~')===0){
+      var mp = id.split('~'), rec = moneyDeleted[mp[1]] && moneyDeleted[mp[1]][mp[2]];
+      if(!rec){ toast('That record is no longer in Trash.'); return; }
+      var back = JSON.parse(JSON.stringify(rec)); delete back.deletedAtMs; delete back.deletedByUid;
+      mutate(function(s){ s[mp[1]] = (s[mp[1]]||[]).filter(function(x){ return x.id!==back.id; }).concat([back]); });
+      toast('Restored.');
+      return;
+    }
     mutate(function(s){
       var idx = (s.trash||[]).findIndex(function(x){return x.id===id;});
       if(idx===-1) return;
       var item = s.trash[idx];
       var arrName = TRASH_ARRAY_BY_TYPE[item.type];
       if(arrName){ s[arrName] = s[arrName] || []; s[arrName].push(item.record); }
-      (item.linked||[]).forEach(function(l){ s[l.arr] = s[l.arr] || []; s[l.arr].push(l.record); });
+      (item.linked||[]).forEach(function(l){
+        var rec = l.record;
+        if(!rec && l.ref){ var md = moneyDeleted[l.arr] && moneyDeleted[l.arr][l.ref]; if(md){ rec = JSON.parse(JSON.stringify(md)); delete rec.deletedAtMs; delete rec.deletedByUid; } }
+        if(rec){ s[l.arr] = s[l.arr] || []; s[l.arr].push(rec); }
+      });
       // Restoring a feed entry re-applies its draw on stock on hand — it
       // was added back when the entry was first deleted, so this undoes
       // that and keeps the stock number consistent either way.
@@ -192,6 +211,13 @@
     toast('Restored.');
   }
   function purgeTrashItem(id){
+    if(String(id).indexOf('money~')===0){
+      var pp = id.split('~');
+      if(db) db.collection(pp[1]).doc(pp[2]).delete().catch(function(){ toast('Could not delete that record.'); });
+      if(moneyDeleted[pp[1]]) delete moneyDeleted[pp[1]][pp[2]];
+      render();
+      return;
+    }
     mutate(function(s){ s.trash = (s.trash||[]).filter(function(x){return x.id!==id;}); });
   }
   function trashDaysLeft(deletedAt){
@@ -203,7 +229,7 @@
   // just because it happened to get deleted.
   var TRASH_TYPE_SECTION = { egg:'eggs', eggloss:'eggs', feed:'feed', health:'health', expense:'expenses', income:'income', customer:'customers', flock:'flock', brooding:'flock', inventory:'inventory' };
   function visibleTrashItems(){
-    return (state.trash||[]).filter(function(x){ return sectionAllowed(TRASH_TYPE_SECTION[x.type]||'overview'); });
+    return (state.trash||[]).concat(moneySplitActive() ? moneyTrashItems() : []).filter(function(x){ return sectionAllowed(TRASH_TYPE_SECTION[x.type]||'overview'); });
   }
   function describeTrashItem(item){
     var r = item.record;
@@ -969,6 +995,10 @@
     return {added:added, removed:removed, net:added-removed};
   }
   function layRatePct(startISO,endISO){
+    // Only days that have happened count: for "this month" on the 2nd,
+    // divide by 2 days, not 31 (that understated the rate badly).
+    if(endISO > todayISO()) endISO = todayISO();
+    if(endISO < startISO) return null;
     var eggs = sumEggs(startISO,endISO);
     var days = daysBetween(parseISO(startISO),parseISO(endISO)) + 1;
     var layers = buildInventory().layer.female;
@@ -1158,6 +1188,7 @@
     ]},
     {heading:'Business'},
     {key:'customers', label:'Sales & Customers', icon:NAV_ICONS.sales},
+    {key:'suppliers', label:'Suppliers & Purchases', icon:NAV_ICONS.cart},
     {key:'money-group', label:'Expenses & Income', icon:NAV_ICONS.money, children:[
       {key:'income', label:'Income', icon:NAV_ICONS.income},
       {key:'expenses', label:'Expenses', icon:NAV_ICONS.expenses},
@@ -1170,6 +1201,10 @@
     {key:'team-group', label:'Team', icon:NAV_ICONS.team, children:[
       {key:'team', label:'Manage team', icon:NAV_ICONS.team},
       {key:'directory', label:'Team directory', icon:NAV_ICONS.directory},
+      {key:'attendance', label:'Attendance', icon:NAV_ICONS.calendar},
+      {key:'duties', label:'Duties', icon:NAV_ICONS.inventory},
+      {key:'leave', label:'Leave', icon:NAV_ICONS.calendar},
+      {key:'performance', label:'Performance', icon:NAV_ICONS.reports},
       {key:'messages', label:'Messages', icon:NAV_ICONS.messages},
       {key:'signoffs', label:'Pending signatures', icon:NAV_ICONS.signoffs}
     ]},
@@ -1469,8 +1504,8 @@
   // the plain green-gold. Overview follows whichever sector is open.
   var ZONE_OF_SECTION = { flock:'poultry', eggs:'poultry', feed:'poultry', health:'poultry', sensors:'poultry', breeding:'cattle', production:'poultry', inventory:'poultry',
     livestock:'cattle', crops:'crops',
-    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', payroll:'money', mypay:'money',
-    team:'team', directory:'team', messages:'team', signoffs:'team' };
+    income:'money', expenses:'money', finance:'money', reports:'money', customers:'money', suppliers:'money', payroll:'money', mypay:'money',
+    team:'team', directory:'team', messages:'team', signoffs:'team', attendance:'team', leave:'team', duties:'team', performance:'team' };
   // One consistent brand colour for the phone status bar on every page
   // (forest green), matching the single palette in styles.css.
   var ZONE_STATUS_BAR = { // phone status-bar colour per zone: [light, dark]
@@ -1505,7 +1540,7 @@
   // remembered per page (section + its Viewing choice). Works on every
   // section automatically, so new cards get their own tab too. The home
   // Overview dashboard and the Messages feed stay as one page on purpose.
-  var CARD_TABS_SKIP = { overview:1, messages:1 };
+  var CARD_TABS_SKIP = { overview:1, messages:1, attendance:1, duties:1 };
   function cardTabKey(label){ return String(label||'').replace(/\([^)]*\)/g,'').replace(/[0-9]+/g,'').replace(/\s+/g,' ').trim(); }
   function applyCardTabs(){
     var panel = document.getElementById('panel');
@@ -2045,6 +2080,7 @@
   function overviewGreetingHTML(){ return dashHeroHTML(); }
   function dashAlertsHTML(){
     var out = [];
+    if(isAdmin() && !readOnly && cloudMode && !moneySplitActive() && farmSource==='private') out.push('<button type="button" class="dash-alert warn" data-action="nav:settings">'+NAV_ICONS.alert+'<span>Every team member\'s device can currently read income and expenses. Protect them in one step.</span><span class="dash-alert-go">Settings → Backup &amp; data →</span></button>');
     var overdue = overdueHealthCount();
     if(overdue>0) out.push('<button type="button" class="dash-alert bad" data-action="nav:health">'+NAV_ICONS.alert+'<span>'+overdue+' health task'+(overdue===1?' is':'s are')+' overdue</span><span class="dash-alert-go">Open Animal Health →</span></button>');
     if(sectionAllowed('feed')){
@@ -2272,7 +2308,10 @@
     // to this farm or this person's role.
     var money = dashMoneyCardHTML(), production = dashProductionCardHTML(), feed = dashFeedCardHTML();
     var row2 = money ? [money, production] : [production, feed];
-    var row3 = money ? [feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
+    var row3 = money ? [dashBalancesCardHTML() || feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
+    if(money && dashBalancesCardHTML()) row2.push(feed);
+    var teamCard = dashTeamCardHTML();
+    if(teamCard) row3.unshift(teamCard);
     var isEmpty = totalAnimals===0 && state.eggs.length===0 && state.expenses.length===0 && state.incomes.length===0;
     return dashHeroHTML() + dashSectorsHTML() +
       (isEmpty ? '<div class="banner good">Welcome! Start by adding your animals — open <strong>&nbsp;Poultry&nbsp;</strong> or <strong>&nbsp;Livestock&nbsp;</strong> in the menu — then log production, feed and money as you go.</div>' : '') +
@@ -2295,7 +2334,7 @@
       var target = 'livestock-'+key;
       if(availableSectors().some(function(x){ return x.key===target; })) ui.sector = target;
     }
-    setView('livestock', view || (key==='cattle' ? 'cattle-register' : key+'-herd'));
+    setView('livestock', view || (key==='cattle' ? 'cattle-register' : ((speciesHasRegister(sp) && (animalsOf(key).length || !lsRO(key).herd || !lsRO(key).herd.length)) ? key+'-animals' : key+'-herd')));
     goToSection('livestock');
   }
   function addSpeciesFormHtml(){
@@ -2572,10 +2611,20 @@
           : '<div class="empty">'+ICONS.empty+'<div>'+(canLog ? 'Record matings for goats, sheep, pigs, rabbits and other animals to get expected birth dates and reminders.' : 'Add goats, sheep, pigs, rabbits or other animals in Farm Setup to keep mating records here. Dairy cattle use their own breeding page.')+'</div></div>')+
         '</div>'+pagerHtml('breeding-log', page.pageCount, page.page)+'</div>';
   }
-  function breedingFormHtml(spKey, id){
+  // Registered animals of one sex, grouped by species, for the mating form.
+  function breedingAnimalOptions(sex, cur){
+    return breedingSpecies().filter(speciesHasRegister).map(function(sp){
+      var list = animalsOf(sp.key).filter(function(a){ return a.sex===sex && (animalActive(a) || a.id===cur); });
+      if(!list.length) return '';
+      return '<optgroup label="'+esc(sp.label)+'">'+list.map(function(a){ return '<option value="'+esc(sp.key+'~'+a.id)+'" '+(a.id===cur?'selected':'')+'>'+esc(animalLabel(a))+'</option>'; }).join('')+'</optgroup>';
+    }).join('');
+  }
+  function breedingFormHtml(spKey, id, femaleId){
     var spList = breedingSpecies();
     var b = (spKey && id) ? (lsRO(spKey).breedings||[]).find(function(x){ return x.id===id; }) : null;
     var cur = spKey || (spList[0] && spList[0].key) || '';
+    var fOpts = breedingAnimalOptions('female', b ? b.femaleId : femaleId), mOpts = breedingAnimalOptions('male', b ? b.maleId : null);
+    var presetF = femaleId ? animalById(spKey, femaleId) : null;
     return '<div class="modal-head"><h3>'+(b?'Edit mating record':'Record mating')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="breeding">'+
       '<input type="hidden" name="id" value="'+(b?b.id:'')+'"><input type="hidden" name="origSpecies" value="'+esc(spKey||'')+'">'+
@@ -2584,7 +2633,11 @@
         '<div class="field-row"><label>Date mated</label><input class="field" type="date" name="date" value="'+(b?b.date:todayISO())+'" max="'+todayISO()+'" required></div>'+
       '</div>'+
       '<div class="field-grid" style="margin-top:12px">'+
-        '<div class="field-row"><label>Female (name or tag)</label><input class="field" type="text" name="female" maxlength="60" value="'+(b?esc(b.female||''):'')+'" placeholder="e.g. Doe 12" required></div>'+
+        (fOpts ? '<div class="field-row"><label>Registered female</label><select class="field" name="femaleRef"><option value="">Not registered — type below</option>'+fOpts+'</select></div>' : '')+
+        '<div class="field-row"><label>Female (name or tag)</label><input class="field" type="text" name="female" maxlength="60" value="'+(b?esc(b.female||''):(presetF?esc(animalLabel(presetF)):''))+'" placeholder="e.g. Doe 12"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (mOpts ? '<div class="field-row"><label>Registered male</label><select class="field" name="maleRef"><option value="">Not registered / AI — type below</option>'+mOpts+'</select></div>' : '')+
         '<div class="field-row"><label>Male / sire</label><input class="field" type="text" name="male" maxlength="60" value="'+(b?esc(b.male||''):'')+'" placeholder="Optional"></div>'+
       '</div>'+
       '<div class="field-grid" style="margin-top:12px">'+
@@ -2612,7 +2665,12 @@
         '<div class="field-row"><label>Born alive</label><input class="field" type="number" name="alive" min="0" step="1" value="1" required autofocus></div>'+
         '<div class="field-row"><label>Born dead</label><input class="field" type="number" name="dead" min="0" step="1" value="0"></div>'+
       '</div>'+
-      '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="addToHerd" checked> Add the live young to the '+esc(sp.label)+' herd</label>'+
+      (speciesHasRegister(sp)
+        ? '<div class="field-row" style="margin-top:12px"><label>Add the live young</label><select class="field" name="addMode">'+
+            '<option value="register" '+(b.femaleId?'selected':'')+'>Register each one individually (own tag and history)</option>'+
+            '<option value="herd" '+(b.femaleId?'':'selected')+'>Add as a group to the herd count</option>'+
+            '<option value="none">Don\'t add them</option></select></div>'
+        : '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="addToHerd" checked> Add the live young to the '+esc(sp.label)+' herd</label>')+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="200" placeholder="Optional — e.g. 2 males, 1 female"></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save birth</button></div>'+
     '</form>';
@@ -2652,6 +2710,7 @@
     journalSpecies().forEach(function(sp){
       var pts = series(function(iso){ return journalSum(sp.key, iso, iso); });
       charts += '<div class="card"><div class="card-title"><h3>'+(sp.journalLabel==='Milk'?NAV_ICONS.drop:NAV_ICONS.production)+esc(sp.label)+' — '+esc(sp.journalLabel.toLowerCase())+', last 30 days</h3>'+(sectionAllowed('livestock')&&!readOnly?'<button class="btn sm primary" data-action="open-add-livestock-journal:'+sp.key+'">'+NAV_ICONS.plus+'Log '+esc(sp.journalLabel.toLowerCase())+'</button>':'')+'</div>'+areaChartSVG(pts, sp.journalLabel==='Milk' ? 'var(--chart-2)' : 'var(--chart-1)', function(v){ return v.toLocaleString(); }, sp.journalUnit.toLowerCase())+'</div>';
+      if(isMilkJournal(sp)) charts += milkSummaryCardHTML(sp);
     });
     if(!tiles.length) return '<div class="card"><div class="empty">'+ICONS.empty+'<div>Production appears here once the farm keeps poultry, dairy animals or crops. Set this up in Settings → Farm Setup.</div></div></div>';
     return '<div class="kpi-grid">'+tiles.join('')+'</div>'+charts;
@@ -2816,7 +2875,7 @@
     var batches = state.flock.filter(matchFn).sort(function(a,b){ return a.dateAdded<b.dateAdded?1:-1; });
     var total = batches.reduce(function(a,b){ return a+currentCount(b); }, 0);
     var batchesPage = paginate('flock-group-'+label, batches);
-    var bannerImg = (bannerKey && FARM_PHOTOS.banners[bannerKey]) ? '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners[bannerKey]+'" alt="'+label+'" data-action="view-photo:'+bannerKey+'Banner">' : '';
+    var bannerImg = (bannerKey && FARM_PHOTOS.banners[bannerKey]) ? '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners[bannerKey]+'" alt="'+label+'" data-action="view-photo:'+bannerKey+'Banner">' : '';
     return bannerImg+'<div class="banner">'+total.toLocaleString()+' '+label.toLowerCase()+' on the farm today.</div>'+
       '<div class="card"><div class="card-title"><div class="card-title-lead">'+(icon?'<div class="pic-badge clickable">'+icon+'</div>':'')+'<h3>'+label+'</h3></div><span class="hint">'+sub+'</span></div>'+
         '<div class="table-wrap">'+
@@ -2827,7 +2886,7 @@
   }
   // Real farm photos (not the illustrated PICS set) as the heading art for
   // each dedicated Flock page — see FARM_PHOTOS.icons.
-  function flockPhotoIcon(key){ return '<img src="'+FARM_PHOTOS.icons[key]+'" alt="" class="clickable" data-action="view-photo:'+key+'" title="View photo">'; }
+  function flockPhotoIcon(key){ return '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[key]+'" alt="" class="clickable" data-action="view-photo:'+key+'" title="View photo">'; }
   function eggsPhotoIcon(){ return flockPhotoIcon('eggsIcon'); }
   // All four filtered to species==='hen' — now that Guinea Fowl shares
   // state.flock, these chicken-labeled pages must not pick up Guinea Fowl
@@ -3407,7 +3466,7 @@
     if(view==='log') body = eggsLogPageHTML();
     else if(view==='losses') body = eggsLossesPageHTML();
     else body = eggsOverviewPanel();
-    var eggsBanner = '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners.eggs+'" alt="Eggs" data-action="view-photo:eggsBanner">';
+    var eggsBanner = '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners.eggs+'" alt="Eggs" data-action="view-photo:eggsBanner">';
     return eggsBanner + sectionViewSwitcherHTML('eggs', EGGS_VIEWS) + body;
   }
   var EGG_SIZES = [['small','Small'],['medium','Medium'],['large','Large'],['jumbo','Jumbo']];
@@ -3582,7 +3641,7 @@
       '</div></td></tr>';
     }).join('');
 
-    var feedBanner = '<img class="page-photo-banner" src="'+FARM_PHOTOS.banners.feed+'" alt="Feed" data-action="view-photo:feedBanner">';
+    var feedBanner = '<img loading="lazy" decoding="async" class="page-photo-banner" src="'+FARM_PHOTOS.banners.feed+'" alt="Feed" data-action="view-photo:feedBanner">';
     return feedBanner+feedStockCardHTML()+
     '<div class="grid four">'+cards+'</div>'+
     '<div class="card"><div class="card-title"><h3>Feed log</h3><span class="hint">'+entries.length+' records</span></div>'+
@@ -3887,8 +3946,11 @@
   function syncCustomSpecies(settings){
     LIVESTOCK_SPECIES.length = BUILTIN_SPECIES_COUNT;
     ((settings && settings.customSpecies) || []).forEach(function(c){
-      if(!c || !c.key || !c.label || livestockSpecies(c.key)) return;
-      LIVESTOCK_SPECIES.push({ key:c.key, label:c.label, singular:c.singular||'animal', plural:c.plural||'animals', icon:EXTRA_PICS.custom, custom:true,
+      if(!c || !c.key || !/^[a-z0-9_]+$/.test(String(c.key)) || !c.label || livestockSpecies(c.key)) return;
+      // Names typed by the administrator are shown in many places that
+      // build HTML directly, so strip characters that could inject markup.
+      function plainName(v, d){ var t = String(v||'').replace(/[<>"'&`]/g, '').trim().slice(0, 40); return t || d; }
+      LIVESTOCK_SPECIES.push({ key:c.key, label:plainName(c.label, 'Other animals'), singular:plainName(c.singular, 'animal'), plural:plainName(c.plural, 'animals'), icon:EXTRA_PICS.custom, custom:true,
         hasJournal:!!c.journalLabel, journalLabel:c.journalLabel||'', journalUnit:c.journalUnit||'',
         gestationDays: c.gestationDays ? Number(c.gestationDays) : null,
         incomeCategory:'Other', expenseCategory:'Livestock Purchase' });
@@ -3942,8 +4004,8 @@
   }
   function livestockHerdTotal(key){
     var batches = livestockData(key).herd.reduce(function(a,b){ return a+currentLivestockCount(b); },0);
-    // Cattle also has a per-animal register — count those too.
-    if(key==='cattle') batches += (livestockData(key).animals||[]).filter(function(a){ return (a.status||'active')==='active'; }).length;
+    // Animals registered one by one count too (cattle and every other species).
+    batches += (lsRO(key).animals||[]).filter(function(a){ return (a.status||'active')==='active'; }).length;
     return batches;
   }
   function livestockReasonLabel(r){ return ({sold:'Sold', died:'Died', culled:'Culled', other:'Other'})[r] || r; }
@@ -3972,7 +4034,11 @@
           if(currentView('livestock')==='cattle-animal' && cattleAnimal(ui.cattleAnimalId)) acc.push(['cattle-animal', '📋 '+cattleName(cattleAnimal(ui.cattleAnimalId))]);
           return acc;
         }
-        acc.push([sp.key+'-herd', sp.label+' — Herd']);
+        if(speciesHasRegister(sp)){
+          acc.push([sp.key+'-animals', sp.label+' — Animal register']);
+          if(currentView('livestock')===sp.key+'-animal' && animalById(sp.key, ui.animalId)) acc.push([sp.key+'-animal', '📋 '+animalLabel(animalById(sp.key, ui.animalId))]);
+        }
+        acc.push([sp.key+'-herd', sp.label+' — '+(speciesHasRegister(sp)?'Group counts':'Herd')]);
         if(sp.hasJournal) acc.push([sp.key+'-journal', sp.label+' — '+sp.journalLabel+' Log']);
         acc.push([sp.key+'-sales', sp.label+' — Sold & Lost']);
         return acc;
@@ -3989,7 +4055,7 @@
         if(inCalf) extra += '<div class="hint">'+inCalf+' in calf</div>';
       }
       return '<button type="button" class="stat-tile" style="text-align:left; cursor:pointer; border:none; width:100%" data-action="view-select:livestock:'+sp.key+(sp.key==='cattle'?'-register':'-herd')+'">'+
-        '<div class="pic-badge">'+(SPECIES_PHOTOS[sp.key] ? '<img src="'+FARM_PHOTOS.icons[SPECIES_PHOTOS[sp.key].icon]+'" alt="">' : sp.icon)+'</div>'+
+        '<div class="pic-badge">'+(SPECIES_PHOTOS[sp.key] ? '<img loading="lazy" decoding="async" src="'+FARM_PHOTOS.icons[SPECIES_PHOTOS[sp.key].icon]+'" alt="">' : sp.icon)+'</div>'+
         '<div class="stat-value num">'+total.toLocaleString()+'</div>'+
         '<div class="hint">'+sp.label+' on the farm now</div>'+extra+
       '</button>';
@@ -4111,19 +4177,57 @@
     var d = livestockData(sp.key);
     var entries = d.journal.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
     var page = paginate('livestock-journal-'+sp.key, entries);
+    var milk = isMilkJournal(sp);
     var rows = page.items.map(function(j){
-      return '<tr><td>'+fmtDate(parseISO(j.date))+'</td><td class="num">'+j.quantity+'</td><td>'+esc(j.note||'—')+'</td>'+
+      return '<tr><td>'+fmtDate(parseISO(j.date))+'</td><td class="num">'+j.quantity+'</td>'+
+        (milk ? MILK_USES.map(function(u){ return '<td class="num">'+(j[u[0]] ? j[u[0]] : '—')+'</td>'; }).join('') : '')+
+        '<td>'+esc(j.note||'—')+'</td>'+
       '<td><div class="row-actions">'+
         '<button class="icon-btn" data-action="edit-livestock-journal:'+sp.key+':'+j.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
         '<button class="icon-btn" data-action="delete-livestock-journal:'+sp.key+':'+j.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>'+
       '</div></td></tr>';
     }).join('');
-    return '<div class="card"><div class="card-title"><h3>'+sp.journalLabel+' log</h3><div style="display:flex; align-items:center; gap:8px"><span class="hint">'+entries.length+' entries</span>'+
+    return (milk ? milkSummaryCardHTML(sp) : '')+'<div class="card"><div class="card-title"><h3>'+sp.journalLabel+' log</h3><div style="display:flex; align-items:center; gap:8px"><span class="hint">'+entries.length+' entries</span>'+
       '<button class="btn sm primary" data-action="open-add-livestock-journal:'+sp.key+'" '+(readOnly?'disabled':'')+'>'+ICONS.plus+'Log '+sp.journalLabel.toLowerCase()+'</button></div></div>'+
       '<div class="table-wrap">'+
-      (entries.length ? '<table><thead><tr><th>Date</th><th class="num">'+sp.journalUnit+'</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (entries.length ? '<table><thead><tr><th>Date</th><th class="num">'+(milk?'Milked (L)':sp.journalUnit)+'</th>'+(milk ? '<th class="num">Sold</th><th class="num">Home</th><th class="num">Calves</th><th class="num">Spoiled</th>' : '')+'<th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>No '+sp.journalLabel.toLowerCase()+' logged yet.</div></div>')+
       '</div>'+pagerHtml('livestock-journal-'+sp.key, page.pageCount, page.page)+'</div>';
+  }
+  // Milk: where the day's litres went. All optional — an entry with only the
+  // total still works exactly as before. Litres sold with a price become an
+  // Income row (kept in step when the entry is edited or deleted).
+  var MILK_USES = [['soldL','Sold'],['homeL','Used at home'],['calvesL','Fed to calves'],['spoiledL','Spoiled / thrown away']];
+  function isMilkJournal(sp){ return !!sp && sp.journalLabel==='Milk'; }
+  function milkUseFieldsHTML(j){
+    var defPrice = j ? j.pricePerL : farmRules().milkPriceLitre;
+    var price = defPrice ? (defPrice * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    return '<div class="hint" style="margin:12px 0 6px; font-weight:700">Where the milk went (optional)</div>'+
+      '<div class="field-grid">'+MILK_USES.map(function(u){ return '<div class="field-row"><label>'+u[1]+' (L)</label><input class="field" type="number" min="0" step="0.1" name="'+u[0]+'" value="'+(j&&j[u[0]]?j[u[0]]:'')+'" placeholder="0"></div>'; }).join('')+'</div>'+
+      (isVetUser() ? '' : '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Price per litre sold</label><input class="field" type="number" min="0" step="0.01" name="pricePerL" value="'+price+'" placeholder="e.g. 55"></div><div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div><div class="field-row"><label>Buyer</label><input class="field" type="text" name="buyer" maxlength="60" value="'+(j?esc(j.buyer||''):'')+'" placeholder="e.g. Brookside, neighbours"></div></div>'+
+        '<p class="hint" style="margin:6px 0 0">Litres sold × price is added to Income under “Milk Sales”.</p>');
+  }
+  function milkUseTotals(sp, s, e){
+    var t = {produced:0, soldL:0, homeL:0, calvesL:0, spoiledL:0, revenue:0};
+    (lsRO(sp.key).journal||[]).forEach(function(j){
+      if(!inRange(j.date, s, e)) return;
+      t.produced += Number(j.quantity)||0;
+      MILK_USES.forEach(function(u){ t[u[0]] += Number(j[u[0]])||0; });
+      t.revenue += (Number(j.soldL)||0) * (Number(j.pricePerL)||0);
+    });
+    return t;
+  }
+  function milkSummaryCardHTML(sp){
+    var r = getRange('month'), t = milkUseTotals(sp, r.startISO, r.endISO);
+    var accounted = t.soldL + t.homeL + t.calvesL + t.spoiledL;
+    var slices = [['Sold', t.soldL, 'var(--chart-1)'], ['Home', t.homeL, 'var(--chart-3)'], ['Calves', t.calvesL, 'var(--chart-4)'], ['Spoiled', t.spoiledL, 'var(--bad)'], ['Not recorded', Math.max(0, t.produced-accounted), 'var(--chart-5)']].filter(function(x){ return x[1]>0; });
+    var fmtL = function(v){ return (Math.round(v*10)/10).toLocaleString()+' L'; };
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.drop+'Milk this month — where it went</h3><span class="hint">'+esc(r.label)+'</span></div>'+
+      (t.produced ? '<div class="donut-wrap">'+donutSVG(slices.map(function(x){ return {label:x[0], value:Math.round(x[1]*10)/10, color:x[2]}; }), fmtL(t.produced), 'milked')+
+        '<div class="donut-legend">'+slices.map(function(x){ return '<div class="donut-legend-row"><i style="background:'+x[2]+'"></i><span>'+x[0]+'</span><strong>'+fmtL(x[1])+'</strong></div>'; }).join('')+
+        (canSeeFinance() && t.soldL ? '<div class="donut-legend-row" style="margin-top:6px"><span>Milk sales</span><strong>'+fmtMoney(t.revenue)+'</strong></div><div class="donut-legend-row"><span>Average price</span><strong>'+fmtMoney(t.revenue/t.soldL)+' / L</strong></div>' : '')+
+        '</div></div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No milk logged this month.</div></div>')+'</div>';
   }
   function livestockJournalFormHtml(spKey, id){
     var sp = livestockSpecies(spKey);
@@ -4135,8 +4239,9 @@
       '<input type="hidden" name="id" value="'+(j?j.id:'')+'">'+
       '<div class="field-grid">'+
         '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+(j?j.date:todayISO())+'" max="'+todayISO()+'" required></div>'+
-        '<div class="field-row"><label>'+sp.journalUnit+'</label><input class="field" type="number" min="0" step="0.1" name="quantity" value="'+(j?j.quantity:'')+'" autofocus required></div>'+
+        '<div class="field-row"><label>'+(isMilkJournal(sp)?'Milked (litres)':sp.journalUnit)+'</label><input class="field" type="number" min="0" step="0.1" name="quantity" value="'+(j?j.quantity:'')+'" autofocus required></div>'+
       '</div>'+
+      (isMilkJournal(sp) ? milkUseFieldsHTML(j) : '')+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" value="'+(j?esc(j.note||''):'')+'" placeholder="Optional"></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(j?'Save changes':'Add entry')+'</button></div>'+
     '</form>';
@@ -4168,6 +4273,8 @@
       if(sub==='herd' && !livestockData('cattle').herd.length) return cattleRegisterPageHTML();
       if(sub==='sales') return cattleGoneCardHTML() + livestockSalesPageHTML(sp);
     }
+    if(sub==='animals' && speciesHasRegister(sp)) return animalRegisterPageHTML(sp);
+    if(sub==='animal' && speciesHasRegister(sp)) return animalProfilePageHTML(sp.key, ui.animalId);
     if(sub==='herd') return livestockHerdPageHTML(sp);
     if(sub==='journal' && sp.hasJournal) return livestockJournalPageHTML(sp);
     if(sub==='sales') return livestockSalesPageHTML(sp);
@@ -4175,6 +4282,297 @@
   }
   function livestockPanel(){
     return sectionViewSwitcherHTML('livestock', livestockViews()) + livestockPanelBody();
+  }
+
+
+  /* ============================= INDIVIDUAL ANIMALS (all livestock) ============================= */
+  // Goats & sheep, pigs, rabbits, horses and the farm's own animal types can
+  // be registered one by one, next to the existing herd batches (which stay
+  // for animals kept only as a group). Dairy cattle keep their own, richer
+  // register (see CATTLE below); poultry, ducks, turkeys and geese stay as
+  // batches. Records live in state.livestock[species].animals:
+  //   {id, tag, name, kind, sex, breed, dob, dateAdded, source, damId, sire,
+  //    purpose, colour, registration, cage, note, acquisitionCost,
+  //    linkedAcqExpenseId, status, exit:{date, reason, saleAmount, buyer,
+  //    note, linkedIncomeId}, weights:[{id, date, kg, note}], photoURL}
+  // Each species asks only for the details that matter for it.
+  var ANIMAL_PROFILES = {
+    goatsheep: { prefix:'GS', kinds:[['goat','Goat'],['sheep','Sheep']], female:'Female (doe / ewe)', male:'Male (buck / ram)',
+      purposes:['Dairy','Meat','Wool','Breeding','Mixed'], extra:[] },
+    pigs: { prefix:'PG', kinds:null, female:'Female (sow / gilt)', male:'Male (boar)',
+      purposes:['Breeding','Fattening / meat'], extra:['cage'] , cageLabel:'Pen' },
+    rabbits: { prefix:'RB', kinds:null, female:'Doe (female)', male:'Buck (male)',
+      purposes:['Breeding','Meat','Fur','Pet / show'], extra:['cage'], cageLabel:'Hutch / cage' },
+    horses: { prefix:'HS', kinds:null, female:'Mare (female)', male:'Stallion / gelding (male)',
+      purposes:['Riding','Work','Breeding','Racing','Companion'], extra:['colour','registration'] },
+    _default: { prefix:'AN', kinds:null, female:'Female', male:'Male', purposes:[], extra:[] }
+  };
+  function animalProfile(spKey){ return ANIMAL_PROFILES[spKey] || ANIMAL_PROFILES._default; }
+  // Which species get an individual register here (not cattle — it has its
+  // own — and not birds kept in groups).
+  function speciesHasRegister(sp){ return !!sp && sp.key!=='cattle' && sp.group!=='poultry'; }
+  function animalsOf(spKey){ return (lsRO(spKey).animals||[]); }
+  function animalById(spKey, id){ return animalsOf(spKey).find(function(a){ return a.id===id; }) || null; }
+  function animalLabel(a){ return cattleName(a); }
+  function animalActive(a){ return (a.status||'active')==='active'; }
+  function animalAgeText(a){
+    if(!a || !a.dob) return '—';
+    var days = daysBetween(parseISO(a.dob), new Date());
+    if(days < 0) return '—';
+    if(days < 60) return days+' day'+(days===1?'':'s');
+    if(days < 730) return Math.floor(days/30.44)+' months';
+    var y = Math.floor(days/365.25), m = Math.floor((days - y*365.25)/30.44);
+    return y+' yr'+(y===1?'':'s')+(m ? ' '+m+' mo' : '');
+  }
+  function animalSexLabel(spKey, a){ var p = animalProfile(spKey); return a.sex==='male' ? p.male : (a.sex==='female' ? p.female : 'Unknown'); }
+  function animalKindLabel(spKey, a){ var p = animalProfile(spKey); if(!p.kinds) return ''; var k = p.kinds.find(function(x){ return x[0]===a.kind; }); return k ? k[1] : ''; }
+  function animalLatestWeight(a){ var w = (a.weights||[]).slice().sort(function(x,y){ return x.date<y.date?-1:1; }); return w.length ? w[w.length-1] : null; }
+  function animalStatusPill(a){
+    var st = a.status||'active';
+    var map = { active:['good','On the farm'], sold:['info','Sold'], died:['bad','Died'], culled:['warn','Culled'], transferred:['info','Transferred'], other:['info','Left the farm'] };
+    var m = map[st] || map.other;
+    return '<span class="status '+m[0]+'">'+m[1]+(a.exit && a.exit.date && st!=='active' ? ' · '+fmtDate(parseISO(a.exit.date)) : '')+'</span>';
+  }
+  function nextAnimalTag(s, spKey){
+    var p = animalProfile(spKey), max = 0;
+    ((s.livestock && s.livestock[spKey] && s.livestock[spKey].animals) || []).forEach(function(a){
+      var m = String(a.tag||'').match(new RegExp('^'+p.prefix+'-(\\d+)$'));
+      if(m) max = Math.max(max, Number(m[1]));
+    });
+    return p.prefix+'-'+String(max+1).padStart(4,'0');
+  }
+  // Keeps one Expense or Income row in step with an amount on an animal
+  // (purchase price, sale price) — created, updated or removed as it changes.
+  function syncAnimalMoney(s, holder, linkKey, listName, amount, date, category, note){
+    s[listName] = s[listName] || [];
+    var cur = holder[linkKey] ? s[listName].find(function(x){ return x.id===holder[linkKey]; }) : null;
+    if(amount>0){
+      if(cur){ cur.amount = amount; cur.date = date; cur.category = category; cur.note = note; }
+      else { var rec = {id:uid(listName==='incomes'?'inc':'exp'), date:date, category:category, amount:amount, note:note, recordedByRole: roleLabel(currentUser)}; s[listName].push(rec); holder[linkKey] = rec.id; }
+    } else if(cur){
+      s[listName] = s[listName].filter(function(x){ return x.id!==cur.id; }); holder[linkKey] = null;
+    }
+  }
+
+  function animalRegisterPageHTML(sp){
+    var p = animalProfile(sp.key);
+    var f = (ui.animalFilter && ui.animalFilter[sp.key]) || {};
+    var all = animalsOf(sp.key);
+    var q = (f.q||'').toLowerCase();
+    var list = all.filter(function(a){
+      var st = f.status || 'active';
+      if(st==='active' && !animalActive(a)) return false;
+      if(st==='gone' && animalActive(a)) return false;
+      if(f.sex && a.sex!==f.sex) return false;
+      if(f.kind && a.kind!==f.kind) return false;
+      if(q && [a.tag,a.name,a.breed,a.purpose,a.cage,a.note].join(' ').toLowerCase().indexOf(q)===-1) return false;
+      return true;
+    });
+    var sort = f.sort || 'tag';
+    list.sort(function(a,b){
+      if(sort==='age') return (a.dob||'9999') < (b.dob||'9999') ? -1 : 1;
+      if(sort==='added') return (a.dateAdded||'') < (b.dateAdded||'') ? 1 : -1;
+      if(sort==='weight'){ var wa = animalLatestWeight(a), wb = animalLatestWeight(b); return (wb?wb.kg:-1)-(wa?wa.kg:-1); }
+      return String(a.tag||a.name||'').localeCompare(String(b.tag||b.name||''), undefined, {numeric:true});
+    });
+    var page = paginate('animals-'+sp.key, list);
+    var rows = page.items.map(function(a){
+      var w = animalLatestWeight(a);
+      var thumb = a.photoURL ? '<img src="'+esc(a.photoURL)+'" alt="" loading="lazy" style="width:36px;height:36px;border-radius:10px;object-fit:cover;display:block">' : '<span class="species-ico" style="width:36px;height:36px;display:block">'+sp.icon+'</span>';
+      return '<tr style="cursor:pointer" data-action="open-animal:'+sp.key+':'+a.id+'">'+
+        '<td>'+thumb+'</td>'+
+        '<td><strong>'+esc(a.tag||'—')+'</strong>'+(a.name?'<div class="hint">'+esc(a.name)+'</div>':'')+'</td>'+
+        '<td>'+esc([animalKindLabel(sp.key,a), a.sex==='male'?'Male':(a.sex==='female'?'Female':'')].filter(Boolean).join(' · ')||'—')+'</td>'+
+        '<td>'+esc(a.breed||'—')+'</td>'+
+        '<td>'+animalAgeText(a)+'</td>'+
+        '<td class="num">'+(w ? w.kg.toLocaleString()+' kg' : '—')+'</td>'+
+        '<td>'+animalStatusPill(a)+'</td></tr>';
+    }).join('');
+    var active = all.filter(animalActive);
+    var females = active.filter(function(a){ return a.sex==='female'; }).length, males = active.filter(function(a){ return a.sex==='male'; }).length;
+    var young = active.filter(function(a){ return a.dob && daysBetween(parseISO(a.dob), new Date()) < 180; }).length;
+    var opt = function(v, l, cur){ return '<option value="'+v+'" '+(cur===v?'selected':'')+'>'+l+'</option>'; };
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Registered on the farm', icon:NAV_ICONS.livestock, value:active.length.toLocaleString(), foot:'<span>'+(all.length-active.length)+' sold, died or moved</span>'})+
+        kpiHTML({label:'Females', icon:NAV_ICONS.breeding, tone:'gold', value:females.toLocaleString(), foot:'<span>'+esc(p.female)+'</span>'})+
+        kpiHTML({label:'Males', icon:NAV_ICONS.breeding, tone:'earth', value:males.toLocaleString(), foot:'<span>'+esc(p.male)+'</span>'})+
+        kpiHTML({label:'Under 6 months', icon:NAV_ICONS.baby, value:young.toLocaleString(), foot:'<span>young stock</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.livestock+esc(sp.label)+' register</h3>'+
+        (readOnly ? '' : '<button class="btn sm primary" data-action="open-add-animal:'+sp.key+'">'+NAV_ICONS.plus+'Register '+esc(sp.singular)+'</button>')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:14px">'+
+          '<input class="field" type="search" placeholder="Search tag, name, breed…" value="'+esc(f.q||'')+'" data-change="animal-filter:'+sp.key+':q" aria-label="Search animals">'+
+          '<select class="field" data-change="animal-filter:'+sp.key+':status" aria-label="Status">'+opt('active','On the farm',f.status||'active')+opt('gone','Sold, died or moved',f.status||'active')+opt('all','All animals',f.status||'active')+'</select>'+
+          '<select class="field" data-change="animal-filter:'+sp.key+':sex" aria-label="Sex">'+opt('','Any sex',f.sex||'')+opt('female','Females',f.sex||'')+opt('male','Males',f.sex||'')+'</select>'+
+          (p.kinds ? '<select class="field" data-change="animal-filter:'+sp.key+':kind" aria-label="Kind">'+opt('','Goats and sheep',f.kind||'')+p.kinds.map(function(k){ return opt(k[0], k[1]+'s', f.kind||''); }).join('')+'</select>' : '')+
+          '<select class="field" data-change="animal-filter:'+sp.key+':sort" aria-label="Sort">'+opt('tag','Sort: tag',sort)+opt('age','Sort: oldest first',sort)+opt('added','Sort: recently added',sort)+opt('weight','Sort: heaviest',sort)+'</select>'+
+        '</div>'+
+        '<div class="table-wrap">'+
+        (list.length ? '<table><thead><tr><th></th><th>Tag / name</th><th>Animal</th><th>Breed</th><th>Age</th><th class="num">Weight</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table>'
+          : '<div class="empty">'+ICONS.empty+'<div>'+(all.length ? 'No animals match these filters.' : 'No '+esc(sp.plural)+' registered one by one yet. Register each animal to keep its own weight, health and breeding history. Group counts stay under “Herd”.')+'</div></div>')+
+        '</div>'+pagerHtml('animals-'+sp.key, page.pageCount, page.page)+'</div>';
+  }
+
+  function animalFormHtml(spKey, id){
+    var sp = livestockSpecies(spKey), p = animalProfile(spKey);
+    var a = id ? animalById(spKey, id) : null;
+    var females = animalsOf(spKey).filter(function(x){ return x.sex==='female' && x.id!==(a&&a.id); });
+    var sel = function(name, opts, cur){ return '<select class="field" name="'+name+'">'+opts.map(function(o){ return '<option value="'+esc(o[0])+'" '+(cur===o[0]?'selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>'; };
+    var acq = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(state.settings.displayCurrency)).toFixed(0) : '';
+    return '<div class="modal-head"><h3>'+(a?'Edit '+esc(animalLabel(a)):'Register '+esc(sp.singular))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    '<form data-form="animal">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+(a?a.id:'')+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Tag / ID number</label><input class="field" type="text" name="tag" maxlength="30" value="'+(a?esc(a.tag||''):'')+'" placeholder="Leave empty for '+p.prefix+'-0001…"></div>'+
+        '<div class="field-row"><label>Name (optional)</label><input class="field" type="text" name="name" maxlength="40" value="'+(a?esc(a.name||''):'')+'"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (p.kinds ? '<div class="field-row"><label>Kind</label>'+sel('kind', p.kinds, a?a.kind:p.kinds[0][0])+'</div>' : '')+
+        '<div class="field-row"><label>Sex</label>'+sel('sex', [['female',p.female],['male',p.male],['unknown','Not sure yet']], a?a.sex:'female')+'</div>'+
+        '<div class="field-row"><label>Breed</label><input class="field" type="text" name="breed" maxlength="40" value="'+(a?esc(a.breed||''):'')+'" placeholder="e.g. Galla, Large White"></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Date of birth</label><input class="field" type="date" name="dob" max="'+todayISO()+'" value="'+(a?esc(a.dob||''):'')+'"></div>'+
+        '<div class="field-row"><label>How it came</label>'+sel('source', [['born','Born on the farm'],['bought','Bought'],['gift','Gift / other']], a?a.source:'bought')+'</div>'+
+        '<div class="field-row"><label>Date added</label><input class="field" type="date" name="dateAdded" max="'+todayISO()+'" value="'+(a?esc(a.dateAdded||''):todayISO())+'" required></div>'+
+      '</div>'+
+      '<div class="field-grid" style="margin-top:12px">'+
+        (p.purposes.length ? '<div class="field-row"><label>Kept for</label>'+sel('purpose', [['','—']].concat(p.purposes.map(function(x){ return [x,x]; })), a?(a.purpose||''):'')+'</div>' : '')+
+        '<div class="field-row"><label>Mother</label><select class="field" name="damId"><option value="">Not registered / unknown</option>'+females.map(function(x){ return '<option value="'+x.id+'" '+(a&&a.damId===x.id?'selected':'')+'>'+esc(animalLabel(x))+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Father / sire</label><input class="field" type="text" name="sire" maxlength="40" value="'+(a?esc(a.sire||''):'')+'"></div>'+
+      '</div>'+
+      ((p.extra.length) ? '<div class="field-grid" style="margin-top:12px">'+
+        (p.extra.indexOf('cage')!==-1 ? '<div class="field-row"><label>'+esc(p.cageLabel||'Pen')+'</label><input class="field" type="text" name="cage" maxlength="20" value="'+(a?esc(a.cage||''):'')+'"></div>' : '')+
+        (p.extra.indexOf('colour')!==-1 ? '<div class="field-row"><label>Colour &amp; markings</label><input class="field" type="text" name="colour" maxlength="60" value="'+(a?esc(a.colour||''):'')+'" placeholder="e.g. Bay, white blaze"></div>' : '')+
+        (p.extra.indexOf('registration')!==-1 ? '<div class="field-row"><label>Passport / registration no.</label><input class="field" type="text" name="registration" maxlength="40" value="'+(a?esc(a.registration||''):'')+'"></div>' : '')+
+      '</div>' : '')+
+      '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Bought for (optional)</label><input class="field" type="number" name="acquisitionCost" min="0" step="1" value="'+acq+'" placeholder="0"></div>'+
+        '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
+      '</div>'+
+      '<p class="hint" style="margin:6px 0 0">A purchase price is added to Expenses under “Livestock Purchase”.</p>'+
+      (a ? '' : '<div class="field-row" style="margin-top:12px"><label>Weight today, kg (optional)</label><input class="field" type="number" name="weightKg" min="0" step="0.1" placeholder="e.g. 24.5"></div>')+
+      '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="200" value="'+(a?esc(a.note||''):'')+'" placeholder="Optional"></div>'+
+      '<div id="animal-form-error"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(a?'Save changes':'Register')+'</button></div>'+
+    '</form>';
+  }
+  function animalWeightFormHtml(spKey, id){
+    var a = animalById(spKey, id); if(!a) return '';
+    var last = animalLatestWeight(a);
+    return '<div class="modal-head"><h3>Record weight — '+esc(animalLabel(a))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    (last ? '<p class="hint" style="margin:0">Last weighed '+fmtDate(parseISO(last.date))+': <strong>'+last.kg+' kg</strong></p>' : '')+
+    '<form data-form="animal-weight">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+a.id+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(a.dob||'')+'" required></div>'+
+        '<div class="field-row"><label>Weight (kg)</label><input class="field" type="number" name="kg" min="0.05" max="2000" step="0.05" required autofocus></div>'+
+      '</div>'+
+      '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" maxlength="120" placeholder="Optional — e.g. body condition"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save weight</button></div>'+
+    '</form>';
+  }
+  function animalExitFormHtml(spKey, id){
+    var a = animalById(spKey, id); if(!a) return '';
+    var showMoney = !isVetUser();
+    return '<div class="modal-head"><h3>'+esc(animalLabel(a))+' leaves the farm</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+    '<form data-form="animal-exit">'+
+      '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+a.id+'">'+
+      '<div class="field-grid">'+
+        '<div class="field-row"><label>What happened</label><select class="field" name="reason"><option value="sold">Sold</option><option value="died">Died</option><option value="culled">Culled / slaughtered</option><option value="transferred">Transferred / given away</option></select></div>'+
+        '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(a.dateAdded||'')+'" required></div>'+
+      '</div>'+
+      (showMoney ? '<div class="field-grid" style="margin-top:12px">'+
+        '<div class="field-row"><label>Sale price (if sold)</label><input class="field" type="number" name="saleAmount" min="0" step="1" placeholder="0"></div>'+
+        '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
+        '<div class="field-row"><label>Buyer / to whom</label><input class="field" type="text" name="buyer" maxlength="60"></div>'+
+      '</div><p class="hint" style="margin:6px 0 0">A sale price is added to Income under “'+esc(livestockSpecies(spKey).incomeCategory||'Other')+'”.</p>' : '')+
+      '<div class="field-row" style="margin-top:12px"><label>Note — cause of death, where it went…</label><input class="field" type="text" name="note" maxlength="200"></div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn danger" type="submit">Save</button></div>'+
+    '</form>';
+  }
+
+  function animalProfilePageHTML(spKey, id){
+    var sp = livestockSpecies(spKey), p = animalProfile(spKey);
+    var a = animalById(spKey, id);
+    if(!sp || !a) return '<div class="card"><div class="empty">'+ICONS.empty+'<div>That animal is no longer in the register.</div></div></div>';
+    var active = animalActive(a);
+    var dam = a.damId ? animalById(spKey, a.damId) : null;
+    var link = function(x){ return '<button type="button" class="linklike" data-action="open-animal:'+spKey+':'+x.id+'">'+esc(animalLabel(x))+'</button>'; };
+    var facts = [
+      ['Tag', esc(a.tag||'—')],
+      p.kinds ? ['Kind', esc(animalKindLabel(spKey,a)||'—')] : null,
+      ['Sex', esc(animalSexLabel(spKey,a))],
+      ['Breed', esc(a.breed||'—')],
+      ['Born', a.dob ? fmtDate(parseISO(a.dob))+' · '+animalAgeText(a) : '—'],
+      ['Mother', dam ? link(dam) : '—'],
+      ['Father / sire', esc(a.sire||'—')],
+      ['Came', ({born:'Born on the farm', bought:'Bought', gift:'Gift / other'})[a.source]||'—'],
+      ['Added', a.dateAdded ? fmtDate(parseISO(a.dateAdded)) : '—'],
+      a.purpose ? ['Kept for', esc(a.purpose)] : null,
+      a.cage ? [p.cageLabel||'Pen', esc(a.cage)] : null,
+      a.colour ? ['Colour', esc(a.colour)] : null,
+      a.registration ? ['Registration', esc(a.registration)] : null,
+      (a.acquisitionCost && canSeeFinance()) ? ['Bought for', fmtMoney(a.acquisitionCost)] : null,
+      (a.exit && a.exit.saleAmount && canSeeFinance()) ? ['Sold for', fmtMoney(a.exit.saleAmount)+(a.exit.buyer?' to '+esc(a.exit.buyer):'')] : null,
+      (a.exit && a.exit.note) ? ['Exit note', esc(a.exit.note)] : null,
+      a.note ? ['Note', esc(a.note)] : null
+    ].filter(Boolean);
+    var photo = a.photoURL ? '<img loading="lazy" decoding="async" src="'+esc(a.photoURL)+'" alt="'+esc(animalLabel(a))+'" style="width:96px;height:96px;border-radius:20px;object-fit:cover;flex:none">'
+      : '<span class="species-ico" style="width:96px;height:96px;flex:none;display:grid;place-items:center;border-radius:20px;background:var(--surface-2)"><span style="width:64px;height:64px;display:block">'+sp.icon+'</span></span>';
+    var photoCtl = readOnly ? '' : '<label class="btn sm" style="margin:0">'+ICONS.camera+(a.photoURL?'Change photo':'Add photo')+'<input type="file" accept="image/*" data-change="attach-photo:animal:'+spKey+'~'+a.id+'" style="display:none"></label>';
+    var btns = readOnly ? '' : (
+      (active ? '<button class="btn sm primary" data-action="open-animal-weight:'+spKey+':'+a.id+'">'+NAV_ICONS.plus+'Weight</button>' : '')+
+      '<button class="btn sm" data-action="open-animal-health:'+spKey+':'+a.id+'">'+NAV_ICONS.health+'Health record</button>'+
+      '<button class="btn sm" data-action="edit-animal:'+spKey+':'+a.id+'">'+ICONS.edit+'Edit</button>'+
+      (active ? '<button class="btn sm" data-action="open-animal-exit:'+spKey+':'+a.id+'">Sold / died / moved</button>' : '<button class="btn sm" data-action="animal-restore:'+spKey+':'+a.id+'">Back on the farm</button>'));
+    // Weight & growth
+    var weights = (a.weights||[]).slice().sort(function(x,y){ return x.date<y.date?-1:1; });
+    var growth = '';
+    if(weights.length>=2){
+      var w0 = weights[weights.length-2], w1 = weights[weights.length-1];
+      var d = Math.max(1, daysBetween(parseISO(w0.date), parseISO(w1.date)));
+      growth = '<span class="hint">'+((w1.kg-w0.kg)>=0?'+':'')+(Math.round((w1.kg-w0.kg)/d*1000))+' g a day since '+fmtDate(parseISO(w0.date),{day:'numeric',month:'short'})+'</span>';
+    }
+    var weightCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Weight &amp; growth</h3>'+growth+'</div>'+
+      (weights.length ? (weights.length>=2 ? areaChartSVG(weights.map(function(w){ return {label:fmtDate(parseISO(w.date)), short:fmtDate(parseISO(w.date),{day:'numeric',month:'short'}), value:w.kg}; }), 'var(--chart-1)', function(v){ return v.toLocaleString(); }, 'kg') : '')+
+        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th class="num">Weight</th><th>Note</th><th></th></tr></thead><tbody>'+
+        weights.slice().reverse().map(function(w){ return '<tr><td>'+fmtDate(parseISO(w.date))+'</td><td class="num">'+w.kg.toLocaleString()+' kg</td><td>'+esc(w.note||'—')+'</td><td><div class="row-actions">'+(readOnly?'':'<button class="icon-btn" data-action="delete-animal-weight:'+spKey+':'+a.id+':'+w.id+'" title="Delete">'+ICONS.trash+'</button>')+'</div></td></tr>'; }).join('')+
+        '</tbody></table></div>'
+      : '<div class="empty">'+ICONS.empty+'<div>No weights yet. Weigh regularly to follow growth and condition.</div></div>')+'</div>';
+    // Health
+    var health = (state.healthRecords||[]).filter(function(r){ return healthSpecies(r)===spKey && r.animalId===a.id; }).sort(function(x,y){ return x.date<y.date?1:-1; });
+    var groupHealth = (state.healthRecords||[]).filter(function(r){ return healthSpecies(r)===spKey && !r.animalId && !r.herdId; }).length;
+    var healthCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.health+'Health history</h3>'+(groupHealth?'<span class="hint">+ '+groupHealth+' whole-group record'+(groupHealth===1?'':'s')+' in Animal Health</span>':'')+'</div>'+
+      (health.length ? '<div class="task-list">'+health.map(function(r){
+          var st = r.type==='illness' ? (r.resolved?['good','Resolved']:['warn','Watching']) : (r.nextDueDate ? (r.nextDueDate<todayISO()?['bad','Overdue']:['info','Next '+fmtDate(parseISO(r.nextDueDate),{day:'numeric',month:'short'})]) : ['good','Done']);
+          return '<div class="task"><div class="task-body"><div class="task-title">'+esc(r.title)+'</div><div class="task-sub">'+healthTypeLabel(r.type)+' · '+fmtDate(parseISO(r.date))+(r.vet?' · '+esc(r.vet):'')+(r.note?' · '+esc(r.note):'')+'</div></div><span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions"><button class="icon-btn" data-action="edit-health:'+r.id+'" '+(readOnly?'disabled':'')+' title="Edit">'+ICONS.edit+'</button></div></div>';
+        }).join('')+'</div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No health records for this animal yet.</div></div>')+'</div>';
+    // Breeding & offspring
+    var matings = (lsRO(spKey).breedings||[]).filter(function(b){ return b.femaleId===a.id || b.maleId===a.id; }).sort(function(x,y){ return x.date<y.date?1:-1; });
+    var young = animalsOf(spKey).filter(function(x){ return x.damId===a.id; }).sort(function(x,y){ return (x.dob||'')<(y.dob||'')?1:-1; });
+    var breedCard = '';
+    if(a.sex!=='unknown'){
+      breedCard = '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.breeding+'Breeding &amp; offspring</h3>'+
+        (a.sex==='female' && active && !readOnly ? '<button class="btn sm" data-action="open-add-breeding-for:'+spKey+':'+a.id+'">'+NAV_ICONS.plus+'Record mating</button>' : '')+'</div>'+
+        (matings.length ? '<div class="task-list">'+matings.map(function(b){
+            var st = breedingOutcomeStatus(b);
+            return '<div class="task"><div class="task-body"><div class="task-title">Mated '+fmtDate(parseISO(b.date))+(b.male?' with '+esc(b.male):'')+(b.female && b.maleId===a.id?' — '+esc(b.female):'')+'</div><div class="task-sub">'+(b.outcome==='born' ? (b.bornCount||0)+' born '+fmtDate(parseISO(b.bornDate)) : (b.expectedDate ? 'Expected '+fmtDate(parseISO(b.expectedDate)) : ''))+'</div></div><span class="status '+st[0]+'">'+st[1]+'</span>'+
+              (b.outcome==='born'||b.outcome==='failed'||readOnly ? '' : '<button class="btn sm" data-action="open-breeding-birth:'+spKey+':'+b.id+'">Record birth</button>')+'</div>';
+          }).join('')+'</div>' : '')+
+        (young.length ? '<div style="margin-top:'+(matings.length?'14':'0')+'px"><div class="hint" style="font-weight:700; margin-bottom:6px">Offspring registered ('+young.length+')</div>'+young.map(function(x){ return '<div class="kv-row">'+link(x)+'<span class="hint">'+(x.dob?fmtDate(parseISO(x.dob)):'')+' · '+animalStatusPill(x)+'</span></div>'; }).join('')+'</div>' : '')+
+        (!matings.length && !young.length ? '<div class="empty">'+ICONS.empty+'<div>No matings or offspring recorded.</div></div>' : '')+
+      '</div>';
+    }
+    return '<div class="card"><div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap">'+photo+
+        '<div style="flex:1; min-width:200px"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap"><h2 style="margin:0; font-size:22px">'+esc(animalLabel(a))+'</h2>'+animalStatusPill(a)+'</div>'+
+        '<div class="hint" style="margin-top:4px">'+esc([animalKindLabel(spKey,a)||sp.label, a.breed, animalAgeText(a)!=='—'?animalAgeText(a)+' old':''].filter(Boolean).join(' · '))+'</div>'+
+        '<div class="toolbar" style="margin-top:12px">'+photoCtl+btns+'</div>'+
+        '<button type="button" class="linklike" style="margin-top:10px" data-action="view-select:livestock:'+spKey+'-animals">← All '+esc(sp.plural)+' in the register</button></div></div>'+
+        '<div class="cattle-facts">'+facts.map(function(f){ return '<div><span>'+f[0]+'</span>'+f[1]+'</div>'; }).join('')+'</div>'+
+      '</div>'+
+      weightCard + healthCard + breedCard;
   }
 
   /* ============================= CATTLE (per animal) ============================= */
@@ -6452,7 +6850,7 @@
           '<button class="btn primary" data-action="open-activity-statement">'+ICONS.statement+' Generate Activity Statement</button>'+
           '<button class="btn" data-action="open-verify-receipt">'+ICONS.verify+' Verify a receipt</button>'+
         '</div>'+
-      '</div>'+reportsExtraCardsHtml();
+      '</div>'+mgmtReportsCardHTML()+reportsExtraCardsHtml();
   }
   function activityStatementFormHtml(){
     var r = getRange('month');
@@ -7600,8 +7998,12 @@
     var list = (state.customers||[]).slice().map(function(c){ return Object.assign({}, c, customerStats(c.id)); })
       .sort(function(a,b){ return b.totalSpent-a.totalSpent; });
     var custPage = paginate('customers', list);
+    var showOwed = canSeeFinance();
+    var owedBy = {};
+    if(showOwed) receivables().forEach(function(x){ if(x.customerId) owedBy[x.customerId] = (owedBy[x.customerId]||0) + moneyBalance(x); });
     var rows = custPage.items.map(function(c){
       return '<tr><td>'+esc(c.name)+'</td><td>'+esc(c.phone||'—')+'</td><td class="num">'+fmtMoney(c.totalSpent)+'</td><td class="num">'+c.count+'</td>'+
+      (showOwed ? '<td class="num">'+(owedBy[c.id] ? '<span class="status warn">'+fmtMoney(owedBy[c.id])+'</span>' : '—')+'</td>' : '')+
       '<td>'+(c.lastDate?fmtDate(parseISO(c.lastDate)):'—')+'</td><td>'+esc(c.note||'—')+'</td>'+
       '<td><div class="row-actions">'+
         '<button class="icon-btn" data-action="edit-customer:'+c.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
@@ -7612,11 +8014,12 @@
     return '<div class="grid stats">'+
       statTile('Customers', list.length.toLocaleString(), '')+
       statTile('Total sales linked to a buyer', fmtMoney(totalAcrossAll), '')+
+      (showOwed ? statTile('Owed to you', fmtMoney(sumBalance(receivables())), '<span class="hint">'+receivables().length+' unpaid sale'+(receivables().length===1?'':'s')+'</span>') : '')+
     '</div>'+
     '<div class="card"><div class="card-title"><h3>Directory</h3><span class="hint">'+list.length+' recorded'+'</span></div>'+
       '<p class="hint" style="margin-top:-4px; margin-bottom:12px">Builds itself from "Sold to" on Flock and Egg sales — add one here only to save contact details ahead of their first sale.</p>'+
       '<div class="table-wrap">'+
-      (list.length ? '<table><thead><tr><th>Name</th><th>Phone</th><th class="num">Total spent</th><th class="num">Purchases</th><th>Last purchase</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (list.length ? '<table><thead><tr><th>Name</th><th>Phone</th><th class="num">Total spent</th><th class="num">Purchases</th>'+(showOwed?'<th class="num">Still owes</th>':'')+'<th>Last purchase</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>No customers yet — they\'ll show up here as soon as a sale names a buyer.</div></div>')+
       '</div>'+pagerHtml('customers', custPage.pageCount, custPage.page)+'</div>';
   }
@@ -7677,23 +8080,26 @@
     var entries = list.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
     var moneyPage = paginate(kind+'-log', entries);
     var rows = moneyPage.items.map(function(x){
-      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td><span class="pill">'+esc(x.category)+'</span></td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+esc(x.note||'—')+(x.photoURL?' 📷':'')+'</td>'+
+      var who = partyName(kind, x);
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td><span class="pill">'+esc(x.category)+'</span>'+(who?'<div class="hint">'+esc(who)+'</div>':'')+'</td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML(kind, x)+'</td><td>'+esc(x.note||'—')+(x.photoURL?' 📷':'')+'</td>'+
       '<td><div class="row-actions">'+
+        (moneyBalance(x)>0 && !readOnly ? '<button class="btn sm" data-action="open-money-payment:'+kind+':'+x.id+'">'+(kind==='income'?'Received':'Pay')+'</button>' : '')+
+        (kind==='income' ? '<button class="icon-btn" data-action="open-invoice:'+x.id+'" title="Invoice">'+NAV_ICONS.sales+'</button>' : '')+
         '<button class="icon-btn" data-action="view-'+kind+'-receipt:'+x.id+'" title="View receipt">'+ICONS.receipt+'</button>'+
         '<button class="icon-btn" data-action="edit-'+kind+':'+x.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.edit+'</button>'+
         '<button class="icon-btn" data-action="delete-'+kind+':'+x.id+'" '+(readOnly?'disabled':'')+'>'+ICONS.trash+'</button>'+
       '</div></td></tr>';
     }).join('');
 
-    return moneyNavHtml+'<div class="grid four">'+cards+'</div>'+
+    return moneyNavHtml+'<div class="grid four">'+cards+'</div>'+outstandingCardHTML(kind)+
     (kind==='expense' ? eggAssetCoverageCardHTML() : '')+
     '<div class="card"><div class="card-title"><h3>All '+(kind==='expense'?'expenses':'income')+'</h3><span class="hint">'+entries.length+' records</span></div>'+
       '<div class="table-wrap">'+
-      (entries.length ? '<table><thead><tr><th>Date</th><th>Category</th><th class="num">Amount</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
+      (entries.length ? '<table><thead><tr><th>Date</th><th>Category</th><th class="num">Amount</th><th>Payment</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
         : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded yet.</div></div>')+
       '</div>'+pagerHtml(kind+'-log', moneyPage.pageCount, moneyPage.page)+'</div>';
   }
-  function moneyFormHtml(kind,id){
+  function moneyFormHtml(kind,id,preset){
     var list = kind==='expense' ? state.expenses : state.incomes;
     var categories = kind==='expense' ? state.settings.expenseCategories : state.settings.incomeCategories;
     var x = id ? list.find(function(i){return i.id===id;}) : null;
@@ -7709,10 +8115,724 @@
         '<div class="field-row"><label>Amount</label><input class="field" type="number" min="0" step="0.01" name="amount" value="'+curAmount+'" required></div>'+
         '<div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div>'+
       '</div>'+
+      moneyCreditFieldsHTML(kind, x, preset)+
       '<div class="field-row" style="margin-top:12px"><label>Note</label><input class="field" type="text" name="note" value="'+(x?esc(x.note||''):'')+'" placeholder="Optional"></div>'+
       (kind==='expense' ? attachPhotoBlockHtml('expense', x?x.id:null, x&&x.photoURL) : '')+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(x?'Save changes':'Add '+kind)+'</button></div>'+
     '</form>';
+  }
+
+
+  /* ============================= SUPPLIERS, CREDIT & BALANCES ============================= */
+  // Sales on credit and purchases not yet paid for. Any income or expense
+  // can carry:
+  //   paymentStatus  'paid' (default, also when missing) | 'owed'
+  //   payments       [{id, date, amount, method, note}] — money received or
+  //                  paid so far, when owed
+  //   dueDate        when the balance should be paid
+  //   customerId / supplierId — who it is with
+  //   invoiceNo      set the first time an invoice is printed for an income
+  // Suppliers are a contact list (state.suppliers) like Customers; what was
+  // bought from them is the Expenses that name them.
+  var PAY_METHODS = ['Cash','M-Pesa','Bank transfer','Cheque','Other'];
+  function suppliersList(){ return Array.isArray(state.suppliers) ? state.suppliers : []; }
+  function supplierById(id){ return suppliersList().find(function(x){ return x.id===id; }) || null; }
+  function customerById(id){ return (state.customers||[]).find(function(x){ return x.id===id; }) || null; }
+  function moneyIsOwed(x){ return x && x.paymentStatus==='owed'; }
+  function moneyPaid(x){
+    if(!moneyIsOwed(x)) return x.amount||0;
+    return Math.min(x.amount||0, (x.payments||[]).reduce(function(a,p){ return a+(Number(p.amount)||0); }, 0));
+  }
+  function moneyBalance(x){ return Math.max(0, Math.round(((x.amount||0) - moneyPaid(x))*100)/100); }
+  function moneyStatus(x){
+    var bal = moneyBalance(x);
+    if(bal<=0) return ['good','Paid'];
+    if(x.dueDate && x.dueDate < todayISO()) return ['bad','Overdue'];
+    return moneyPaid(x)>0 ? ['warn','Part paid'] : ['warn','Not paid'];
+  }
+  function receivables(){ return (state.incomes||[]).filter(function(x){ return moneyBalance(x)>0; }); }
+  function payables(){ return (state.expenses||[]).filter(function(x){ return moneyBalance(x)>0; }); }
+  function sumBalance(list){ return list.reduce(function(a,x){ return a+moneyBalance(x); }, 0); }
+  function partyName(kind, x){
+    if(kind==='income'){ var c = x.customerId && customerById(x.customerId); return c ? c.name : (x.customerName || ''); }
+    var s = x.supplierId && supplierById(x.supplierId); return s ? s.name : '';
+  }
+  function moneyStatusCellHTML(kind, x){
+    var st = moneyStatus(x);
+    var bal = moneyBalance(x);
+    return '<span class="status '+st[0]+'">'+st[1]+'</span>'+(bal>0 ? '<div class="hint" style="margin-top:3px">'+fmtMoney(bal)+' due'+(x.dueDate?' · '+fmtDate(parseISO(x.dueDate),{day:'numeric',month:'short'}):'')+'</div>' : '');
+  }
+
+  // ---- Form pieces added to "Add income" / "Add expense" ----
+  // x = the record being edited (null when adding); preset = values to
+  // start a new one with (e.g. the supplier, when opened from their page).
+  function moneyCreditFieldsHTML(kind, x, preset){
+    var owed = moneyIsOwed(x);
+    var pick = x || preset || null;
+    var who = kind==='income'
+      ? '<div class="field-row"><label>Customer</label><select class="field" name="customerId"><option value="">—</option>'+(state.customers||[]).slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).map(function(c){ return '<option value="'+c.id+'" '+(pick&&pick.customerId===c.id?'selected':'')+'>'+esc(c.name)+'</option>'; }).join('')+'</select></div>'
+      : '<div class="field-row"><label>Supplier</label><select class="field" name="supplierId"><option value="">—</option>'+suppliersList().slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).map(function(s){ return '<option value="'+s.id+'" '+(pick&&pick.supplierId===s.id?'selected':'')+'>'+esc(s.name)+'</option>'; }).join('')+'</select></div>';
+    var statusOpts = [['paid', kind==='income'?'Paid in full':'Paid in full'], ['owed', kind==='income'?'On credit — customer pays later':'On credit — we pay later']];
+    if(!x) statusOpts.push(['part', 'Part paid now']);
+    return '<div class="field-grid" style="margin-top:12px">'+who+
+        '<div class="field-row"><label>Payment</label><select class="field" name="paymentStatus" data-change="money-pay-status">'+statusOpts.map(function(o){ return '<option value="'+o[0]+'" '+((owed?'owed':'paid')===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+      '</div>'+
+      '<div class="field-grid" id="money-credit-extra" style="margin-top:12px; display:'+(owed?'grid':'none')+'">'+
+        '<div class="field-row" id="money-part-row" style="display:none"><label>Paid now</label><input class="field" type="number" min="0" step="0.01" name="paidNow" placeholder="0"></div>'+
+        '<div class="field-row"><label>Due date</label><input class="field" type="date" name="dueDate" value="'+(x&&x.dueDate?esc(x.dueDate):'')+'"></div>'+
+      '</div>';
+  }
+
+  // ---- Record a payment against an owed income/expense ----
+  function moneyPaymentFormHtml(kind, id){
+    var list = kind==='expense' ? state.expenses : state.incomes;
+    var x = (list||[]).find(function(i){ return i.id===id; });
+    if(!x) return '';
+    var bal = moneyBalance(x);
+    var cur = currencyDef(state.settings.displayCurrency);
+    var who = partyName(kind, x);
+    var hist = (x.payments||[]).slice().sort(function(a,b){ return a.date<b.date?-1:1; }).map(function(p){
+      return '<div class="kv-row"><span>'+fmtDate(parseISO(p.date))+' · '+esc(p.method||'')+(p.note?' · '+esc(p.note):'')+'</span><strong class="num">'+fmtMoney(p.amount)+'</strong></div>';
+    }).join('');
+    return '<div class="modal-head"><h3>'+(kind==='income'?'Payment received':'Payment made')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">'+esc(x.category)+(who?' · '+esc(who):'')+' · total '+fmtMoney(x.amount)+' · <strong>'+fmtMoney(bal)+' still due</strong></p>'+
+      '<form data-form="money-payment">'+
+        '<input type="hidden" name="kind" value="'+kind+'"><input type="hidden" name="id" value="'+x.id+'">'+
+        '<div class="field-grid">'+
+          '<div class="field-row"><label>Amount ('+esc(cur.symbol)+')</label><input class="field" type="number" name="amount" min="0.01" step="0.01" value="'+(bal*cur.rate).toFixed(cur.decimals)+'" required autofocus></div>'+
+          '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" value="'+todayISO()+'" max="'+todayISO()+'" min="'+esc(x.date)+'" required></div>'+
+          '<div class="field-row"><label>How</label><select class="field" name="method">'+PAY_METHODS.map(function(m){ return '<option>'+m+'</option>'; }).join('')+'</select></div>'+
+        '</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Reference / note</label><input class="field" type="text" name="note" maxlength="80" placeholder="e.g. M-Pesa code"></div>'+
+        (hist ? '<div style="margin-top:14px"><div class="hint" style="font-weight:700; margin-bottom:4px">Paid so far</div>'+hist+'</div>' : '')+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save payment</button></div>'+
+      '</form>';
+  }
+
+  // ---- Invoice (printable) for an income ----
+  function nextInvoiceNo(){
+    var y = todayISO().slice(0,4), max = 0;
+    (state.incomes||[]).forEach(function(x){ var m = String(x.invoiceNo||'').match(new RegExp('^INV-'+y+'-(\\d+)$')); if(m) max = Math.max(max, Number(m[1])); });
+    return 'INV-'+y+'-'+String(max+1).padStart(4,'0');
+  }
+  function invoiceHTML(x){
+    var c = x.customerId && customerById(x.customerId);
+    var p = farmProfile || {};
+    var paid = moneyPaid(x), bal = moneyBalance(x);
+    var row = function(a,b){ return '<div class="receipt-row"><span>'+a+'</span><span>'+b+'</span></div>'; };
+    return '<div class="receipt">'+
+      '<div class="receipt-head">'+
+        '<img class="receipt-logo" src="'+esc(receiptLogoSrc())+'" alt="'+esc(profileName())+'">'+
+        '<div class="receipt-head-text"><h2>'+esc(profileName())+'</h2><div class="hint">'+esc([p.location, p.phone, p.email].filter(Boolean).join(' · '))+(farmProfilePrivate && farmProfilePrivate.kraPin ? ' · KRA PIN '+esc(farmProfilePrivate.kraPin) : '')+'</div></div>'+
+        '<div class="receipt-meta"><div><strong>Invoice No.</strong> '+esc(x.invoiceNo||'')+'</div><div><strong>Date</strong> '+esc(fmtDate(parseISO(x.date)))+'</div>'+(x.dueDate?'<div><strong>Due</strong> '+esc(fmtDate(parseISO(x.dueDate)))+'</div>':'')+'</div>'+
+      '</div>'+
+      '<div class="receipt-title">INVOICE</div>'+
+      '<div class="receipt-rows">'+
+        row('Bill to', esc(c ? c.name : (x.customerName||'—'))+(c&&c.phone?' · '+esc(c.phone):''))+
+        row('Description', esc(x.category)+(x.note?' — '+esc(x.note):''))+
+        row('Amount', fmtMoney(x.amount))+
+        row('Paid so far', fmtMoney(paid))+
+      '</div>'+
+      '<div class="receipt-total"><span>'+(bal>0?'Balance due':'Paid in full')+'</span><span>'+fmtMoney(bal)+'</span></div>'+
+      ((x.payments||[]).length ? '<div class="statement-section"><h4>Payments received</h4>'+(x.payments||[]).map(function(pm){ return row(esc(fmtDate(parseISO(pm.date)))+' · '+esc(pm.method||'')+(pm.note?' · '+esc(pm.note):''), fmtMoney(pm.amount)); }).join('')+'</div>' : '')+
+      '<div class="receipt-foot">Thank you for your business. Please quote '+esc(x.invoiceNo||'')+' when paying.</div>'+
+    '</div>';
+  }
+  function openInvoice(id){
+    var x = (state.incomes||[]).find(function(i){ return i.id===id; });
+    if(!x){ toast('That income is no longer listed.'); return; }
+    if(!x.invoiceNo){ var no = nextInvoiceNo(); mutate(function(s){ var r = (s.incomes||[]).find(function(i){ return i.id===id; }); if(r) r.invoiceNo = no; }); x = (state.incomes||[]).find(function(i){ return i.id===id; }); }
+    openModal('<div class="modal-head"><h3>Invoice '+esc(x.invoiceNo||'')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div style="max-height:60vh; overflow:auto; border:1px solid var(--border-soft); border-radius:12px">'+invoiceHTML(x)+'</div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn primary" data-action="print-invoice:'+x.id+'">Print / save as PDF</button></div>');
+  }
+
+  // ---- Suppliers page ----
+  function supplierStats(id){
+    var buys = (state.expenses||[]).filter(function(x){ return x.supplierId===id; });
+    var last = buys.reduce(function(a,x){ return !a || x.date>a ? x.date : a; }, null);
+    return { purchases:buys, count:buys.length, total:buys.reduce(function(a,x){ return a+(x.amount||0); },0), owed:sumBalance(buys), lastDate:last };
+  }
+  function suppliersPanel(){
+    if(ui.supplierId && supplierById(ui.supplierId)) return supplierProfileHTML(ui.supplierId);
+    var showMoney = canSeeFinance();
+    var f = ui.supplierFilter || {};
+    var q = (f.q||'').toLowerCase();
+    var list = suppliersList().map(function(s){ return Object.assign({}, s, supplierStats(s.id)); })
+      .filter(function(s){ return !q || [s.name, s.supplies, s.phone, s.location].join(' ').toLowerCase().indexOf(q)!==-1; })
+      .sort(function(a,b){ return (f.sort==='owed') ? b.owed-a.owed : (f.sort==='total' ? b.total-a.total : (a.name||'').localeCompare(b.name||'')); });
+    var page = paginate('suppliers', list);
+    var rows = page.items.map(function(s){
+      return '<tr style="cursor:pointer" data-action="open-supplier:'+s.id+'"><td><strong>'+esc(s.name)+'</strong>'+(s.location?'<div class="hint">'+esc(s.location)+'</div>':'')+'</td><td>'+esc(s.supplies||'—')+'</td><td>'+esc(s.phone||'—')+'</td>'+
+        (showMoney ? '<td class="num">'+fmtMoney(s.total)+'</td><td class="num">'+(s.owed>0?'<span class="status warn">'+fmtMoney(s.owed)+'</span>':'—')+'</td>' : '')+
+        '<td>'+(s.lastDate?fmtDate(parseISO(s.lastDate)):'—')+'</td></tr>';
+    }).join('');
+    var pay = payables(), overdue = pay.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); });
+    var r = getRange('month');
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Suppliers', icon:NAV_ICONS.sales, value:suppliersList().length.toLocaleString(), foot:'<span>in your directory</span>'})+
+        (showMoney ? kpiHTML({label:'Bought this month', icon:NAV_ICONS.cart, tone:'earth', value:fmtMoney(sumMoney((state.expenses||[]).filter(function(x){ return x.supplierId; }), r.startISO, r.endISO)), foot:'<span>from named suppliers</span>'}) : '')+
+        (showMoney ? kpiHTML({label:'You owe suppliers', icon:NAV_ICONS.money, tone: pay.length?'gold':'', value:fmtMoney(sumBalance(pay)), foot:'<span>'+pay.length+' unpaid purchase'+(pay.length===1?'':'s')+'</span>'}) : '')+
+        (showMoney ? kpiHTML({label:'Overdue', icon:NAV_ICONS.alert, tone: overdue.length?'bad':'', value:fmtMoney(sumBalance(overdue)), foot:'<span>'+overdue.length+' past the due date</span>'}) : '')+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.sales+'Supplier directory</h3>'+(readOnly?'':'<button class="btn sm primary" data-action="open-add-supplier">'+NAV_ICONS.plus+'Add supplier</button>')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:14px"><input class="field" type="search" placeholder="Search name, what they supply…" value="'+esc(f.q||'')+'" data-change="supplier-filter:q" aria-label="Search suppliers">'+
+          '<select class="field" data-change="supplier-filter:sort" aria-label="Sort"><option value="name">Sort: name</option>'+(showMoney?'<option value="owed" '+(f.sort==='owed'?'selected':'')+'>Sort: most owed</option><option value="total" '+(f.sort==='total'?'selected':'')+'>Sort: most bought</option>':'')+'</select></div>'+
+        '<div class="table-wrap">'+(list.length ? '<table><thead><tr><th>Supplier</th><th>Supplies</th><th>Phone</th>'+(showMoney?'<th class="num">Bought</th><th class="num">You owe</th>':'')+'<th>Last purchase</th></tr></thead><tbody>'+rows+'</tbody></table>'
+          : '<div class="empty">'+ICONS.empty+'<div>'+(suppliersList().length ? 'No suppliers match.' : 'No suppliers yet. Add the agrovets, feed millers and vets you buy from, then pick them when you record an expense.')+'</div></div>')+'</div>'+
+        pagerHtml('suppliers', page.pageCount, page.page)+'</div>';
+  }
+  function supplierProfileHTML(id){
+    var s = supplierById(id), st = supplierStats(id), showMoney = canSeeFinance();
+    var rows = st.purchases.slice().sort(function(a,b){ return a.date<b.date?1:-1; }).map(function(x){
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td>'+esc(x.category)+(x.note?'<div class="hint">'+esc(x.note)+'</div>':'')+'</td>'+
+        (showMoney ? '<td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML('expense', x)+'</td>' : '')+
+        '<td><div class="row-actions">'+(showMoney && moneyBalance(x)>0 && !readOnly ? '<button class="btn sm" data-action="open-money-payment:expense:'+x.id+'">Pay</button>' : '')+'</div></td></tr>';
+    }).join('');
+    var facts = [['Supplies', esc(s.supplies||'—')], ['Phone', esc(s.phone||'—')], ['Email', esc(s.email||'—')], ['Location', esc(s.location||'—')]];
+    if(s.note) facts.push(['Note', esc(s.note)]);
+    if(showMoney){ facts.push(['Bought in total', fmtMoney(st.total)]); facts.push(['You owe', st.owed>0 ? '<strong style="color:var(--warn)">'+fmtMoney(st.owed)+'</strong>' : 'Nothing']); }
+    return '<div class="card"><div style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:center"><div><h2 style="margin:0; font-size:22px">'+esc(s.name)+'</h2>'+
+        '<button type="button" class="linklike" style="margin-top:6px" data-action="close-supplier">← All suppliers</button></div>'+
+        '<div class="toolbar">'+(readOnly?'':(showMoney?'<button class="btn sm primary" data-action="open-supplier-purchase:'+s.id+'">'+NAV_ICONS.plus+'Record purchase</button>':'')+'<button class="btn sm" data-action="edit-supplier:'+s.id+'">'+ICONS.edit+'Edit</button><button class="btn sm" data-action="delete-supplier:'+s.id+'">'+ICONS.trash+'Delete</button>')+'</div></div>'+
+        '<div class="cattle-facts">'+facts.map(function(f){ return '<div><span>'+f[0]+'</span>'+f[1]+'</div>'; }).join('')+'</div></div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.cart+'Purchases</h3><span class="hint">'+st.count+' recorded</span></div>'+
+        '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>Date</th><th>What</th>'+(showMoney?'<th class="num">Amount</th><th>Payment</th>':'')+'<th></th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No purchases from this supplier yet.</div></div>')+'</div></div>';
+  }
+  function supplierFormHtml(id){
+    var s = id ? supplierById(id) : null;
+    var inp = function(name, label, ph, max){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="text" name="'+name+'" maxlength="'+(max||80)+'" value="'+(s?esc(s[name]||''):'')+'" placeholder="'+esc(ph||'')+'"></div>'; };
+    return '<div class="modal-head"><h3>'+(s?'Edit supplier':'Add supplier')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="supplier"><input type="hidden" name="id" value="'+(s?s.id:'')+'">'+
+        '<div class="field-row"><label>Name</label><input class="field" type="text" name="name" maxlength="80" required autofocus value="'+(s?esc(s.name):'')+'"></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('supplies','What they supply','e.g. Layer mash, vaccines')+inp('phone','Phone','07xx xxx xxx',20)+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('email','Email','',120)+inp('location','Location','e.g. Eldoret town')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('note','Note','Optional — account number, terms…',200)+'</div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(s?'Save changes':'Add supplier')+'</button></div>'+
+      '</form>';
+  }
+
+  // ---- Dashboard card: who owes what ----
+  function dashBalancesCardHTML(){
+    if(!canSeeFinance()) return '';
+    var rec = receivables(), pay = payables();
+    if(!rec.length && !pay.length && !suppliersList().length) return '';
+    function top(list, kind){
+      var by = {};
+      list.forEach(function(x){ var n = partyName(kind, x) || (kind==='income'?'No customer named':'No supplier named'); by[n] = (by[n]||0) + moneyBalance(x); });
+      return Object.keys(by).sort(function(a,b){ return by[b]-by[a]; }).slice(0,3).map(function(n){ return '<div class="kv-row"><span>'+esc(n)+'</span><strong class="num">'+fmtMoney(by[n])+'</strong></div>'; }).join('');
+    }
+    var recOver = rec.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); }), payOver = pay.filter(function(x){ return x.dueDate && x.dueDate<todayISO(); });
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.money+'Outstanding payments</h3><button class="link-more" data-action="nav:income">Details '+NAV_ICONS.arrowRight+'</button></div>'+
+      '<div class="mini-stats" style="grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:12px">'+
+        '<div class="mini-stat good"><span>Owed to you</span><strong>'+fmtMoney(sumBalance(rec))+'</strong></div>'+
+        '<div class="mini-stat '+(pay.length?'bad':'')+'"><span>You owe</span><strong>'+fmtMoney(sumBalance(pay))+'</strong></div>'+
+      '</div>'+
+      (rec.length ? '<div class="hint" style="font-weight:700">Customers'+(recOver.length?' · <span style="color:var(--bad)">'+recOver.length+' overdue</span>':'')+'</div>'+top(rec,'income') : '')+
+      (pay.length ? '<div class="hint" style="font-weight:700; margin-top:10px">Suppliers'+(payOver.length?' · <span style="color:var(--bad)">'+payOver.length+' overdue</span>':'')+'</div>'+top(pay,'expense') : '')+
+      (!rec.length && !pay.length ? '<p class="hint" style="margin:0">Nothing outstanding. Mark a sale or purchase “on credit” to track it here.</p>' : '')+
+    '</div>';
+  }
+  // Outstanding list shown above the Income / Expenses tables.
+  function outstandingCardHTML(kind){
+    if(!canSeeFinance()) return '';
+    var list = (kind==='income' ? receivables() : payables()).slice().sort(function(a,b){ return (a.dueDate||'9999')<(b.dueDate||'9999')?-1:1; });
+    if(!list.length) return '';
+    var rows = list.map(function(x){
+      return '<tr><td>'+fmtDate(parseISO(x.date))+'</td><td>'+esc(partyName(kind, x)||'—')+'</td><td>'+esc(x.category)+'</td><td class="num">'+fmtMoney(x.amount)+'</td><td>'+moneyStatusCellHTML(kind, x)+'</td>'+
+        '<td><div class="row-actions">'+(readOnly?'':'<button class="btn sm" data-action="open-money-payment:'+kind+':'+x.id+'">'+(kind==='income'?'Received':'Pay')+'</button>')+
+        (kind==='income' ? '<button class="icon-btn" data-action="open-invoice:'+x.id+'" title="Invoice">'+ICONS.receipt+'</button>' : '')+'</div></td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>'+(kind==='income'?'Owed to you':'You owe')+'</h3><span class="status warn">'+fmtMoney(sumBalance(list))+'</span></div>'+
+      '<div class="table-wrap"><table><thead><tr><th>Date</th><th>'+(kind==='income'?'Customer':'Supplier')+'</th><th>Category</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  }
+
+
+  /* ============================= EMPLOYEES (attendance, leave, duties, reviews) ============================= */
+  // Personal staff records live in their own collections, never in the
+  // shared farm record (see firestore.rules → "Employee features"):
+  //   staffProfiles/{uid}   department, start date, contract, leave allowance
+  //   attendance/{date_uid} one mark per person per day
+  //   leaveRequests/{id}    requested by the employee, decided by a manager
+  //   duties/{id}           work assigned to a person, marked done by them
+  //   performanceReviews/{id} written by a manager, optionally shared
+  // Managers = administrator & co-administrator; team leads = managers and
+  // supervisors. Everyone else sees only their own records.
+  var hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] };
+  var hrSyncKey = null, hrUnsubs = [];
+  var LEAVE_TYPES = [['annual','Annual leave'],['sick','Sick leave'],['compassionate','Compassionate leave'],['maternity','Maternity leave'],['paternity','Paternity leave'],['unpaid','Unpaid leave'],['other','Other']];
+  var ATT_STATUSES = [['present','Present','good'],['late','Late','warn'],['half','Half day','warn'],['absent','Absent','bad'],['leave','On leave','info'],['off','Day off','info']];
+  var REVIEW_AREAS = [['reliability','Reliability & attendance'],['quality','Quality of work'],['animalCare','Animal care'],['teamwork','Teamwork'],['initiative','Initiative']];
+  var DEFAULT_LEAVE_DAYS = 21;
+  function isHrManagerUI(){ return isAdminLevel(); }
+  function isTeamLeadUI(){ return isAdminLevel() || isSupervisorUser(); }
+  function leaveTypeLabel(t){ var x = LEAVE_TYPES.find(function(l){ return l[0]===t; }); return x ? x[1] : 'Leave'; }
+  function attStatus(k){ return ATT_STATUSES.find(function(a){ return a[0]===k; }) || null; }
+  function staffList(){ return (teamUsers||[]).filter(function(u){ return !u.disabled; }).sort(function(a,b){ return staffName(a).localeCompare(staffName(b)); }); }
+  function staffName(u){ return (u && (u.name || u.email)) || 'Team member'; }
+  function staffByUid(uid){ return (teamUsers||[]).find(function(u){ return u.uid===uid; }) || (currentUser && currentUser.uid===uid ? currentUser : null); }
+  function staffNameByUid(uid){ return staffName(staffByUid(uid)); }
+  function staffProfile(uid){ return hr.profiles[uid] || {}; }
+  function staffDept(uid){ return staffProfile(uid).department || ''; }
+  function leaveDaysBetween(a, b){
+    if(!a || !b || b < a) return 0;
+    var n = 0, d = parseISO(a), end = parseISO(b);
+    while(d <= end){ if(d.getDay()!==0) n++; d = addDays(d, 1); }   // Sundays are rest days
+    return n;
+  }
+  function leaveCovering(uid, iso){ return hr.leave.find(function(l){ return l.uid===uid && l.status==='approved' && l.start<=iso && l.end>=iso; }) || null; }
+  function leaveTakenThisYear(uid, type){
+    var y = todayISO().slice(0,4);
+    return hr.leave.filter(function(l){ return l.uid===uid && l.status==='approved' && (!type || l.type===type) && l.start.slice(0,4)===y; }).reduce(function(a,l){ return a+(l.days||0); }, 0);
+  }
+  function leaveAllowance(uid){ var p = staffProfile(uid); return p.leaveDays!=null && p.leaveDays!=='' ? Number(p.leaveDays) : DEFAULT_LEAVE_DAYS; }
+
+  function stopHrSync(){ hrUnsubs.forEach(function(u){ try{ u(); }catch(e){} }); hrUnsubs = []; hrSyncKey = null; hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] }; }
+  function startHrSync(){
+    if(!db || !currentUser || !currentUser.role) return;
+    var key = currentUser.uid+'|'+(isHrManagerUI()?'mgr':(isTeamLeadUI()?'lead':'self'));
+    if(hrSyncKey===key) return;
+    stopHrSync(); hrSyncKey = key;
+    var uid = currentUser.uid;
+    function listen(q, apply){ hrUnsubs.push(q.onSnapshot(function(snap){ apply(snap); render(); }, function(){ /* keep last known */ })); }
+    function rows(snap){ var out = []; snap.forEach(function(d){ out.push(Object.assign({id:d.id}, d.data())); }); return out; }
+    if(isHrManagerUI()) listen(db.collection('staffProfiles'), function(snap){ hr.profiles = {}; snap.forEach(function(d){ hr.profiles[d.id] = d.data(); }); });
+    else hrUnsubs.push(db.collection('staffProfiles').doc(uid).onSnapshot(function(d){ hr.profiles = {}; if(d.exists) hr.profiles[uid] = d.data(); render(); }, function(){}));
+    var since = toISO(startOfMonth(addDays(startOfMonth(new Date()), -1)));
+    listen(isTeamLeadUI() ? db.collection('attendance').where('date','>=',since) : db.collection('attendance').where('uid','==',uid), function(snap){ hr.attendance = rows(snap); });
+    listen(isHrManagerUI() ? db.collection('leaveRequests') : db.collection('leaveRequests').where('uid','==',uid), function(snap){ hr.leave = rows(snap); });
+    listen(isTeamLeadUI() ? db.collection('duties') : db.collection('duties').where('assigneeUid','==',uid), function(snap){ hr.duties = rows(snap); });
+    listen(isHrManagerUI() ? db.collection('performanceReviews') : db.collection('performanceReviews').where('uid','==',uid).where('shared','==',true), function(snap){ hr.reviews = rows(snap); });
+  }
+  function hrWrite(promise, okMsg){
+    return promise.then(function(){ if(okMsg) toast(okMsg); }).catch(function(err){
+      toast(err && err.code==='permission-denied' ? 'Not saved — your account can\'t change that record.' : 'Not saved — check your connection and try again.');
+    });
+  }
+  function staffOptionsHTML(cur, includeEmpty){
+    return (includeEmpty ? '<option value="">Choose a person…</option>' : '')+staffList().map(function(u){ return '<option value="'+esc(u.uid)+'" '+(cur===u.uid?'selected':'')+'>'+esc(staffName(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</option>'; }).join('');
+  }
+
+  // ---- HR details (manager) ----
+  function staffHrFormHtml(uid){
+    var u = staffByUid(uid), p = staffProfile(uid);
+    var depts = {}; Object.keys(hr.profiles).forEach(function(k){ if(hr.profiles[k].department) depts[hr.profiles[k].department] = 1; });
+    ['Poultry','Dairy','Livestock','Crops','Office & finance','Maintenance','Security'].forEach(function(d){ depts[d] = 1; });
+    var inp = function(name, label, type, ph){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(p[name]==null?'':p[name])+'" placeholder="'+esc(ph||'')+'" maxlength="80"></div>'; };
+    return '<div class="modal-head"><h3>HR details — '+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">'+esc(roleLabel(u||{}))+' · Only you and the co-administrator can see this; '+esc(staffName(u))+' sees their own.</p>'+
+      '<form data-form="staff-hr"><input type="hidden" name="uid" value="'+esc(uid)+'">'+
+        '<div class="field-grid"><div class="field-row"><label>Department</label><input class="field" name="department" list="dept-list" value="'+esc(p.department||'')+'" maxlength="40"><datalist id="dept-list">'+Object.keys(depts).sort().map(function(d){ return '<option value="'+esc(d)+'">'; }).join('')+'</datalist></div>'+
+          inp('startDate','Start date','date')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Contract</label><select class="field" name="contract">'+[['permanent','Permanent'],['contract','Fixed-term contract'],['casual','Casual / daily'],['intern','Intern / attachment']].map(function(o){ return '<option value="'+o[0]+'" '+(p.contract===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+          '<div class="field-row"><label>Annual leave (days a year)</label><input class="field" type="number" min="0" max="60" name="leaveDays" value="'+esc(p.leaveDays==null?DEFAULT_LEAVE_DAYS:p.leaveDays)+'"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyName','Emergency contact')+inp('emergencyPhone','Emergency phone','tel')+'</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Notes</label><input class="field" name="notes" maxlength="300" value="'+esc(p.notes||'')+'"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+
+  // ---- Attendance ----
+  function attFor(uid, iso){ return hr.attendance.find(function(a){ return a.uid===uid && a.date===iso; }) || null; }
+  function attendancePanel(){
+    startHrSync();
+    var today = todayISO();
+    if(!isTeamLeadUI()){
+      var mine = attFor(currentUser.uid, today);
+      var month = getRange('month');
+      var list = hr.attendance.filter(function(a){ return a.uid===currentUser.uid && a.date>=month.startISO && a.date<=month.endISO; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      var counts = {}; list.forEach(function(a){ counts[a.status] = (counts[a.status]||0)+1; });
+      return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Today</h3><span class="hint">'+fmtDate(new Date(),{weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
+          (mine ? '<p style="margin:0">'+attStatusPill(mine)+(mine.checkIn?' <span class="hint">at '+esc(mine.checkIn)+'</span>':'')+(mine.markedBy!==currentUser.uid?' <span class="hint">· confirmed by '+esc(staffNameByUid(mine.markedBy))+'</span>':'')+'</p>'
+            : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0">'+attStatusPill({status:'leave'})+' — enjoy your leave.</p>' : '<button class="btn primary" data-action="att-checkin">'+ICONS.check+'Check in now</button>'))+'</div>'+
+        '<div class="card"><div class="card-title"><h3>This month</h3><span class="hint">'+esc(month.label)+'</span></div>'+
+          '<div class="mini-stats" style="margin-bottom:12px">'+ATT_STATUSES.slice(0,4).map(function(s){ return '<div class="mini-stat"><span>'+s[1]+'</span><strong>'+(counts[s[0]]||0)+'</strong></div>'; }).join('')+'</div>'+
+          (list.length ? '<div class="task-list">'+list.map(function(a){ return '<div class="task"><div class="task-body"><div class="task-title">'+fmtDate(parseISO(a.date),{weekday:'short',day:'numeric',month:'short'})+'</div><div class="task-sub">'+(a.checkIn?'In '+esc(a.checkIn):'')+(a.note?' · '+esc(a.note):'')+'</div></div>'+attStatusPill(a)+'</div>'; }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No attendance recorded this month yet.</div></div>')+
+        '</div>';
+    }
+    var date = ui.attDate || today;
+    var people = staffList();
+    var counts = {present:0, late:0, half:0, absent:0, leave:0, off:0, none:0};
+    var rows = people.map(function(u){
+      var a = attFor(u.uid, date), lv = leaveCovering(u.uid, date);
+      var st = a ? a.status : (lv ? 'leave' : null);
+      counts[st || 'none']++;
+      var btns = ATT_STATUSES.map(function(s){ return '<button type="button" class="chip'+(st===s[0]?' active':'')+'" data-action="att-mark:'+u.uid+':'+s[0]+'" '+(readOnly?'disabled':'')+'>'+s[1]+'</button>'; }).join('');
+      return '<tr><td><button type="button" class="linklike" data-action="'+(isHrManagerUI()?'open-staff-hr:'+u.uid:'nav:attendance')+'">'+esc(staffName(u))+'</button><div class="hint">'+esc(roleLabel(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</div></td>'+
+        '<td>'+(a && a.checkIn ? esc(a.checkIn)+(a.markedBy===u.uid?' <span class="hint">(self)</span>':'') : (lv && !a ? '<span class="hint">'+esc(leaveTypeLabel(lv.type))+'</span>' : '—'))+'</td>'+
+        '<td><div class="chip-row" style="gap:6px">'+btns+'</div></td></tr>';
+    }).join('');
+    // Month summary
+    var mr = getRange('month', parseISO(date));
+    var summary = people.map(function(u){
+      var c = {}; hr.attendance.forEach(function(a){ if(a.uid===u.uid && a.date>=mr.startISO && a.date<=mr.endISO) c[a.status] = (c[a.status]||0)+1; });
+      var worked = (c.present||0)+(c.late||0)+(c.half||0)*0.5, expected = worked + (c.absent||0);
+      return '<tr><td>'+esc(staffName(u))+'</td>'+ATT_STATUSES.map(function(s){ return '<td class="num">'+(c[s[0]]||0)+'</td>'; }).join('')+'<td class="num">'+(expected ? Math.round(100*worked/expected)+'%' : '—')+'</td></tr>';
+    }).join('');
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:'Present', icon:NAV_ICONS.team, value:(counts.present+counts.late+counts.half)+'/'+people.length, foot:'<span>'+counts.late+' late · '+counts.half+' half day</span>'})+
+        kpiHTML({label:'Absent', icon:NAV_ICONS.alert, tone: counts.absent?'bad':'', value:String(counts.absent), foot:'<span>without leave</span>'})+
+        kpiHTML({label:'On leave / off', icon:NAV_ICONS.calendar, tone:'info', value:String(counts.leave+counts.off), foot:'<span>approved leave counts automatically</span>'})+
+        kpiHTML({label:'Not marked yet', icon:NAV_ICONS.inventory, tone: counts.none?'gold':'', value:String(counts.none), foot:'<span>'+(date===today?'today':fmtDate(parseISO(date)))+'</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Daily register</h3>'+
+        '<div class="toolbar"><input class="field" type="date" value="'+esc(date)+'" max="'+today+'" data-change="att-date" aria-label="Date"></div></div>'+
+        (people.length ? '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Checked in</th><th>Mark</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+          : '<div class="empty">'+ICONS.empty+'<div>No team members yet. Add them in Team → Manage team.</div></div>')+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Month summary</h3><span class="hint">'+esc(mr.label)+'</span></div>'+
+        '<div class="table-wrap"><table><thead><tr><th>Person</th>'+ATT_STATUSES.map(function(s){ return '<th class="num">'+s[1]+'</th>'; }).join('')+'<th class="num">Attendance</th></tr></thead><tbody>'+summary+'</tbody></table></div>'+
+        '<p class="hint" style="margin:10px 0 0">Attendance = days worked ÷ (days worked + days absent). Leave and days off don\'t count against it.</p></div>';
+  }
+  function attStatusPill(a){ var s = attStatus(a.status); return s ? '<span class="status '+s[2]+'">'+s[1]+'</span>' : '—'; }
+  function markAttendance(uid, status, opts){
+    if(!db) return;
+    opts = opts || {};
+    var date = opts.date || ui.attDate || todayISO();
+    var cur = attFor(uid, date);
+    var now = new Date();
+    var rec = Object.assign({}, cur||{}, {
+      uid:uid, date:date, status:status, markedBy:currentUser.uid, markedAtMs:Date.now(),
+      checkIn: (cur && cur.checkIn) || ((status==='present'||status==='late'||status==='half') && date===todayISO() ? pad2(now.getHours())+':'+pad2(now.getMinutes()) : '')
+    });
+    delete rec.id;
+    if(opts.note!==undefined) rec.note = opts.note;
+    // Show it straight away; the listener confirms it.
+    hr.attendance = hr.attendance.filter(function(a){ return !(a.uid===uid && a.date===date); }).concat([Object.assign({id:date+'_'+uid}, rec)]);
+    render();
+    hrWrite(db.collection('attendance').doc(date+'_'+uid).set(rec), opts.toast);
+  }
+
+  // ---- Leave ----
+  function leavePanel(){
+    startHrSync();
+    var me = currentUser.uid, today = todayISO();
+    var mine = hr.leave.filter(function(l){ return l.uid===me; }).sort(function(a,b){ return a.start<b.start?1:-1; });
+    var allowance = leaveAllowance(me), taken = leaveTakenThisYear(me, 'annual');
+    var pendingMine = mine.filter(function(l){ return l.status==='pending'; }).reduce(function(a,l){ return a+(l.days||0); }, 0);
+    function leaveRow(l, manage){
+      var st = {pending:['warn','Waiting'], approved:['good','Approved'], rejected:['bad','Not approved'], cancelled:['info','Cancelled']}[l.status] || ['info', l.status];
+      var acts = '';
+      if(manage && l.status==='pending' && !readOnly) acts = '<button class="btn sm primary" data-action="leave-decide:'+l.id+':approved">Approve</button><button class="btn sm" data-action="leave-decide:'+l.id+':rejected">Decline</button>';
+      else if(!manage && l.status==='pending' && !readOnly) acts = '<button class="btn sm" data-action="leave-cancel:'+l.id+'">Cancel</button>';
+      return '<div class="task"><div class="task-date"><b>'+parseISO(l.start).getDate()+'</b><span>'+fmtDate(parseISO(l.start),{month:'short'})+'</span></div>'+
+        '<div class="task-body"><div class="task-title">'+(manage?esc(staffNameByUid(l.uid))+' · ':'')+esc(leaveTypeLabel(l.type))+' · '+(l.days||0)+' day'+(l.days===1?'':'s')+'</div>'+
+        '<div class="task-sub">'+fmtDate(parseISO(l.start))+(l.end!==l.start?' – '+fmtDate(parseISO(l.end)):'')+(l.reason?' · '+esc(l.reason):'')+(l.decisionNote?' · “'+esc(l.decisionNote)+'”':'')+'</div></div>'+
+        '<span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions">'+acts+'</div></div>';
+    }
+    var html = '<div class="kpi-grid">'+
+        kpiHTML({label:'Annual leave left', icon:NAV_ICONS.calendar, tone:'gold', value:String(Math.max(0, allowance - taken)), unit:'days', foot:'<span>'+taken+' of '+allowance+' used this year'+(pendingMine?' · '+pendingMine+' waiting':'')+'</span>'})+
+        kpiHTML({label:'Sick leave this year', icon:NAV_ICONS.health, tone:'info', value:String(leaveTakenThisYear(me,'sick')), unit:'days', foot:'<span>approved</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'My leave</h3>'+(readOnly?'':'<button class="btn sm primary" data-action="open-leave-request">'+NAV_ICONS.plus+'Request leave</button>')+'</div>'+
+        (mine.length ? '<div class="task-list">'+mine.map(function(l){ return leaveRow(l, false); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No leave requested yet.</div></div>')+'</div>';
+    if(isHrManagerUI()){
+      var pending = hr.leave.filter(function(l){ return l.status==='pending' && l.uid!==me; }).sort(function(a,b){ return a.start<b.start?-1:1; });
+      var upcoming = hr.leave.filter(function(l){ return l.status==='approved' && l.end>=today; }).sort(function(a,b){ return a.start<b.start?-1:1; });
+      var outToday = upcoming.filter(function(l){ return l.start<=today; });
+      html = '<div class="kpi-grid">'+
+          kpiHTML({label:'Waiting for you', icon:NAV_ICONS.alert, tone: pending.length?'gold':'', value:String(pending.length), foot:'<span>leave requests</span>'})+
+          kpiHTML({label:'On leave today', icon:NAV_ICONS.calendar, tone:'info', value:String(outToday.length), foot:'<span>'+esc(outToday.map(function(l){ return staffNameByUid(l.uid); }).join(', ')||'nobody')+'</span>'})+
+        '</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.alert+'Requests to decide</h3>'+(readOnly?'':'<button class="btn sm" data-action="open-leave-record">'+NAV_ICONS.plus+'Record leave for someone</button>')+'</div>'+
+          (pending.length ? '<div class="task-list">'+pending.map(function(l){ return leaveRow(l, true); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No leave requests waiting.</div></div>')+'</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Approved and upcoming</h3></div>'+
+          (upcoming.length ? '<div class="task-list">'+upcoming.map(function(l){ return leaveRow(l, true); }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>Nobody has approved leave coming up.</div></div>')+'</div>'+
+        '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.team+'Leave balances</h3><span class="hint">'+todayISO().slice(0,4)+'</span></div><div class="table-wrap"><table><thead><tr><th>Person</th><th class="num">Allowance</th><th class="num">Annual used</th><th class="num">Left</th><th class="num">Sick</th></tr></thead><tbody>'+
+          staffList().map(function(u){ var al = leaveAllowance(u.uid), used = leaveTakenThisYear(u.uid,'annual'); return '<tr><td>'+esc(staffName(u))+'</td><td class="num">'+al+'</td><td class="num">'+used+'</td><td class="num">'+Math.max(0,al-used)+'</td><td class="num">'+leaveTakenThisYear(u.uid,'sick')+'</td></tr>'; }).join('')+
+        '</tbody></table></div></div>'+ html;
+    }
+    return html;
+  }
+  function leaveFormHtml(forOther){
+    return '<div class="modal-head"><h3>'+(forOther?'Record leave':'Request leave')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="leave-request"><input type="hidden" name="forOther" value="'+(forOther?'1':'')+'">'+
+        (forOther ? '<div class="field-row"><label>Person</label><select class="field" name="uid" required>'+staffOptionsHTML('', true)+'</select></div>' : '')+
+        '<div class="field-grid" style="margin-top:'+(forOther?'12':'0')+'px"><div class="field-row"><label>Type</label><select class="field" name="type">'+LEAVE_TYPES.map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('')+'</select></div>'+
+          '<div class="field-row"><label>From</label><input class="field" type="date" name="start" required value="'+todayISO()+'"></div>'+
+          '<div class="field-row"><label>To (last day)</label><input class="field" type="date" name="end" required value="'+todayISO()+'"></div></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Reason (optional)</label><input class="field" name="reason" maxlength="300"></div>'+
+        '<p class="hint" style="margin:8px 0 0">Days are counted Monday to Saturday; Sundays are not deducted.'+(forOther?' Leave you record here is approved straight away.':' The administrator is notified.')+'</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(forOther?'Save':'Send request')+'</button></div>'+
+      '</form>';
+  }
+  function leaveDecisionFormHtml(id, decision){
+    var l = hr.leave.find(function(x){ return x.id===id; }); if(!l) return '';
+    var al = leaveAllowance(l.uid), used = leaveTakenThisYear(l.uid, 'annual');
+    return '<div class="modal-head"><h3>'+(decision==='approved'?'Approve':'Decline')+' leave</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p style="margin:0 0 10px">'+esc(staffNameByUid(l.uid))+' · '+esc(leaveTypeLabel(l.type))+' · '+l.days+' day'+(l.days===1?'':'s')+', '+fmtDate(parseISO(l.start))+(l.end!==l.start?' – '+fmtDate(parseISO(l.end)):'')+'</p>'+
+      (l.type==='annual' ? '<p class="hint" style="margin:0 0 10px">'+used+' of '+al+' annual days used this year'+(used + l.days > al ? ' — <strong style="color:var(--bad)">this would go over the allowance</strong>' : '')+'.</p>' : '')+
+      '<form data-form="leave-decision"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="decision" value="'+esc(decision)+'">'+
+        '<div class="field-row"><label>Note to '+esc(staffNameByUid(l.uid))+' (optional)</label><input class="field" name="decisionNote" maxlength="200"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn '+(decision==='approved'?'primary':'danger')+'" type="submit">'+(decision==='approved'?'Approve':'Decline')+'</button></div>'+
+      '</form>';
+  }
+
+  // ---- Duties ----
+  function dutiesPanel(){
+    startHrSync();
+    var today = todayISO(), lead = isTeamLeadUI();
+    var f = ui.dutyFilter || {};
+    var list = hr.duties.filter(function(d){
+      if(!lead && d.assigneeUid!==currentUser.uid) return false;
+      var st = f.status || 'open';
+      if(st!=='all' && d.status!==st) return false;
+      if(f.who && d.assigneeUid!==f.who) return false;
+      return true;
+    }).sort(function(a,b){ return (a.dueDate||'9999') < (b.dueDate||'9999') ? -1 : 1; });
+    var open = hr.duties.filter(function(d){ return d.status==='open' && (lead || d.assigneeUid===currentUser.uid); });
+    var overdue = open.filter(function(d){ return d.dueDate && d.dueDate<today; });
+    var dueToday = open.filter(function(d){ return d.dueDate===today; });
+    var rows = list.map(function(d){
+      var st = d.status==='done' ? ['good','Done'] : (d.dueDate && d.dueDate<today ? ['bad','Overdue'] : (d.dueDate===today ? ['warn','Due today'] : ['info','Open']));
+      var due = d.dueDate ? parseISO(d.dueDate) : null;
+      return '<div class="task">'+(due ? '<div class="task-date"><b>'+due.getDate()+'</b><span>'+fmtDate(due,{month:'short'})+'</span></div>' : '<div class="task-date"><b>—</b><span>any</span></div>')+
+        '<div class="task-body"><div class="task-title">'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</div><div class="task-sub">'+(lead?esc(staffNameByUid(d.assigneeUid))+' · ':'')+esc(d.details||'')+(d.status==='done' && d.doneNote?' · Done: '+esc(d.doneNote):'')+'</div></div>'+
+        '<span class="status '+st[0]+'">'+st[1]+'</span><div class="row-actions">'+
+          (d.status==='open' && !readOnly && (lead || d.assigneeUid===currentUser.uid) ? '<button class="btn sm primary" data-action="open-duty-done:'+d.id+'">'+ICONS.check+'Done</button>' : '')+
+          (d.status==='done' && lead && !readOnly ? '<button class="btn sm" data-action="duty-reopen:'+d.id+'">Reopen</button>' : '')+
+          (lead && !readOnly ? '<button class="icon-btn" data-action="edit-duty:'+d.id+'" title="Edit">'+ICONS.edit+'</button><button class="icon-btn" data-action="delete-duty:'+d.id+'" title="Delete">'+ICONS.trash+'</button>' : '')+
+        '</div></div>';
+    }).join('');
+    var opt = function(v,l,cur){ return '<option value="'+v+'" '+(cur===v?'selected':'')+'>'+l+'</option>'; };
+    return '<div class="kpi-grid">'+
+        kpiHTML({label:lead?'Open duties':'My open duties', icon:NAV_ICONS.inventory, value:String(open.length), foot:'<span>'+dueToday.length+' due today</span>'})+
+        kpiHTML({label:'Overdue', icon:NAV_ICONS.alert, tone: overdue.length?'bad':'', value:String(overdue.length), foot:'<span>past their due date</span>'})+
+        kpiHTML({label:'Done this week', icon:NAV_ICONS.reports, tone:'gold', value:String(hr.duties.filter(function(d){ var w = getRange('week'); return d.status==='done' && d.doneAtMs && toISO(new Date(d.doneAtMs))>=w.startISO && (lead || d.assigneeUid===currentUser.uid); }).length), foot:'<span>completed</span>'})+
+      '</div>'+
+      '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.inventory+(lead?'Duties':'My duties')+'</h3>'+(lead && !readOnly?'<button class="btn sm primary" data-action="open-add-duty">'+NAV_ICONS.plus+'Assign a duty</button>':'')+'</div>'+
+        '<div class="toolbar" style="margin-bottom:12px"><select class="field" data-change="duty-filter:status" aria-label="Status">'+opt('open','Open',f.status||'open')+opt('done','Done',f.status||'open')+opt('all','All',f.status||'open')+'</select>'+
+          (lead ? '<select class="field" data-change="duty-filter:who" aria-label="Person"><option value="">Everyone</option>'+staffOptionsHTML(f.who||'', false)+'</select>' : '')+'</div>'+
+        (rows ? '<div class="task-list">'+rows+'</div>' : '<div class="empty">'+ICONS.empty+'<div>'+(lead?'No duties here. Assign daily or one-off work to anyone on the team.':'Nothing assigned to you right now.')+'</div></div>')+
+      '</div>';
+  }
+  function dutyFormHtml(id){
+    var d = id ? hr.duties.find(function(x){ return x.id===id; }) : null;
+    return '<div class="modal-head"><h3>'+(d?'Edit duty':'Assign a duty')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="duty"><input type="hidden" name="id" value="'+(d?esc(d.id):'')+'">'+
+        '<div class="field-row"><label>Duty</label><input class="field" name="title" maxlength="120" required autofocus value="'+(d?esc(d.title):'')+'" placeholder="e.g. Clean and disinfect brooder house"></div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Assign to</label><select class="field" name="assigneeUid" required>'+staffOptionsHTML(d?d.assigneeUid:'', true)+'</select></div>'+
+          '<div class="field-row"><label>Due</label><input class="field" type="date" name="dueDate" value="'+(d&&d.dueDate?esc(d.dueDate):todayISO())+'"></div>'+
+          '<div class="field-row"><label>Priority</label><select class="field" name="priority"><option value="normal">Normal</option><option value="high" '+(d&&d.priority==='high'?'selected':'')+'>High</option></select></div></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Details (optional)</label><input class="field" name="details" maxlength="500" value="'+(d?esc(d.details||''):'')+'"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">'+(d?'Save':'Assign')+'</button></div>'+
+      '</form>';
+  }
+  function dutyDoneFormHtml(id){
+    var d = hr.duties.find(function(x){ return x.id===id; }); if(!d) return '';
+    return '<div class="modal-head"><h3>Done: '+esc(d.title)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="duty-done"><input type="hidden" name="id" value="'+esc(id)+'">'+
+        '<div class="field-row"><label>Note (optional)</label><input class="field" name="doneNote" maxlength="200" placeholder="Anything the supervisor should know"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Mark done</button></div></form>';
+  }
+
+  // ---- Performance reviews ----
+  function reviewAvg(r){ var v = REVIEW_AREAS.map(function(a){ return Number((r.ratings||{})[a[0]])||0; }).filter(Boolean); return v.length ? v.reduce(function(a,b){ return a+b; },0)/v.length : 0; }
+  function starsHTML(n){ n = Math.round(n||0); return '<span aria-label="'+n+' out of 5" style="color:var(--gold); letter-spacing:1px">'+'★★★★★'.slice(0,n)+'<span style="color:var(--border)">'+'★★★★★'.slice(n)+'</span></span>'; }
+  function reviewCardHTML(r, manage){
+    return '<div class="card"><div class="card-title"><h3>'+(manage?esc(staffNameByUid(r.uid))+' · ':'')+esc(r.period||'Review')+'</h3>'+starsHTML(reviewAvg(r))+'</div>'+
+      '<div class="hint" style="margin:-8px 0 10px">'+fmtDate(parseISO(r.date))+' · by '+esc(staffNameByUid(r.reviewerUid))+(manage ? ' · '+(r.shared?(r.acknowledgedAtMs?'<span class="status good">Seen by employee</span>':'<span class="status info">Shared</span>'):'<span class="status warn">Private</span>') : '')+'</div>'+
+      '<div class="cattle-facts" style="margin-top:0">'+REVIEW_AREAS.map(function(a){ return '<div><span>'+a[1]+'</span>'+starsHTML((r.ratings||{})[a[0]])+'</div>'; }).join('')+'</div>'+
+      (r.strengths ? '<p style="margin:12px 0 0"><strong>Going well:</strong> '+esc(r.strengths)+'</p>' : '')+
+      (r.improvements ? '<p style="margin:6px 0 0"><strong>To improve:</strong> '+esc(r.improvements)+'</p>' : '')+
+      (r.goals ? '<p style="margin:6px 0 0"><strong>Goals:</strong> '+esc(r.goals)+'</p>' : '')+
+      (r.employeeComment ? '<p style="margin:6px 0 0"><strong>Employee\'s comment:</strong> '+esc(r.employeeComment)+'</p>' : '')+
+      '<div class="toolbar" style="margin-top:12px">'+
+        (manage && !readOnly ? '<button class="btn sm" data-action="edit-review:'+r.id+'">'+ICONS.edit+'Edit</button><button class="btn sm" data-action="delete-review:'+r.id+'">'+ICONS.trash+'Delete</button>' : '')+
+        (!manage && !r.acknowledgedAtMs && !readOnly ? '<button class="btn sm primary" data-action="open-review-ack:'+r.id+'">'+ICONS.check+'I\'ve read this</button>' : '')+
+      '</div></div>';
+  }
+  function performancePanel(){
+    startHrSync();
+    if(!isHrManagerUI()){
+      var mine = hr.reviews.filter(function(r){ return r.uid===currentUser.uid && r.shared; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      return mine.length ? mine.map(function(r){ return reviewCardHTML(r, false); }).join('') : '<div class="card"><div class="empty">'+ICONS.empty+'<div>No reviews have been shared with you yet.</div></div></div>';
+    }
+    var rows = staffList().map(function(u){
+      var rs = hr.reviews.filter(function(r){ return r.uid===u.uid; }).sort(function(a,b){ return a.date<b.date?1:-1; });
+      var last = rs[0];
+      return '<tr><td>'+esc(staffName(u))+'<div class="hint">'+esc(roleLabel(u))+'</div></td><td>'+(last?fmtDate(parseISO(last.date)):'—')+'</td><td>'+(last?starsHTML(reviewAvg(last)):'—')+'</td><td class="num">'+rs.length+'</td>'+
+        '<td><div class="row-actions">'+(readOnly?'':'<button class="btn sm" data-action="open-add-review:'+u.uid+'">'+NAV_ICONS.plus+'Review</button>')+'</div></td></tr>';
+    }).join('');
+    var recent = hr.reviews.slice().sort(function(a,b){ return a.date<b.date?1:-1; });
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Team performance</h3><span class="hint">Private to you and the co-administrator unless you share a review</span></div>'+
+        '<div class="table-wrap"><table><thead><tr><th>Person</th><th>Last review</th><th>Score</th><th class="num">Reviews</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+
+      (recent.length ? recent.slice(0, 10).map(function(r){ return reviewCardHTML(r, true); }).join('') : '');
+  }
+  function reviewFormHtml(uid, id){
+    var r = id ? hr.reviews.find(function(x){ return x.id===id; }) : null;
+    var who = r ? r.uid : uid;
+    var q = new Date(), quarter = 'Q'+(Math.floor(q.getMonth()/3)+1)+' '+q.getFullYear();
+    return '<div class="modal-head"><h3>Performance review — '+esc(staffNameByUid(who))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="review"><input type="hidden" name="id" value="'+(r?esc(r.id):'')+'"><input type="hidden" name="uid" value="'+esc(who)+'">'+
+        '<div class="field-grid"><div class="field-row"><label>Period</label><input class="field" name="period" maxlength="40" required value="'+esc(r?r.period:quarter)+'"></div>'+
+          '<div class="field-row"><label>Date</label><input class="field" type="date" name="date" max="'+todayISO()+'" required value="'+esc(r?r.date:todayISO())+'"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+REVIEW_AREAS.map(function(a){ var v = r&&r.ratings ? r.ratings[a[0]] : ''; return '<div class="field-row"><label>'+a[1]+'</label><select class="field" name="rate_'+a[0]+'"><option value="">—</option>'+[5,4,3,2,1].map(function(n){ return '<option value="'+n+'" '+(Number(v)===n?'selected':'')+'>'+n+' — '+['','Needs a lot of work','Below expectations','Meets expectations','Good','Excellent'][n]+'</option>'; }).join('')+'</select></div>'; }).join('')+'</div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Going well</label><input class="field" name="strengths" maxlength="500" value="'+esc(r?r.strengths||'':'')+'"></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>To improve</label><input class="field" name="improvements" maxlength="500" value="'+esc(r?r.improvements||'':'')+'"></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Goals for next period</label><input class="field" name="goals" maxlength="500" value="'+esc(r?r.goals||'':'')+'"></div>'+
+        '<label class="check-row" style="margin-top:12px"><input type="checkbox" name="shared" '+(r&&r.shared?'checked':'')+'> Share with '+esc(staffNameByUid(who))+' (they can read it and comment)</label>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save review</button></div>'+
+      '</form>';
+  }
+  function reviewAckFormHtml(id){
+    return '<div class="modal-head"><h3>Your review</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="review-ack"><input type="hidden" name="id" value="'+esc(id)+'">'+
+        '<div class="field-row"><label>Your comment (optional)</label><input class="field" name="employeeComment" maxlength="400"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">I\'ve read this</button></div></form>';
+  }
+
+  // ---- Dashboard card ----
+  function dashTeamCardHTML(){
+    if(!currentUser || !db) return '';
+    startHrSync();
+    var today = todayISO();
+    if(isTeamLeadUI()){
+      var people = staffList(); if(!people.length) return '';
+      var c = {in:0, absent:0, leave:0, none:0};
+      people.forEach(function(u){ var a = attFor(u.uid, today), lv = leaveCovering(u.uid, today); var st = a ? a.status : (lv ? 'leave' : null);
+        if(st==='present'||st==='late'||st==='half') c.in++; else if(st==='absent') c.absent++; else if(st==='leave'||st==='off') c.leave++; else c.none++; });
+      var overdue = hr.duties.filter(function(d){ return d.status==='open' && d.dueDate && d.dueDate<today; }).length;
+      var pending = isHrManagerUI() ? hr.leave.filter(function(l){ return l.status==='pending'; }).length : 0;
+      return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.team+'Team today</h3><button class="link-more" data-action="nav:attendance">Register '+NAV_ICONS.arrowRight+'</button></div>'+
+        '<div class="mini-stats" style="margin-bottom:12px"><div class="mini-stat good"><span>At work</span><strong>'+c.in+'/'+people.length+'</strong></div><div class="mini-stat '+(c.absent?'bad':'')+'"><span>Absent</span><strong>'+c.absent+'</strong></div><div class="mini-stat"><span>Leave / off</span><strong>'+c.leave+'</strong></div></div>'+
+        (c.none ? '<div class="kv-row"><span>Not marked yet</span><strong>'+c.none+'</strong></div>' : '')+
+        '<div class="kv-row"><span>Overdue duties</span><button class="linklike" data-action="nav:duties">'+overdue+'</button></div>'+
+        (isHrManagerUI() ? '<div class="kv-row"><span>Leave requests waiting</span><button class="linklike" data-action="nav:leave">'+pending+'</button></div>' : '')+
+      '</div>';
+    }
+    var mineOpen = hr.duties.filter(function(d){ return d.assigneeUid===currentUser.uid && d.status==='open'; }).sort(function(a,b){ return (a.dueDate||'9999')<(b.dueDate||'9999')?-1:1; });
+    var att = attFor(currentUser.uid, today);
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.inventory+'My day</h3><button class="link-more" data-action="nav:duties">My duties '+NAV_ICONS.arrowRight+'</button></div>'+
+      (att ? '<p style="margin:0 0 10px">'+attStatusPill(att)+(att.checkIn?' <span class="hint">since '+esc(att.checkIn)+'</span>':'')+'</p>' : (leaveCovering(currentUser.uid, today) ? '<p style="margin:0 0 10px">'+attStatusPill({status:'leave'})+'</p>' : (readOnly ? '' : '<button class="btn primary sm" style="margin-bottom:10px" data-action="att-checkin">'+ICONS.check+'Check in</button>')))+
+      (mineOpen.length ? mineOpen.slice(0,4).map(function(d){ return '<div class="kv-row"><span>'+(d.priority==='high'?'🔴 ':'')+esc(d.title)+'</span><span class="hint">'+(d.dueDate?(d.dueDate<today?'<span style="color:var(--bad)">overdue</span>':fmtDate(parseISO(d.dueDate),{day:'numeric',month:'short'})):'')+'</span></div>'; }).join('') : '<p class="hint" style="margin:0">No duties assigned to you.</p>')+
+    '</div>';
+  }
+
+
+  /* ============================= MANAGEMENT REPORTS ============================= */
+  // Summary tables for the period picked at the top of Reports — livestock,
+  // production, health, inventory, sales & balances and staff — each on
+  // screen and downloadable as an Excel sheet. Every figure is worked out
+  // from records already in the app (nothing estimated or sample), and each
+  // report only appears to people allowed to see what is in it.
+  function mgmtReports(r){
+    var out = [], money = canSeeFinance();
+    var plain = function(v){ return Math.round(v*100)/100; };
+    // Livestock
+    var groups = farmAnimalGroups();
+    if(groups.length){
+      out.push({ key:'livestock', title:'Livestock', head:['Animals','On the farm now','Born / hatched','Sold','Died','Other removals','Mortality %'],
+        rows: groups.map(function(g){
+          var m = g.key==='poultry' ? poultryMovements(r.startISO, r.endISO) : speciesMovements(g.key, r.startISO, r.endISO);
+          var mort = (g.count + m.died) ? plain(100*m.died/(g.count+m.died)) : 0;
+          return [g.label, g.count, m.born, m.sold, m.died, m.other, mort];
+        }), note:'Mortality = deaths in the period ÷ (animals now + deaths).' });
+    }
+    // Production
+    var prod = [];
+    var days = Math.max(1, daysBetween(parseISO(r.startISO), parseISO(r.endISO < todayISO() ? r.endISO : todayISO()))+1);
+    if(sectionEnabledByFarmSetup('eggs') || state.eggs.length){
+      var eg = sumEggs(r.startISO, r.endISO), lr = layRatePct(r.startISO, r.endISO);
+      prod.push(['Eggs collected', eg, 'eggs', plain(eg/days)+' a day'+(lr!=null?' · laying rate '+Math.round(lr)+'%':'')]);
+      var lost = (state.eggLosses||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO); });
+      ['sold','breakage','consumed'].forEach(function(k){ var n = lost.filter(function(x){ return x.reason===k; }).reduce(function(a,x){ return a+(x.count||0); }, 0); if(n) prod.push(['Eggs '+eggLossReasonLabel(k).toLowerCase(), n, 'eggs', '']); });
+    }
+    journalSpecies().forEach(function(sp){
+      var q = journalSum(sp.key, r.startISO, r.endISO);
+      prod.push([sp.label+' — '+sp.journalLabel.toLowerCase(), plain(q), sp.journalUnit.toLowerCase(), plain(q/days)+' a day']);
+      if(isMilkJournal(sp)){
+        var t = milkUseTotals(sp, r.startISO, r.endISO);
+        MILK_USES.forEach(function(u){ if(t[u[0]]) prod.push(['  '+u[1], plain(t[u[0]]), 'litres', '']); });
+        if(money && t.soldL) prod.push(['  Milk sales', plain(t.revenue), currencyDef(state.settings.displayCurrency).symbol, 'average '+plain(t.revenue/t.soldL)+' a litre']);
+      }
+    });
+    var harvests = ((state.crops&&state.crops.entries)||[]).filter(function(c){ return c.type==='harvested' && inRange(c.date, r.startISO, r.endISO); });
+    harvests.forEach(function(c){ prod.push(['Harvest — '+c.cropName, c.quantity==null?'':c.quantity, c.unit||'', fmtDate(parseISO(c.date))]); });
+    if(prod.length) out.push({ key:'production', title:'Production', head:['What','Amount','Unit','Detail'], rows:prod });
+    // Animal health
+    if(sectionAllowed('health')){
+      var recs = (state.healthRecords||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO) && x.date<=todayISO(); });
+      var hrows = healthGroups().map(function(g){
+        var mine = recs.filter(function(x){ return healthSpecies(x)===g.key; });
+        var by = function(t){ return mine.filter(function(x){ return x.type===t; }).length; };
+        var st = healthGroupStatus(g.key);
+        return [g.label, by('vaccination'), by('deworming'), by('treatment'), by('vetvisit'), by('illness'), st.overdue, st.label];
+      });
+      if(hrows.length) out.push({ key:'health', title:'Animal health', head:['Animals','Vaccinations','Dewormings','Treatments','Vet visits','Symptoms noted','Overdue now','Status now'], rows:hrows });
+    }
+    // Inventory
+    if(sectionAllowed('inventory') && inventoryItems().length){
+      out.push({ key:'inventory', title:'Inventory', head:['Item','Category','On hand','Unit','Used in period','Restocked in period','Status'],
+        rows: inventoryItems().map(function(it){
+          var used = 0, added = 0;
+          (it.movements||[]).forEach(function(m){ if(inRange(m.date, r.startISO, r.endISO)){ if(m.delta<0) used -= m.delta; else added += m.delta; } });
+          return [it.name, inventoryCategoryLabel(it.category), it.quantity, it.unit||'', plain(used), plain(added), inventoryStatus(it)[1]];
+        }) });
+    }
+    // Sales & balances
+    if(money){
+      var inc = (state.incomes||[]).filter(function(x){ return inRange(x.date, r.startISO, r.endISO); });
+      var byCust = {};
+      inc.forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].sales += x.amount||0; byCust[n].n++; });
+      receivables().forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].owed += moneyBalance(x); });
+      var sym = currencyDef(state.settings.displayCurrency);
+      var conv = function(v){ return plain(v*sym.rate); };
+      out.push({ key:'sales', title:'Sales & money owed by customers', head:['Customer','Sales in period ('+sym.symbol+')','Number of sales','Still owes now ('+sym.symbol+')'],
+        rows: Object.keys(byCust).sort(function(a,b){ return byCust[b].sales-byCust[a].sales; }).map(function(n){ return [n, conv(byCust[n].sales), byCust[n].n, conv(byCust[n].owed)]; }) });
+      var bySup = {};
+      payables().forEach(function(x){ var n = partyName('expense', x) || 'No supplier named'; bySup[n] = (bySup[n]||0) + moneyBalance(x); });
+      if(Object.keys(bySup).length) out.push({ key:'payables', title:'Money owed to suppliers', head:['Supplier','You owe now ('+sym.symbol+')'], rows: Object.keys(bySup).sort(function(a,b){ return bySup[b]-bySup[a]; }).map(function(n){ return [n, conv(bySup[n])]; }) });
+    }
+    // Staff
+    if(isTeamLeadUI() && staffList().length){
+      out.push({ key:'staff', title:'Staff', head:['Person','Job','Days worked','Days absent','Attendance %','Leave days (approved)','Duties done','Duties overdue now'],
+        rows: staffList().map(function(u){
+          var c = {}; hr.attendance.forEach(function(a){ if(a.uid===u.uid && inRange(a.date, r.startISO, r.endISO)) c[a.status] = (c[a.status]||0)+1; });
+          var worked = (c.present||0)+(c.late||0)+(c.half||0)*0.5;
+          var leaveDays = isHrManagerUI() ? hr.leave.filter(function(l){ return l.uid===u.uid && l.status==='approved' && l.start<=r.endISO && l.end>=r.startISO; }).reduce(function(a,l){ var s = l.start>r.startISO?l.start:r.startISO, e = l.end<r.endISO?l.end:r.endISO; return a+leaveDaysBetween(s, e); }, 0) : '';
+          var done = hr.duties.filter(function(d){ return d.assigneeUid===u.uid && d.status==='done' && d.doneAtMs && inRange(toISO(new Date(d.doneAtMs)), r.startISO, r.endISO); }).length;
+          var over = hr.duties.filter(function(d){ return d.assigneeUid===u.uid && d.status==='open' && d.dueDate && d.dueDate<todayISO(); }).length;
+          return [staffName(u), roleLabel(u), worked, c.absent||0, (worked+(c.absent||0)) ? Math.round(100*worked/(worked+(c.absent||0))) : '', leaveDays, done, over];
+        }), note: isHrManagerUI() ? '' : 'Leave is visible to the administrator and co-administrator only.' });
+    }
+    return out;
+  }
+  function mgmtReportsCardHTML(){
+    startHrSync();
+    var r = getRange(ui.periods.reports || 'month');
+    var reps = mgmtReports(r);
+    if(!reps.length) return '';
+    var fmtCell = function(v){ return typeof v==='number' ? v.toLocaleString() : esc(v==null?'':v); };
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Management summaries · '+esc(r.label)+'</h3><button class="btn sm primary" data-action="mgmt-xlsx">'+ICONS.download+'All as Excel</button></div>'+
+      '<p class="hint" style="margin:-6px 0 14px">Worked out from your records for the period chosen above. Each table downloads on its own too.</p>'+
+      reps.map(function(rep){
+        return '<div style="margin-bottom:18px"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px"><strong>'+esc(rep.title)+'</strong>'+
+          '<button class="btn sm" data-action="mgmt-xlsx:'+rep.key+'">Excel</button></div>'+
+          '<div class="table-wrap"><table><thead><tr>'+rep.head.map(function(h, i){ return '<th'+(i?' class="num"':'')+'>'+esc(h)+'</th>'; }).join('')+'</tr></thead><tbody>'+
+          (rep.rows.length ? rep.rows.map(function(row){ return '<tr>'+row.map(function(v, i){ return '<td'+(i && typeof v==='number'?' class="num"':'')+'>'+fmtCell(v)+'</td>'; }).join('')+'</tr>'; }).join('') : '<tr><td colspan="'+rep.head.length+'" class="hint">Nothing in this period.</td></tr>')+
+          '</tbody></table></div>'+(rep.note?'<p class="hint" style="margin:6px 0 0">'+esc(rep.note)+'</p>':'')+'</div>';
+      }).join('')+'</div>';
+  }
+  function mgmtReportsXlsx(onlyKey){
+    var r = getRange(ui.periods.reports || 'month');
+    var reps = mgmtReports(r).filter(function(x){ return !onlyKey || x.key===onlyKey; });
+    if(!reps.length){ toast('Nothing to export.'); return; }
+    var go = function(){
+      var wb = XLSX.utils.book_new();
+      reps.forEach(function(rep){
+        var aoa = [[rep.title+' — '+r.label], []].concat([rep.head], rep.rows, rep.note ? [[], [rep.note]] : []);
+        var ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = rep.head.map(function(h, i){ var w = h.length; rep.rows.forEach(function(row){ w = Math.max(w, String(row[i]==null?'':row[i]).length); }); return {wch:Math.min(40, w+2)}; });
+        XLSX.utils.book_append_sheet(wb, ws, rep.title.replace(/&/g,'and').replace(/[\\\/\?\*\[\]:]/g,'').slice(0,31));
+      });
+      var out = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+      downloadBlob(new Blob([out], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), 'Kenokip-'+(onlyKey||'summaries')+'-'+r.startISO+'_to_'+r.endISO+'.xlsx');
+      toast('Excel downloaded — '+reps.length+' sheet'+(reps.length===1?'':'s')+'.');
+      if(typeof payAudit==='function') payAudit('export-downloaded', 'Management summaries (XLSX: '+reps.map(function(x){ return x.key; }).join(', ')+')');
+    };
+    if(window.XLSX) return go();
+    loadScriptOnce('js/xlsx.mini.min.js').then(function(){ if(window.XLSX) go(); else throw new Error(); }).catch(function(){ toast('Could not load the Excel tool — check your connection.'); });
   }
 
   /* ============================= SETTINGS ============================= */
@@ -7936,6 +9056,8 @@
         return isSupervisorUser() || isFarmhandUser() || isVetUser();
       case 'sensors':
         return canViewSensorsUI();
+      case 'suppliers':
+        return isFinancialStaffUser() || isSupervisorUser();
       case 'customers':
         return isSupervisorUser();
       case 'payroll':
@@ -7967,6 +9089,8 @@
     if(key==='signoffs') return isAdminLevel();
     if(key==='messages') return !!currentUser;
     if(key==='directory') return !!currentUser;
+    // Employee features: any signed-in team member (each sees what their role allows).
+    if(key==='attendance' || key==='leave' || key==='duties' || key==='performance') return !!currentUser;
     return true;
   }
   // Guests (Continue as Guest, or a visitor from a shared link) may open
@@ -10682,7 +11806,14 @@
       list.push({key:'income', label:'Income', rows:function(){ return (state.incomes||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'income', map))}); }); }});
       list.push({key:'expenses', label:'Expenses', rows:function(){ return (state.expenses||[]).map(function(x){ return Object.assign({}, x, {enterprise: enterpriseLabel(entOf(x, 'expense', map))}); }); }});
       list.push({key:'customers', label:'Customers', rows:function(){ return state.customers||[]; }, date:null});
+      list.push({key:'suppliers', label:'Suppliers', rows:function(){ return suppliersList(); }, date:null});
+      list.push({key:'owed-to-you', label:'Owed to you', rows:function(){ return receivables().map(function(x){ return {date:x.date, customer:partyName('income', x), category:x.category, amount:x.amount, paid:moneyPaid(x), balance:moneyBalance(x), dueDate:x.dueDate||'', invoiceNo:x.invoiceNo||''}; }); }});
+      list.push({key:'you-owe', label:'You owe', rows:function(){ return payables().map(function(x){ return {date:x.date, supplier:partyName('expense', x), category:x.category, amount:x.amount, paid:moneyPaid(x), balance:moneyBalance(x), dueDate:x.dueDate||''}; }); }});
     }
+    // Staff records the viewer is allowed to see (see EMPLOYEES).
+    if(currentUser && hr.attendance.length) list.push({key:'attendance', label:'Attendance', rows:function(){ return hr.attendance.map(function(a){ return {date:a.date, person:staffNameByUid(a.uid), status:(attStatus(a.status)||[0,a.status])[1], checkIn:a.checkIn||'', note:a.note||''}; }); }});
+    if(currentUser && hr.leave.length) list.push({key:'leave', label:'Leave', rows:function(){ return hr.leave.map(function(l){ return {date:l.start, end:l.end, person:staffNameByUid(l.uid), type:leaveTypeLabel(l.type), days:l.days, status:l.status, reason:l.reason||'', decisionNote:l.decisionNote||''}; }); }});
+    if(currentUser && hr.duties.length) list.push({key:'duties', label:'Duties', rows:function(){ return hr.duties.map(function(d){ return {date:d.dueDate||'', duty:d.title, person:staffNameByUid(d.assigneeUid), priority:d.priority||'normal', status:d.status, doneNote:d.doneNote||''}; }); }});
     return list;
   }
   function exportRows(ds){
@@ -10835,6 +11966,16 @@
     db.collection('archives').onSnapshot(function(snap){ archivesList = []; snap.forEach(function(d){ archivesList.push(d.data()); }); archivesList.sort(function(a,b){ return b.year-a.year; }); if(ui.section==='settings') render(); }, function(){});
   }
   function fsCall(name, data, okMsg, after, btn){ return careersCall(name, data, okMsg, after, btn); }
+  // One-time move of income & expense records into protected storage (see
+  // functions/money.js). Shown to the farm owner until it has been done.
+  function moneyMoveCardHTML(){
+    if(!isAdmin() || readOnly || !cloudMode || moneySplitActive()) return '';
+    var n = (state.incomes||[]).length + (state.expenses||[]).length;
+    return '<div class="card" id="money-move-card"><div class="card-title"><h3>'+NAV_ICONS.money+'Protect money records</h3><span class="status warn">Recommended</span></div>'+
+      '<p style="margin:0 0 8px">Income and expense records ('+n.toLocaleString()+') are stored inside the shared farm record, so every team member\'s phone downloads them — even people whose pages hide money. Moving them to protected storage means only you, the co-administrator and Financial Staff can see them; others see only the sales and costs they recorded themselves.</p>'+
+      '<ul class="hint" style="margin:0 0 12px; padding-left:18px; line-height:1.6"><li>A full backup is made first.</li><li>Every record keeps its id, so receipts, linked sales and reports keep working.</li><li>Team members on an old version of the app will be asked to update before they can save.</li><li>Deploy the latest functions and rules before pressing this.</li></ul>'+
+      '<button type="button" class="btn primary" data-action="money-move">Move money records now</button></div>';
+  }
 
   // ---- Cards -------------------------------------------------------------------------
   function farmSettingsCardsHtml(){
@@ -10873,6 +12014,7 @@
         num('eggPricePiece', r.eggPricePiece, 'Egg price (KSh per egg)', '0.5', r.eggPriceTray ? String(Math.round(r.eggPriceTray/tray*10)/10) : 'e.g. 15', 'Leave empty to work it out from the tray price')+
         num('milkPriceLitre', r.milkPriceLitre, 'Milk price (KSh per litre)', '1', 'e.g. 60')+
         '<div class="field-row"><label>Financial year starts in</label><select class="field" name="fyStartMonth"'+dis+'>'+MONTH_NAMES.map(function(m, i){ return '<option value="'+(i+1)+'" '+((r.fyStartMonth||1)===i+1?'selected':'')+'>'+m+'</option>'; }).join('')+'</select><div class="hint">"Year" in reports follows this</div></div>'+
+          '<div class="field-row"><label>Work starts at</label><input class="field" type="time" name="workStart" value="'+esc(r.workStart||'')+'"'+dis+'><div class="hint">Self check-ins after this time show as “late”</div></div>'+
         num('payDay', r.payDay, 'Usual monthly pay day', '1', 'e.g. 30', 'Default for new employees in Payroll')+
       '</div>'+
       (readOnly ? '' : '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save rules</button></div>')+'</form></div>';
@@ -10943,7 +12085,7 @@
     var cb = cloudBackups;
     var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+'</td><td class="num">'+b.kb+' KB</td>'+
       '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'">Restore</button></div></td></tr>'; }).join('') : '';
-    return '<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
+    return moneyMoveCardHTML()+'<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
       '<div class="size-meter"><div class="size-meter-bar"><i style="width:'+Math.min(100, pct)+'%;background:'+(pct>80?'var(--bad)':pct>60?'var(--gold)':'var(--fresh)')+'"></i></div>'+
         '<div class="hint">Farm record size: <strong>'+Math.round(bytes/1024).toLocaleString()+' KB</strong> of about 1,000 KB the database allows ('+pct+'%).'+(pct>60?' Archive finished years below to make room.':' Plenty of room.')+'</div></div>'+
       '<h4 class="fp-sub">Automatic backups</h4>'+
@@ -11009,7 +12151,7 @@
     confirmModal('Archive '+n.toLocaleString()+' records from '+year+'? They move into a safe archive file and leave the app (and its reports) until you put them back. A full backup is made first.', function(){
       toast('Archiving '+year+'…', {duration:3000});
       firebase.functions().httpsCallable('saveArchive')({ year:year, data:c }).then(function(){
-        var ids = {}; ARCHIVE_LISTS.forEach(function(k){ c[k].forEach(function(x){ ids[x.id] = 1; }); });
+        var ids = {}; ARCHIVE_LISTS.forEach(function(k){ c[k].forEach(function(x){ ids[x.id] = 1; if(k==='incomes' || k==='expenses') moneyHardDelete[x.id] = 1; }); });
         mutate(function(s){ ARCHIVE_LISTS.forEach(function(k){ s[k] = (s[k]||[]).filter(function(x){ return !ids[x.id]; }); }); s.archivedYears = (s.archivedYears||[]).filter(function(y){ return y!==year; }).concat([year]); });
         toast('📦 '+year+' archived — '+n.toLocaleString()+' records moved.');
       }).catch(function(err){ toast((err && err.message) || 'Could not archive — nothing was changed.'); });
@@ -11166,7 +12308,7 @@
     var label = (u.name || (u.email ? u.email.split('@')[0] : '')).trim();
     var initials = label ? label.split(/\s+/).map(function(w){ return w[0]; }).slice(0,2).join('').toUpperCase() : '?';
     if(u.photoURL){
-      return '<img src="'+esc(u.photoURL)+'" alt="" style="width:'+size+'px; height:'+size+'px; border-radius:50%; object-fit:cover; flex:none; background:var(--surface-2)">';
+      return '<img loading="lazy" decoding="async" src="'+esc(u.photoURL)+'" alt="" style="width:'+size+'px; height:'+size+'px; border-radius:50%; object-fit:cover; flex:none; background:var(--surface-2)">';
     }
     // Before a real photo exists, someone marked Female/Male gets a small
     // illustrated placeholder (see PICS.lady/PICS.man) instead of plain
@@ -11255,6 +12397,21 @@
   // Cloud Function needed, since this isn't security-sensitive the way a
   // profile/role claim is.
   var ATTACH_ARRAY_BY_TYPE = { health:'healthRecords', expense:'expenses' };
+  // Finds the record a photo belongs to. Animals live inside their species
+  // (state.livestock[species].animals), addressed as "<species>~<animalId>".
+  function photoRecordIn(s, type, id){
+    if(type==='animal'){
+      var parts = String(id).split('~');
+      var d = s.livestock && s.livestock[parts[0]];
+      return d && Array.isArray(d.animals) ? (d.animals.find(function(x){ return x.id===parts[1]; }) || null) : null;
+    }
+    var arrName = ATTACH_ARRAY_BY_TYPE[type];
+    return arrName ? ((s[arrName]||[]).find(function(x){ return x.id===id; }) || null) : null;
+  }
+  function reopenAfterPhoto(type, id){
+    if(type==='animal'){ closeModal(); render(); return; }
+    openModal(type==='health' ? healthFormHtml(id) : moneyFormHtml('expense', id));
+  }
   function attachPhotoTo(type, id, file){
     if(!file || !id) return;
     if(!storage){ toast('Photo upload needs an internet connection.'); return; }
@@ -11276,12 +12433,11 @@
           return ref.getDownloadURL();
         }).then(function(downloadURL){
           mutate(function(s){
-            var arrName = ATTACH_ARRAY_BY_TYPE[type];
-            var rec = (s[arrName]||[]).find(function(x){return x.id===id;});
+            var rec = photoRecordIn(s, type, id);
             if(rec) rec.photoURL = downloadURL;
           });
           toast('Photo attached.');
-          openModal(type==='health' ? healthFormHtml(id) : moneyFormHtml('expense', id));
+          reopenAfterPhoto(type, id);
         }).catch(function(err){ toast((err&&err.message) || 'Could not upload that photo — please try again.'); });
       }, 'image/jpeg', 0.85);
     };
@@ -12909,6 +14065,7 @@
     overview:{ topbar:function(){ return topbarHTML(t('title.dashboard','Dashboard'),t('sub.overview','Your whole farm at a glance'), periodSegment('overview')+currencySelectHTML(), NAV_ICONS.dashboard); }, panel:overviewPanel },
     breeding:{ topbar:function(){ return topbarHTML(t('title.breeding','Breeding & Reproduction'),'Matings, pregnancies, hatching and births across the farm', (breedingSpecies().length ? addBtn('open-add-breeding','Record mating') : ''), NAV_ICONS.breeding); }, panel:breedingPanel },
     production:{ topbar:function(){ return topbarHTML(t('title.production','Production'),'Eggs, milk and other yields, with trends', (sectionAllowed('eggs') ? addBtn('open-add-egg','Log eggs') : ''), NAV_ICONS.production); }, panel:productionPanel },
+    suppliers:{ topbar:function(){ return topbarHTML('Suppliers &amp; Purchases','Who you buy from, what you bought and what you still owe', addBtn('open-add-supplier','Add supplier'), NAV_ICONS.cart); }, panel:suppliersPanel },
     inventory:{ topbar:function(){ return topbarHTML(t('title.inventory','Inventory'),'Medicines, vaccines, equipment and supplies', addBtn('open-add-inventory','Add item'), NAV_ICONS.inventory); }, panel:inventoryPanel },
     flock:{ topbar:function(){ return topbarHTML(t('title.flock','Flock'),t('sub.flock','Current inventory by age and gender'), '<button class="btn" data-action="open-record-loss" '+(readOnly?'disabled':'')+'>Record loss</button>'+addBtn('open-add-flock','Add birds'), flockPhotoIcon('flockIcon')); }, panel:flockPanel },
     eggs:{ topbar:function(){ return topbarHTML(t('title.eggs','Eggs'),t('sub.eggs','Daily production, tallied up'), addBtn('open-add-egg','Log eggs'), eggsPhotoIcon()); }, panel:eggsPanel },
@@ -12947,14 +14104,18 @@
     team:{ topbar:function(){ return topbarHTML(t('title.team','Team'),t('sub.team','Accounts, approvals & access log'), '<button class="btn primary" data-action="push-app-update">'+ICONS.refresh+'Push update</button>', PICS.team); }, panel:teamPanel },
     messages:{ topbar:function(){ return topbarHTML(t('title.messages','Messages'),t('sub.messages','Talk to the team'), '', PICS.messages); }, panel:messagesPanel },
     signoffs:{ topbar:function(){ return topbarHTML(t('title.signoffs','Pending signatures'),t('sub.signoffs','Documents waiting on your signature'), '', PICS.signoffs); }, panel:signoffsPanel },
-    directory:{ topbar:function(){ return topbarHTML(t('title.directory','Team Directory'),t('sub.directory','Everyone on the farm, in one place'), '', PICS.directory); }, panel:directoryPanel }
+    directory:{ topbar:function(){ return topbarHTML(t('title.directory','Team Directory'),t('sub.directory','Everyone on the farm, in one place'), '', PICS.directory); }, panel:directoryPanel },
+    attendance:{ topbar:function(){ return topbarHTML('Attendance', isTeamLeadUI() ? 'Who is at work, day by day' : 'Check in and see your days', '', NAV_ICONS.calendar); }, panel:attendancePanel },
+    leave:{ topbar:function(){ return topbarHTML('Leave', isHrManagerUI() ? 'Requests, approvals and balances' : 'Request leave and see your balance', readOnly ? '' : '<button class="btn primary" data-action="open-leave-request">'+NAV_ICONS.plus+'Request leave</button>', NAV_ICONS.calendar); }, panel:leavePanel },
+    duties:{ topbar:function(){ return topbarHTML('Duties', isTeamLeadUI() ? 'Work assigned to the team' : 'Work assigned to you', (isTeamLeadUI() && !readOnly) ? '<button class="btn primary" data-action="open-add-duty">'+NAV_ICONS.plus+'Assign a duty</button>' : '', NAV_ICONS.inventory); }, panel:dutiesPanel },
+    performance:{ topbar:function(){ return topbarHTML('Performance', isHrManagerUI() ? 'Reviews for each team member' : 'Reviews shared with you', '', NAV_ICONS.reports); }, panel:performancePanel }
   };
   // Plain display names for each section key — used by voice control's
   // confirmation toast ("Opened Flock.") since SECTIONS[key] only holds
   // functions, not a label string.
   var SECTION_LABELS = {
     overview:'Dashboard', flock:'Flock', eggs:'Eggs', feed:'Feed', livestock:'Livestock', crops:'Crops', health:'Animal Health', sensors:'Sensors',
-    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory',
+    breeding:'Breeding & Reproduction', production:'Production', inventory:'Inventory', suppliers:'Suppliers & Purchases', attendance:'Attendance', leave:'Leave', duties:'Duties', performance:'Performance',
     reports:'Reports', expenses:'Expenses', income:'Income', customers:'Customers',
     finance:'Finance', about:'About', settings:'Settings', team:'Team', messages:'Messages', signoffs:'Pending signatures'
   };
@@ -13526,6 +14687,271 @@
     }catch(e){}
   }
   function persistLocalFallback(){ try{ localStorage.setItem('coop-ledger-state', JSON.stringify(state)); }catch(e){ toast('Could not save — your browser storage may be full or blocked.'); } }
+  // ---- Safe saving: merge instead of overwrite -------------------------
+  // The farm record is one shared document. Saving used to send this
+  // device's whole copy, so whoever saved last silently erased what others
+  // had added in the meantime (or while a phone was offline), and an
+  // employee's save was rejected whenever their copy was out of date in a
+  // section they aren't allowed to change.
+  //
+  // Now each save works out what THIS device changed since the version it
+  // last received from the cloud (`syncBase`), and applies only those
+  // changes to the latest cloud version inside a transaction — record by
+  // record for lists of records (matched by id), field by field for
+  // settings. Edits made while offline are kept (with their base) in this
+  // browser and sent when the connection returns, even after a reload.
+  var syncBase = null, syncPending = false, syncInFlight = false, syncAgain = false, syncRetryTimer = null, syncBlocked = false;
+  // Running totals that several people may change at once: both changes
+  // are kept (server value + this device's difference) instead of one
+  // replacing the other.
+  var SYNC_COUNTER_KEYS = { onHandKg:1, quantity:1 };
+  var SYNC_STORE_BASE = 'coop-ledger-sync-base', SYNC_STORE_PENDING = 'coop-ledger-sync-pending';
+  function syncStable(v){
+    if(Array.isArray(v)) return '['+v.map(syncStable).join(',')+']';
+    if(v && typeof v==='object'){ return '{'+Object.keys(v).filter(function(k){ return v[k]!==undefined; }).sort().map(function(k){ return JSON.stringify(k)+':'+syncStable(v[k]); }).join(',')+'}'; }
+    return JSON.stringify(v===undefined ? null : v);
+  }
+  function syncEq(a, b){ if(a===b) return true; if(a===undefined || b===undefined) return false; return syncStable(a)===syncStable(b); }
+  function syncIsPlain(o){ return !!o && typeof o==='object' && !Array.isArray(o); }
+  function syncIsIdList(a){ return Array.isArray(a) && a.every(function(x){ return syncIsPlain(x) && typeof x.id==='string' && x.id; }); }
+  function syncIsPrimList(a){ return Array.isArray(a) && a.every(function(x){ return x===null || typeof x!=='object'; }); }
+  function syncMergeIdLists(b, l, s){
+    function index(arr){ var m = {}; (arr||[]).forEach(function(x){ m[x.id] = x; }); return m; }
+    var B = index(b), L = index(l), S = index(s), out = [], seen = {};
+    (s||[]).forEach(function(sr){
+      var id = sr.id; seen[id] = 1;
+      if(L[id]){ var m = syncMerge3(B[id], L[id], sr, null); if(m!==undefined) out.push(m); }
+      else if(B[id]){ if(!syncEq(sr, B[id])) out.push(sr); }   // deleted here: drop it, unless someone else changed it since
+      else out.push(sr);                                        // added elsewhere
+    });
+    (l||[]).forEach(function(lr){
+      if(seen[lr.id]) return;
+      if(B[lr.id]){ if(!syncEq(lr, B[lr.id])) out.push(lr); }   // deleted elsewhere: keep only if edited here since
+      else out.push(lr);                                        // added on this device
+    });
+    return out;
+  }
+  function syncMergePrimLists(b, l, s){
+    b = b||[]; var out = s.filter(function(x){ return !(b.indexOf(x)!==-1 && l.indexOf(x)===-1); });
+    l.forEach(function(x){ if(out.indexOf(x)===-1 && b.indexOf(x)===-1) out.push(x); });
+    return out;
+  }
+  // b = version this device started from, l = this device, s = cloud now.
+  function syncMerge3(b, l, s, key){
+    if(syncEq(l, b)) return s;          // unchanged here → take the cloud's
+    if(syncEq(s, b) || syncEq(l, s)) return l;
+    if(Array.isArray(l) && Array.isArray(s) && (b===undefined || Array.isArray(b))){
+      if(syncIsIdList(l) && syncIsIdList(s) && (b===undefined || syncIsIdList(b))) return syncMergeIdLists(b, l, s);
+      if(syncIsPrimList(l) && syncIsPrimList(s) && (b===undefined || syncIsPrimList(b))) return syncMergePrimLists(b, l, s);
+      return l;
+    }
+    if(syncIsPlain(l) && syncIsPlain(s) && (b===undefined || syncIsPlain(b))){
+      var out = {}, keys = Object.keys(s).concat(Object.keys(l).filter(function(k){ return !(k in s); }));
+      keys.forEach(function(k){ var v = syncMerge3(b ? b[k] : undefined, l[k], s[k], k); if(v!==undefined) out[k] = v; });
+      return out;
+    }
+    if(key && SYNC_COUNTER_KEYS[key] && typeof l==='number' && typeof s==='number' && typeof b==='number') return Math.round((s + (l - b))*1000)/1000;
+    return l;                            // both changed the same value: this device's edit wins
+  }
+  function syncSaveLocalMeta(){
+    try{
+      if(syncPending && syncBase){ localStorage.setItem(SYNC_STORE_BASE, JSON.stringify(syncBase)); localStorage.setItem(SYNC_STORE_PENDING, '1'); }
+      else { localStorage.removeItem(SYNC_STORE_BASE); localStorage.removeItem(SYNC_STORE_PENDING); }
+    }catch(e){}
+  }
+  function syncLoadLocalMeta(){
+    try{
+      if(localStorage.getItem(SYNC_STORE_PENDING)!=='1') return null;
+      var b = localStorage.getItem(SYNC_STORE_BASE);
+      return b ? JSON.parse(b) : null;
+    }catch(e){ return null; }
+  }
+  function syncScheduleRetry(ms){
+    if(syncRetryTimer) return;
+    syncRetryTimer = setTimeout(function(){ syncRetryTimer = null; flushSync(); }, ms||15000);
+  }
+  function flushSync(){
+    if(syncInFlight){ syncAgain = true; return; }
+    if(!syncPending || !syncBase || !db || farmSource!=='private' || !farmPrivateLoaded) return;
+    if(typeof navigator!=='undefined' && navigator.onLine===false){ setSyncStatus('offline'); return; }
+    syncInFlight = true; syncAgain = false;
+    setSyncStatus('saving');
+    var ref = db.collection(FARM_COLLECTION).doc(FARM_DOC);
+    var sentLocal = farmOnly(JSON.parse(JSON.stringify(state))), sentBase = farmOnly(syncBase);
+    db.runTransaction(function(t){
+      return t.get(ref).then(function(doc){
+        var server = doc.exists ? farmOnly(migrateState(doc.data())) : null;
+        var merged = server ? syncMerge3(sentBase, sentLocal, server, null) : sentLocal;
+        // Money moved out after this device last looked: never write it back.
+        if(merged && merged.moneySplit){ delete merged.incomes; delete merged.expenses; }
+        merged = JSON.parse(JSON.stringify(merged));
+        t.set(ref, merged);
+        return merged;
+      });
+    }).then(function(merged){
+      syncInFlight = false; syncBlocked = false;
+      syncBase = JSON.parse(JSON.stringify(merged));
+      // Keep anything typed while the save was on its way.
+      state = keepMoneyFrom(migrateState(JSON.parse(JSON.stringify(syncMerge3(sentLocal, farmOnly(state), merged, null)))), state);
+      syncPending = !syncEq(farmOnly(state), merged);
+      syncSaveLocalMeta();
+      persistLocalFallback();
+      render();
+      setSyncStatus('synced');
+      if(syncPending || syncAgain) flushSync();
+    }).catch(function(err){
+      syncInFlight = false;
+      var code = err && err.code;
+      if(code==='permission-denied'){
+        // The cloud refused this change for this account. Keep it on this
+        // device, say so plainly, and don't retry in a loop.
+        syncBlocked = true;
+        setSyncStatus('err');
+        toast('Not saved to the cloud — your account isn\'t allowed to change part of this. It is kept on this device; ask the administrator.');
+        return;
+      }
+      setSyncStatus(navigator.onLine===false || code==='unavailable' ? 'offline' : 'err');
+      syncScheduleRetry(code==='aborted' ? 1500 : 15000);
+    });
+  }
+  // A new cloud version arrived: rebase any unsent local changes onto it.
+  function syncReceive(server){
+    var prev = state;
+    if(server && server.moneySplit){ delete server.incomes; delete server.expenses; }
+    if(syncPending && syncBase){
+      var wasSplit = moneySplitActive();
+      var nextSplit = !!(server && server.moneySplit);
+      state = migrateState(JSON.parse(JSON.stringify(syncMerge3(nextSplit ? farmOnly(syncBase) : syncBase, nextSplit ? farmOnly(state) : state, server, null))));
+      syncBase = JSON.parse(JSON.stringify(server));
+      if(wasSplit || nextSplit) keepMoneyFrom(state, prev);
+      syncSaveLocalMeta();
+      if(!syncInFlight) flushSync();
+    } else {
+      state = server;
+      syncBase = JSON.parse(JSON.stringify(server));
+      if(server && server.moneySplit) keepMoneyFrom(state, moneyLoaded.incomes ? prev : {incomes:[], expenses:[]});
+    }
+    if(server && server.moneySplit) startMoneySync();
+  }
+  if(typeof window!=='undefined') window.addEventListener('online', function(){ syncBlocked = false; flushSync(); });
+  // ---- Income & expense records in their own protected storage ---------
+  // After the administrator's one-time move (Settings → Backup & data, see
+  // functions/money.js), incomes and expenses are no longer inside the
+  // shared farm record. Each is its own document in the `incomes` /
+  // `expenses` collections: the administrator, co-administrator and
+  // Financial Staff load them all; everyone else loads only what they
+  // recorded themselves. The app keeps using state.incomes / state.expenses
+  // as before — this layer fills them from those collections and writes
+  // back only the records that changed. Deleted records stay there for 30
+  // days, marked deleted, so Trash can restore them without the farm record
+  // ever holding money again.
+  var MONEY_LISTS = ['incomes','expenses'];
+  var moneyUnsubs = [], moneySubscribedFor = null;
+  var moneyBase = {incomes:{}, expenses:{}};      // id → record as last loaded/sent (not deleted)
+  var moneyDeleted = {incomes:{}, expenses:{}};   // id → soft-deleted record (for Trash)
+  var moneyLoaded = {incomes:false, expenses:false};
+  // Ids removed because they went into a year archive: delete outright
+  // (they are safe in the archive file) instead of sending them to Trash.
+  var moneyHardDelete = {};
+  function moneySplitActive(){ return !!((syncBase && syncBase.moneySplit) || (state && state.moneySplit)); }
+  function canManageMoney(){ return canSeeFinance(); }
+  // The farm record without the money lists (once they have moved out).
+  function farmOnly(o){
+    if(!o || !moneySplitActive()) return o;
+    var c = Object.assign({}, o); delete c.incomes; delete c.expenses; return c;
+  }
+  function keepMoneyFrom(target, source){
+    if(moneySplitActive() && target && source){ target.incomes = source.incomes || []; target.expenses = source.expenses || []; }
+    return target;
+  }
+  function moneySortKey(x){ return (x.date||'')+'|'+(x.id||''); }
+  function stopMoneySync(){
+    moneyUnsubs.forEach(function(u){ try{ u(); }catch(e){} });
+    moneyUnsubs = []; moneySubscribedFor = null;
+    moneyBase = {incomes:{}, expenses:{}}; moneyDeleted = {incomes:{}, expenses:{}}; moneyLoaded = {incomes:false, expenses:false};
+  }
+  function startMoneySync(){
+    if(!db || !currentUser || !moneySplitActive()) return;
+    var key = currentUser.uid+'|'+(canManageMoney()?'all':'own');
+    if(moneySubscribedFor===key) return;
+    stopMoneySync(); moneySubscribedFor = key;
+    MONEY_LISTS.forEach(function(list){
+      var q = db.collection(list);
+      if(!canManageMoney()) q = q.where('recordedByUid','==',currentUser.uid);
+      moneyUnsubs.push(q.onSnapshot(function(snap){
+        var live = [], base = {}, gone = {};
+        snap.docs.forEach(function(d){
+          var r = d.data(); if(!r || !r.id) return;
+          if(r.deletedAtMs){ gone[r.id] = r; return; }
+          live.push(r); base[r.id] = syncStable(r);
+        });
+        live.sort(function(a,b){ return moneySortKey(a) < moneySortKey(b) ? -1 : 1; });
+        // Keep any local change not yet acknowledged (the write is queued
+        // and Firestore already shows it here, so normally nothing is lost).
+        state[list] = live; moneyBase[list] = base; moneyDeleted[list] = gone; moneyLoaded[list] = true;
+        if(canManageMoney()) purgeOldMoney(list, gone);
+        if(farmSource==='private') persistLocalFallback();   // keep the offline copy complete
+        render();
+      }, function(err){
+        if(err && err.code==='permission-denied') toast('Money records could not be loaded for this account.');
+      }));
+    });
+  }
+  function purgeOldMoney(list, gone){
+    var cutoff = Date.now() - TRASH_RETENTION_MS;
+    Object.keys(gone).forEach(function(id){ if(gone[id].deletedAtMs < cutoff){ db.collection(list).doc(id).delete().catch(function(){}); } });
+  }
+  // Writes this device's changes to income/expense records (new, edited,
+  // deleted) as individual documents. Firestore queues them while offline.
+  function flushMoney(){
+    if(!db || !currentUser || !moneySplitActive() || !moneyLoaded.incomes || !moneyLoaded.expenses) return;
+    var batch = db.batch(), n = 0, invalid = 0;
+    MONEY_LISTS.forEach(function(list){
+      var local = {};
+      (state[list]||[]).forEach(function(r){ if(r && r.id) local[r.id] = r; });
+      Object.keys(local).forEach(function(id){
+        var r = local[id], str = syncStable(r);
+        if(moneyBase[list][id]===str) return;
+        if(!(typeof r.amount==='number' && isFinite(r.amount) && r.amount>=0) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date||'') || !r.category){ invalid++; return; }
+        var prev = moneyBase[list][id] ? JSON.parse(moneyBase[list][id]) : null;
+        var out = JSON.parse(JSON.stringify(r));
+        delete out.deletedAtMs; delete out.deletedByUid;
+        out.recordedByUid = (prev && prev.recordedByUid!==undefined) ? prev.recordedByUid : (r.recordedByUid!==undefined ? r.recordedByUid : currentUser.uid);
+        r.recordedByUid = out.recordedByUid;
+        batch.set(db.collection(list).doc(id), out); n++;
+        moneyBase[list][id] = syncStable(r);
+        delete moneyDeleted[list][id];
+      });
+      Object.keys(moneyBase[list]).forEach(function(id){
+        if(local[id]) return;
+        if(moneyHardDelete[id]){ batch.delete(db.collection(list).doc(id)); n++; delete moneyHardDelete[id]; delete moneyBase[list][id]; return; }
+        var old = JSON.parse(moneyBase[list][id]);
+        old.deletedAtMs = Date.now(); old.deletedByUid = currentUser.uid;
+        batch.set(db.collection(list).doc(id), old); n++;
+        moneyDeleted[list][id] = old;
+        delete moneyBase[list][id];
+      });
+    });
+    if(invalid) toast(invalid+' money record'+(invalid===1?' has':'s have')+' a missing date, amount or category and was not saved.');
+    if(!n) return;
+    batch.commit().catch(function(err){
+      if(err && err.code==='permission-denied') toast('A money record was not saved — your account can only change records it created.');
+      else setSyncStatus('err');
+    });
+  }
+  // Trash entries for money records that were deleted after the move.
+  function moneyTrashItems(){
+    var out = [];
+    MONEY_LISTS.forEach(function(list){
+      Object.keys(moneyDeleted[list]).forEach(function(id){
+        var r = moneyDeleted[list][id];
+        out.push({ id:'money~'+list+'~'+id, type: list==='incomes'?'income':'expense', record:r, linked:[], deletedAt:new Date(r.deletedAtMs).toISOString(), money:true });
+      });
+    });
+    return out;
+  }
+
+
   // ---- Which copy of the farm record this device follows ----------------
   // 'private' = farms/<id>, the full record (team accounts only, see
   // firestore.rules). 'public' = farmsPublic/<id>, the copy for Guest mode
@@ -13538,19 +14964,32 @@
     if(!db) return;
     if(farmSource===source && farmUnsub) return;
     if(farmUnsub){ try{ farmUnsub(); }catch(e){} farmUnsub = null; }
+    stopMoneySync();
     farmSource = source; farmPrivateLoaded = false;
     var isPrivate = source==='private' || source==='legacy';
     var ref = db.collection(isPrivate ? FARM_COLLECTION : 'farmsPublic').doc(FARM_DOC);
     farmUnsub = ref.onSnapshot(function(snap){
       if(snap.exists){
-        state = migrateState(snap.data());
-        if(source==='private'){ farmPrivateLoaded = true; persistLocalFallback(); }
+        if(source==='private'){
+          var incoming = migrateState(snap.data());
+          // Unsent edits left over from an earlier visit (offline, or the
+          // tab was closed mid-save): resume them against this version.
+          if(!farmPrivateLoaded && !syncPending){
+            var savedBase = syncLoadLocalMeta();
+            if(savedBase){ syncBase = migrateState(savedBase); syncPending = true; }
+          }
+          syncReceive(incoming);
+          farmPrivateLoaded = true; persistLocalFallback();
+          if(syncPending && !syncInFlight) flushSync();
+        } else {
+          state = migrateState(snap.data());
+        }
         render();
-        setSyncStatus(snap.metadata.fromCache ? 'offline' : 'synced');
+        setSyncStatus(syncPending ? (syncBlocked ? 'err' : 'saving') : (snap.metadata.fromCache ? 'offline' : 'synced'));
       } else if(source==='private'){
         // Nobody has saved the shared farm record yet — seed it with what
         // this device has (administrator only).
-        if(isAdminLevel()){ farmPrivateLoaded = true; db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){}); }
+        if(isAdminLevel()){ farmPrivateLoaded = true; syncBase = JSON.parse(JSON.stringify(state)); db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){}); }
       } else if(source==='public'){
         // The public copy hasn't been built yet (functions not deployed, or
         // nothing saved since). Fall back to the old public record while
@@ -13572,14 +15011,12 @@
       if(currentUser) toast('Still loading the farm records — try that again in a moment.');
       return;
     }
-    setSyncStatus('saving');
-    db.collection(FARM_COLLECTION).doc(FARM_DOC).set(state).catch(function(){
-      // Firestore already queued this write locally and will retry once
-      // back online — the onSnapshot listener below reflects that as
-      // 'offline'. A genuine failure (e.g. rules reject it) falls back
-      // to noting it's only saved on this device for now.
-      setSyncStatus('err');
-    });
+    // Merge this device's changes into the latest cloud version (see
+    // "Safe saving" above) rather than overwriting it.
+    syncPending = true; syncBlocked = false;
+    syncSaveLocalMeta();
+    flushSync();
+    flushMoney();
   }
   function initArtifact(){
     standaloneMode = true;
@@ -13658,6 +15095,7 @@
                 try{ localStorage.removeItem('coop-ledger-state'); }catch(e){}
               }
               currentUser = null;
+              stopHrSync();
               subscribeFarm('public');
               // A shared link to the public Careers / Contact us page (?go=careers)
               // opens it straight away for visitors, without the sign-in screen.
@@ -13770,6 +15208,17 @@
       })(); break;
       case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
       case 'backup-now': fsCall('backupNow', {}, function(d){ return '💾 Backup saved ('+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
+      case 'money-move':
+        confirmModal('Move all income and expense records to protected storage? A backup is made first. This only needs doing once.', function(){
+          // Send any unsaved change first so nothing is left behind.
+          flushSync();
+          toast('Moving money records…', {duration:4000});
+          firebase.functions().httpsCallable('migrateMoneyRecords')({}).then(function(r){
+            var d = (r && r.data) || {};
+            toast(d.already ? 'Money records were already protected.' : '🔒 Done — '+((d.counts&&d.counts.incomes)||0)+' incomes and '+((d.counts&&d.counts.expenses)||0)+' expenses are now protected.');
+          }).catch(function(err){ toast((err && err.message) || 'Could not move the records — nothing was changed. Check the functions are deployed.'); });
+        }, {danger:false, confirmLabel:'Move now', title:'Protect money records'});
+        break;
       case 'cloud-backups-list': if(!(window.firebase && firebase.functions)) break; firebase.functions().httpsCallable('listBackups')({}).then(function(r){ cloudBackups = (r.data && r.data.backups) || []; render(); }).catch(function(err){ toast((err&&err.message)||'Could not load the backups.'); }); break;
       case 'cloud-backup-download': case 'cloud-backup-restore': (function(){
         var bname = parts.slice(1).join(':'); toast('Fetching the backup…', {duration:2000});
@@ -14036,6 +15485,8 @@
         confirmModal('Delete this entry?', function(){
           mutate(function(s){
             var d = (s.livestock||{})[a1]; if(!d) return;
+            var gone = (d.journal||[]).find(function(j){ return j.id===a2; });
+            if(gone && gone.linkedIncomeId) s.incomes = (s.incomes||[]).filter(function(x){ return x.id!==gone.linkedIncomeId; });
             d.journal = (d.journal||[]).filter(function(j){return j.id!==a2;});
           });
         });
@@ -14310,6 +15761,45 @@
         break;
       }
       case 'open-add-inventory': openModal(inventoryFormHtml()); break;
+      case 'open-money-payment': openModal(moneyPaymentFormHtml(a1, a2)); break;
+      case 'mgmt-xlsx': mgmtReportsXlsx(a1 || null); break;
+      case 'att-checkin': {
+        var ciNow = new Date(), ciLate = (farmRules && farmRules().workStart) ? (pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes()) > farmRules().workStart) : false;
+        markAttendance(currentUser.uid, ciLate ? 'late' : 'present', {date:todayISO(), toast:'Checked in at '+pad2(ciNow.getHours())+':'+pad2(ciNow.getMinutes())+'.'});
+        break;
+      }
+      case 'att-mark': markAttendance(a1, a2); break;
+      case 'open-staff-hr': openModal(staffHrFormHtml(a1)); break;
+      case 'open-leave-request': openModal(leaveFormHtml(false)); break;
+      case 'open-leave-record': openModal(leaveFormHtml(true)); break;
+      case 'leave-decide': openModal(leaveDecisionFormHtml(a1, a2)); break;
+      case 'leave-cancel':
+        confirmModal('Cancel this leave request?', function(){ hrWrite(db.collection('leaveRequests').doc(a1).update({status:'cancelled', cancelledAtMs:Date.now()}), 'Request cancelled.'); }, {confirmLabel:'Cancel request'});
+        break;
+      case 'open-add-duty': openModal(dutyFormHtml()); break;
+      case 'edit-duty': openModal(dutyFormHtml(a1)); break;
+      case 'open-duty-done': openModal(dutyDoneFormHtml(a1)); break;
+      case 'duty-reopen': hrWrite(db.collection('duties').doc(a1).update({status:'open', doneAtMs:null, doneBy:null}), 'Reopened.'); break;
+      case 'delete-duty': confirmModal('Delete this duty?', function(){ hrWrite(db.collection('duties').doc(a1).delete(), 'Deleted.'); }); break;
+      case 'open-add-review': openModal(reviewFormHtml(a1)); break;
+      case 'edit-review': openModal(reviewFormHtml(null, a1)); break;
+      case 'delete-review': confirmModal('Delete this review?', function(){ hrWrite(db.collection('performanceReviews').doc(a1).delete(), 'Deleted.'); }); break;
+      case 'open-review-ack': openModal(reviewAckFormHtml(a1)); break;
+      case 'open-invoice': openInvoice(a1); break;
+      case 'print-invoice': { var invX = (state.incomes||[]).find(function(i){ return i.id===a1; }); printReceiptNow(invX ? invoiceHTML(invX) : null); break; }
+      case 'open-supplier': ui.supplierId = a1; if(ui.section!=='suppliers') goToSection('suppliers'); else render(); break;
+      case 'close-supplier': ui.supplierId = null; render(); break;
+      case 'open-add-supplier': openModal(supplierFormHtml()); break;
+      case 'edit-supplier': openModal(supplierFormHtml(a1)); break;
+      case 'open-supplier-purchase': openModal(moneyFormHtml('expense', null, {supplierId:a1})); break;
+      case 'delete-supplier': {
+        var dsN = supplierStats(a1).count;
+        confirmModal(dsN ? 'Delete this supplier? Their '+dsN+' purchase'+(dsN===1?' stays':'s stay')+' in Expenses, without a supplier name.' : 'Delete this supplier?', function(){
+          mutate(function(s){ s.suppliers = (s.suppliers||[]).filter(function(x){ return x.id!==a1; }); (s.expenses||[]).forEach(function(x){ if(x.supplierId===a1) delete x.supplierId; }); });
+          ui.supplierId = null;
+        });
+        break;
+      }
       case 'edit-inventory': openModal(inventoryFormHtml(a1)); break;
       case 'adjust-inventory': openModal(inventoryAdjustFormHtml(a1)); break;
       case 'delete-inventory':
@@ -14322,6 +15812,28 @@
         });
         break;
       case 'open-add-breeding': openModal(breedingFormHtml()); break;
+      case 'open-add-breeding-for': openModal(breedingFormHtml(a1, null, a2)); break;
+      case 'open-animal': ui.animalId = a2; openSpeciesPage(a1, a1+'-animal'); break;
+      case 'open-add-animal': openModal(animalFormHtml(a1)); break;
+      case 'edit-animal': openModal(animalFormHtml(a1, a2)); break;
+      case 'open-animal-weight': openModal(animalWeightFormHtml(a1, a2)); break;
+      case 'open-animal-exit': openModal(animalExitFormHtml(a1, a2)); break;
+      case 'open-animal-health': openModal(healthFormHtml(null, {species:a1, animalId:a2, type:'vaccination'})); break;
+      case 'delete-animal-weight':
+        confirmModal('Delete this weight?', function(){
+          mutate(function(s){ var d = s.livestock && s.livestock[a1]; var an = d && (d.animals||[]).find(function(x){ return x.id===a2; }); if(an) an.weights = (an.weights||[]).filter(function(w){ return w.id!==a3; }); });
+        });
+        break;
+      case 'animal-restore':
+        confirmModal('Put this animal back on the farm? A linked sale in Income is removed.', function(){
+          mutate(function(s){
+            var d = s.livestock && s.livestock[a1]; var an = d && (d.animals||[]).find(function(x){ return x.id===a2; }); if(!an) return;
+            if(an.exit && an.exit.linkedIncomeId) s.incomes = (s.incomes||[]).filter(function(x){ return x.id!==an.exit.linkedIncomeId; });
+            an.status = 'active'; an.exit = null;
+          });
+          toast('Back on the farm.');
+        });
+        break;
       case 'edit-breeding': openModal(breedingFormHtml(a1, a2)); break;
       case 'open-breeding-birth': openModal(breedingBirthFormHtml(a1, a2)); break;
       case 'delete-breeding':
@@ -14371,15 +15883,14 @@
       }
       case 'remove-photo': {
         var rpType=a1, rpId=a2;
-        var rpArrName = ATTACH_ARRAY_BY_TYPE[rpType];
-        var rpRec = rpArrName ? (state[rpArrName]||[]).find(function(x){return x.id===rpId;}) : null;
+        var rpRec = photoRecordIn(state, rpType, rpId);
         var rpOldURL = rpRec && rpRec.photoURL;
         mutate(function(s){
-          var rec = (s[rpArrName]||[]).find(function(x){return x.id===rpId;});
+          var rec = photoRecordIn(s, rpType, rpId);
           if(rec) rec.photoURL = null;
         });
         if(storage && rpOldURL){ try{ storage.refFromURL(rpOldURL).delete().catch(function(){}); }catch(e){} }
-        openModal(rpType==='health' ? healthFormHtml(rpId) : moneyFormHtml('expense', rpId));
+        reopenAfterPhoto(rpType, rpId);
         break;
       }
       case 'restore-trash': restoreTrashItem(a1); break;
@@ -14798,6 +16309,25 @@
     if(name.indexOf('health-filter:')===0){
       ui.healthFilter = Object.assign({}, ui.healthFilter||{}); ui.healthFilter[name.split(':')[1]] = el.value;
       setPageFor('health-log', 1); render(); return;
+    }
+    if(name==='att-date'){ ui.attDate = el.value || null; render(); return; }
+    if(name.indexOf('duty-filter:')===0){ ui.dutyFilter = Object.assign({}, ui.dutyFilter||{}); ui.dutyFilter[name.split(':')[1]] = el.value; render(); return; }
+    if(name==='money-pay-status'){
+      var mpe = document.getElementById('money-credit-extra'), mpp = document.getElementById('money-part-row');
+      if(mpe) mpe.style.display = el.value==='paid' ? 'none' : 'grid';
+      if(mpp) mpp.style.display = el.value==='part' ? 'flex' : 'none';
+      return;
+    }
+    if(name.indexOf('supplier-filter:')===0){
+      ui.supplierFilter = Object.assign({}, ui.supplierFilter||{}); ui.supplierFilter[name.split(':')[1]] = el.value;
+      setPageFor('suppliers', 1); render(); return;
+    }
+    if(name.indexOf('animal-filter:')===0){
+      var afParts = name.split(':');
+      ui.animalFilter = ui.animalFilter || {};
+      ui.animalFilter[afParts[1]] = Object.assign({}, ui.animalFilter[afParts[1]]||{});
+      ui.animalFilter[afParts[1]][afParts[2]] = el.value;
+      setPageFor('animals-'+afParts[1], 1); render(); return;
     }
     if(name.indexOf('inv-filter:')===0){
       ui.invFilter = Object.assign({}, ui.invFilter||{}); ui.invFilter[name.split(':')[1]] = el.value;
@@ -15468,11 +16998,29 @@
     if(name==='livestock-journal'){
       var ljSpKey = val('species'), ljId = val('id') || null;
       var ljDate = val('date'), ljQty = Math.max(0, Number(val('quantity')||0)), ljNote = val('note') || '';
+      var ljSp = livestockSpecies(ljSpKey);
+      if(!ljDate || ljDate > todayISO()){ toast('Pick a date up to today.'); return; }
+      var ljUses = {}, ljUsed = 0;
+      if(isMilkJournal(ljSp)){
+        MILK_USES.forEach(function(u){ var v = Math.max(0, Number(val(u[0])||0)); ljUses[u[0]] = Math.round(v*10)/10; ljUsed += v; });
+        if(ljUsed > ljQty + 0.001){ toast('Sold, home, calves and spoiled add up to '+(Math.round(ljUsed*10)/10)+' L — more than the '+ljQty+' L milked.'); return; }
+      }
+      var ljPriceRaw = Number(val('pricePerL')||0), ljCur = val('currency'), ljBuyer = String(val('buyer')||'').trim();
       mutate(function(s){
         s.livestock = s.livestock || {};
         var d = s.livestock[ljSpKey] = s.livestock[ljSpKey] || {herd:[], journal:[]};
-        if(ljId){ var j = d.journal.find(function(x){return x.id===ljId;}); if(j){ j.date=ljDate; j.quantity=ljQty; j.note=ljNote; } }
-        else { d.journal.push({id:uid('lvj'), date:ljDate, quantity:ljQty, note:ljNote}); }
+        var j = ljId ? d.journal.find(function(x){return x.id===ljId;}) : null;
+        if(!j){ j = {id:uid('lvj')}; d.journal.push(j); }
+        j.date = ljDate; j.quantity = ljQty; j.note = ljNote;
+        if(isMilkJournal(ljSp)){
+          Object.keys(ljUses).forEach(function(k){ if(ljUses[k]) j[k] = ljUses[k]; else delete j[k]; });
+          if(val('pricePerL')!==null){
+            j.pricePerL = ljPriceRaw>0 ? fromCurrency(ljPriceRaw, ljCur) : 0;
+            j.buyer = ljBuyer;
+            var rev = Math.round((j.soldL||0) * j.pricePerL * 100)/100;
+            syncAnimalMoney(s, j, 'linkedIncomeId', 'incomes', rev, ljDate, (ljSp && ljSp.incomeCategory) || 'Milk Sales', 'Milk: '+(j.soldL||0)+' L sold'+(ljBuyer?' to '+ljBuyer:''));
+          }
+        }
       });
       closeModal(); toast(ljId?'Saved.':'Logged.');
       return;
@@ -15590,7 +17138,7 @@
       if(readOnly || !isAdminLevel()) return;
       var rn = function(k, lo, hi){ var v = val(k); if(v==='' || v==null) return null; var n = Number(v); return isFinite(n) ? Math.max(lo, Math.min(hi, n)) : null; };
       var tray = rn('traySize', 6, 60) || 30;
-      mutate(function(s){ s.settings.traySize = tray; s.settings.rules = { eggPriceTray:rn('eggPriceTray', 0, 100000), eggPricePiece:rn('eggPricePiece', 0, 10000), milkPriceLitre:rn('milkPriceLitre', 0, 10000), fyStartMonth:rn('fyStartMonth', 1, 12) || 1, payDay:rn('payDay', 1, 31) }; });
+      mutate(function(s){ s.settings.traySize = tray; s.settings.rules = { eggPriceTray:rn('eggPriceTray', 0, 100000), eggPricePiece:rn('eggPricePiece', 0, 10000), milkPriceLitre:rn('milkPriceLitre', 0, 10000), fyStartMonth:rn('fyStartMonth', 1, 12) || 1, payDay:rn('payDay', 1, 31), workStart: /^\d{2}:\d{2}$/.test(val('workStart')||'') ? val('workStart') : '' }; });
       toast('Farm rules saved.');
       return;
     }
@@ -16035,6 +17583,13 @@
       var brSpecies = livestockSpecies(brSp);
       if(!brSpecies){ toast('Pick the animals.'); return; }
       var brDate = val('date'), brFemale = (val('female')||'').trim();
+      // A registered female/male picked from the list decides the species
+      // and fills in the name, so the mating shows on that animal's profile.
+      var brFRef = String(val('femaleRef')||'').split('~'), brMRef = String(val('maleRef')||'').split('~');
+      var brFemaleId = null, brMaleId = null, brMaleName = (val('male')||'').trim();
+      if(brFRef[1]){ var brFa = animalById(brFRef[0], brFRef[1]); if(brFa){ brSp = brFRef[0]; brSpecies = livestockSpecies(brSp); brFemaleId = brFa.id; brFemale = animalLabel(brFa); } }
+      if(brMRef[1] && brMRef[0]===brSp){ var brMa = animalById(brMRef[0], brMRef[1]); if(brMa){ brMaleId = brMa.id; brMaleName = animalLabel(brMa); } }
+      if(brFemaleId && brMRef[1] && brMRef[0]!==brSp){ toast('The male must be the same kind of animal as the female.'); return; }
       if(!brDate || !brFemale){ toast('Enter the date and the female.'); return; }
       var brExpected = val('expectedDate') || (gestationDaysFor(brSp) ? addDaysISO(brDate, gestationDaysFor(brSp)) : null);
       if(brExpected && brExpected < brDate){ toast('The expected birth can\'t be before the mating date.'); return; }
@@ -16044,11 +17599,78 @@
         d.breedings = Array.isArray(d.breedings) ? d.breedings : [];
         var b = brId ? d.breedings.find(function(x){ return x.id===brId; }) : null;
         if(!b){ b = {id:uid('brd'), outcome:'pending'}; d.breedings.push(b); }
-        b.date = brDate; b.female = brFemale; b.male = (val('male')||'').trim(); b.method = val('method')||'natural';
+        b.date = brDate; b.female = brFemale; b.male = brMaleName; b.method = val('method')||'natural';
+        b.femaleId = brFemaleId; b.maleId = brMaleId;
         b.expectedDate = brExpected; b.note = (val('note')||'').trim();
         var oc = val('outcome'); if(oc && b.outcome!=='born') b.outcome = oc;
       });
       closeModal(); toast(brId ? 'Saved.' : 'Mating recorded'+(brExpected ? ' — expected around '+fmtDate(parseISO(brExpected))+'.' : '.'));
+      return;
+    }
+    if(name==='animal'){
+      var anSp = val('species'), anId = val('id') || null, anSpecies = livestockSpecies(anSp);
+      if(!anSpecies || !speciesHasRegister(anSpecies)){ toast('Pick the animals.'); return; }
+      var anTag = String(val('tag')||'').trim(), anName = String(val('name')||'').trim();
+      var anDob = val('dob') || '', anAdded = val('dateAdded') || todayISO();
+      var anErr = function(msg){ var el = document.getElementById('animal-form-error'); if(el) el.innerHTML = '<div class="cattle-form-error">'+esc(msg)+'</div>'; else toast(msg); };
+      if(anDob && anDob > todayISO()) return anErr('The date of birth can\'t be in the future.');
+      if(anDob && anAdded < anDob) return anErr('The date added can\'t be before the date of birth.');
+      if(anTag && animalsOf(anSp).some(function(x){ return x.id!==anId && String(x.tag||'').toLowerCase()===anTag.toLowerCase(); })) return anErr('Tag “'+anTag+'” is already used by another '+anSpecies.singular+'. Each animal needs its own tag.');
+      var anWeight = Number(val('weightKg')||0);
+      var anCostRaw = Number(val('acquisitionCost')||0), anCur = val('currency');
+      var anSaved = null;
+      mutate(function(s){
+        s.livestock = s.livestock || {};
+        var d = s.livestock[anSp] = s.livestock[anSp] || {herd:[], journal:[]};
+        d.animals = Array.isArray(d.animals) ? d.animals : [];
+        var a = anId ? d.animals.find(function(x){ return x.id===anId; }) : null;
+        if(!a){ a = {id:uid('ani'), status:'active', weights:[]}; d.animals.push(a); }
+        a.tag = anTag || a.tag || nextAnimalTag(s, anSp); a.name = anName;
+        if(val('kind')) a.kind = val('kind');
+        a.sex = val('sex') || 'unknown'; a.breed = String(val('breed')||'').trim();
+        a.dob = anDob; a.dateAdded = anAdded; a.source = val('source') || 'bought';
+        a.damId = val('damId') || null; a.sire = String(val('sire')||'').trim();
+        ['purpose','cage','colour','registration'].forEach(function(k){ var v = val(k); if(v!==null) a[k] = String(v).trim(); });
+        a.note = String(val('note')||'').trim();
+        if(!anId && anWeight>0) a.weights = [{id:uid('wt'), date:todayISO(), kg:Math.round(anWeight*100)/100, note:'At registration'}];
+        var cost = anCostRaw>0 ? fromCurrency(anCostRaw, anCur) : 0;
+        a.acquisitionCost = cost;
+        syncAnimalMoney(s, a, 'linkedAcqExpenseId', 'expenses', cost, anAdded, 'Livestock Purchase', 'Bought '+anSpecies.singular+' '+(a.name||a.tag));
+        anSaved = a.id;
+      });
+      closeModal();
+      toast(anId ? 'Saved.' : 'Registered as '+(animalById(anSp, anSaved)||{}).tag+'.');
+      if(!anId){ ui.animalId = anSaved; setView('livestock', anSp+'-animal'); render(); }
+      return;
+    }
+    if(name==='animal-weight'){
+      var wSp = val('species'), wId = val('id'), wDate = val('date'), wKg = Number(val('kg')||0);
+      var wA = animalById(wSp, wId);
+      if(!wA){ toast('That animal is no longer listed.'); closeModal(); return; }
+      if(!(wKg>0) || wKg>2000){ toast('Enter a weight in kg.'); return; }
+      if(!wDate || wDate > todayISO() || (wA.dob && wDate < wA.dob)){ toast('Pick a date between birth and today.'); return; }
+      mutate(function(s){
+        var a = s.livestock[wSp].animals.find(function(x){ return x.id===wId; }); if(!a) return;
+        a.weights = (a.weights||[]).filter(function(w){ return w.date!==wDate; }).concat([{id:uid('wt'), date:wDate, kg:Math.round(wKg*100)/100, note:String(val('note')||'').trim()}]);
+      });
+      closeModal(); toast('Weight saved.');
+      return;
+    }
+    if(name==='animal-exit'){
+      var xSp = val('species'), xId = val('id'), xReason = val('reason') || 'sold', xDate = val('date');
+      var xA = animalById(xSp, xId), xSpecies = livestockSpecies(xSp);
+      if(!xA || !xSpecies){ toast('That animal is no longer listed.'); closeModal(); return; }
+      if(!xDate || xDate > todayISO() || (xA.dateAdded && xDate < xA.dateAdded)){ toast('Pick a date between when it was added and today.'); return; }
+      var xAmtRaw = Number(val('saleAmount')||0), xCur = val('currency');
+      mutate(function(s){
+        var a = s.livestock[xSp].animals.find(function(x){ return x.id===xId; }); if(!a) return;
+        var exit = Object.assign({}, a.exit||{}, {date:xDate, reason:xReason, note:String(val('note')||'').trim(), buyer:String(val('buyer')||'').trim()});
+        var amt = (xReason==='sold' && xAmtRaw>0) ? fromCurrency(xAmtRaw, xCur) : 0;
+        exit.saleAmount = amt;
+        syncAnimalMoney(s, exit, 'linkedIncomeId', 'incomes', amt, xDate, xSpecies.incomeCategory || 'Other', 'Sold '+xSpecies.singular+' '+(a.name||a.tag)+(exit.buyer?' to '+exit.buyer:''));
+        a.exit = exit; a.status = xReason;
+      });
+      closeModal(); toast(xReason==='sold' ? 'Sale recorded.' : 'Recorded.');
       return;
     }
     if(name==='breeding-birth'){
@@ -16057,20 +17679,30 @@
       var bbSpecies = livestockSpecies(bbSp);
       if(!bbSpecies || !bbDate){ toast('Pick the date of birth.'); return; }
       if(!bbAlive && !bbDead){ toast('Enter how many were born.'); return; }
-      var bbAdd = !!val('addToHerd');
+      var bbMode = val('addMode') || (val('addToHerd') ? 'herd' : 'none');
+      var bbAdd = bbMode!=='none';
       mutate(function(s){
         var d = s.livestock && s.livestock[bbSp]; if(!d || !Array.isArray(d.breedings)) return;
         var b = d.breedings.find(function(x){ return x.id===bbId; }); if(!b) return;
         b.outcome = 'born'; b.bornDate = bbDate; b.bornCount = bbAlive; b.bornDead = bbDead;
         if(val('note')) b.note = ((b.note?b.note+' · ':'')+val('note')).slice(0, 300);
-        if(bbAdd && bbAlive>0){
+        if(bbMode==='register' && bbAlive>0){
+          d.animals = Array.isArray(d.animals) ? d.animals : [];
+          b.youngIds = [];
+          for(var yi=0; yi<bbAlive; yi++){
+            var young = {id:uid('ani'), tag:nextAnimalTag(s, bbSp), name:'', sex:'unknown', breed:'', dob:bbDate, dateAdded:bbDate, source:'born', damId:b.femaleId||null, sire:b.male||'', status:'active', weights:[], note:'Born to '+(b.female||'')};
+            var dam = b.femaleId ? d.animals.find(function(x){ return x.id===b.femaleId; }) : null;
+            if(dam){ young.breed = dam.breed||''; if(dam.kind) young.kind = dam.kind; }
+            d.animals.push(young); b.youngIds.push(young.id);
+          }
+        } else if(bbMode==='herd' && bbAlive>0){
           d.herd = Array.isArray(d.herd) ? d.herd : [];
           var hb = {id:uid('herd'), dateAdded:bbDate, label:'Born to '+(b.female||bbSpecies.label), count:bbAlive, source:'Born on the farm', removals:[]};
           d.herd.push(hb); b.herdId = hb.id;
         }
       });
       closeModal();
-      if(bbAlive) celebrate({ title:'🎉 '+bbAlive+' '+(bbAlive===1?bbSpecies.singular:bbSpecies.plural)+' born!', subtitle: bbAdd ? 'Added to the '+bbSpecies.label+' herd.' : 'Birth recorded.' });
+      if(bbAlive) celebrate({ title:'🎉 '+bbAlive+' '+(bbAlive===1?bbSpecies.singular:bbSpecies.plural)+' born!', subtitle: bbMode==='register' ? 'Registered with their own tags — set each one\'s sex from its profile.' : (bbAdd ? 'Added to the '+bbSpecies.label+' herd.' : 'Birth recorded.') });
       else toast('Birth recorded.');
       return;
     }
@@ -16109,14 +17741,131 @@
     if(name==='expense' || name==='income'){
       var mid = val('id') || null, mdate = val('date'), category = val('category'), currency = val('currency');
       var amountRaw = Number(val('amount')||0), mnote = val('note') || '';
+      if(!mdate || mdate > todayISO()){ toast('Pick a date up to today.'); return; }
+      if(!(amountRaw>0)){ toast('Enter an amount above zero.'); return; }
+      var mPay = val('paymentStatus') || 'paid', mDue = val('dueDate') || null, mPaidNowRaw = Number(val('paidNow')||0);
+      if(mDue && mDue < mdate){ toast('The due date can\'t be before the '+name+' date.'); return; }
+      if(mPay==='part' && !(mPaidNowRaw>0 && mPaidNowRaw < amountRaw)){ toast('“Paid now” must be more than 0 and less than the amount.'); return; }
       mutate(function(s){
         var amount = fromCurrency(amountRaw, currency);
         var list = name==='expense' ? s.expenses : s.incomes;
-        if(mid){ var x = list.find(function(i){return i.id===mid;}); if(x){ x.date=mdate; x.category=category; x.amount=amount; x.note=mnote; } }
-        else list.push({id:uid(name==='expense'?'exp':'inc'), date:mdate, category:category, amount:amount, note:mnote, recordedByRole: roleLabel(currentUser)});
+        var x = mid ? list.find(function(i){return i.id===mid;}) : null;
+        if(x){ x.date=mdate; x.category=category; x.amount=amount; x.note=mnote; }
+        else { x = {id:uid(name==='expense'?'exp':'inc'), date:mdate, category:category, amount:amount, note:mnote, recordedByRole: roleLabel(currentUser)}; list.push(x); }
+        // Who it is with, and whether it is paid (see SUPPLIERS, CREDIT & BALANCES).
+        if(name==='income'){ var cid = val('customerId'); if(cid!==null){ if(cid) x.customerId = cid; else delete x.customerId; } }
+        else { var sid = val('supplierId'); if(sid!==null){ if(sid) x.supplierId = sid; else delete x.supplierId; } }
+        if(mPay==='paid'){ delete x.paymentStatus; delete x.dueDate; delete x.payments; }
+        else {
+          x.paymentStatus = 'owed';
+          if(mDue) x.dueDate = mDue; else delete x.dueDate;
+          x.payments = Array.isArray(x.payments) ? x.payments : [];
+          if(mPay==='part') x.payments = [{id:uid('pay'), date:mdate, amount:fromCurrency(mPaidNowRaw, currency), method:'At the time', note:''}];
+        }
       });
       closeModal(); toast('Saved.');
       checkMonthlyEggProfitCelebration();
+      return;
+    }
+    if(name==='staff-hr'){
+      var shUid = val('uid'); if(!shUid || !isHrManagerUI()) return;
+      var shDays = Number(val('leaveDays'));
+      if(!(shDays>=0 && shDays<=60)){ toast('Annual leave must be between 0 and 60 days.'); return; }
+      var shRec = { department:String(val('department')||'').trim().slice(0,40), startDate:val('startDate')||'', contract:val('contract')||'permanent', leaveDays:shDays,
+        emergencyName:String(val('emergencyName')||'').trim(), emergencyPhone:String(val('emergencyPhone')||'').trim(), notes:String(val('notes')||'').trim(), updatedAtMs:Date.now(), updatedBy:currentUser.uid };
+      hr.profiles[shUid] = shRec; closeModal(); render();
+      hrWrite(db.collection('staffProfiles').doc(shUid).set(shRec), 'HR details saved.');
+      return;
+    }
+    if(name==='leave-request'){
+      var lrOther = !!val('forOther'), lrUid = lrOther ? val('uid') : currentUser.uid;
+      var lrStart = val('start'), lrEnd = val('end'), lrType = val('type') || 'annual';
+      if(!lrUid){ toast('Choose the person.'); return; }
+      if(!lrStart || !lrEnd || lrEnd < lrStart){ toast('The last day can\'t be before the first day.'); return; }
+      var lrDays = leaveDaysBetween(lrStart, lrEnd);
+      if(!lrDays){ toast('Those dates have no working days (Monday–Saturday).'); return; }
+      var lrClash = hr.leave.find(function(l){ return l.uid===lrUid && (l.status==='pending'||l.status==='approved') && l.start<=lrEnd && l.end>=lrStart; });
+      if(lrClash){ toast('There is already leave '+(lrClash.status==='pending'?'requested':'approved')+' for some of those days.'); return; }
+      var lrRec = { uid:lrUid, type:lrType, start:lrStart, end:lrEnd, days:lrDays, reason:String(val('reason')||'').trim().slice(0,300),
+        status: lrOther ? 'approved' : 'pending', createdAtMs:Date.now(), createdBy:currentUser.uid };
+      if(lrOther){ lrRec.decidedBy = currentUser.uid; lrRec.decidedAtMs = Date.now(); }
+      closeModal();
+      hrWrite(db.collection('leaveRequests').add(lrRec), lrOther ? 'Leave recorded ('+lrDays+' day'+(lrDays===1?'':'s')+').' : 'Request sent — '+lrDays+' day'+(lrDays===1?'':'s')+'.');
+      return;
+    }
+    if(name==='leave-decision'){
+      var ldId = val('id'), ldDec = val('decision');
+      if(ldDec!=='approved' && ldDec!=='rejected') return;
+      closeModal();
+      hrWrite(db.collection('leaveRequests').doc(ldId).update({status:ldDec, decisionNote:String(val('decisionNote')||'').trim().slice(0,200), decidedBy:currentUser.uid, decidedAtMs:Date.now()}), ldDec==='approved'?'Leave approved.':'Leave declined.');
+      return;
+    }
+    if(name==='duty'){
+      var duId = val('id') || null, duTitle = String(val('title')||'').trim(), duWho = val('assigneeUid');
+      if(!duTitle || !duWho){ toast('Enter the duty and who it is for.'); return; }
+      var duRec = { title:duTitle.slice(0,120), details:String(val('details')||'').trim().slice(0,500), assigneeUid:duWho, dueDate:val('dueDate')||'', priority:val('priority')||'normal' };
+      closeModal();
+      if(duId) hrWrite(db.collection('duties').doc(duId).update(duRec), 'Saved.');
+      else hrWrite(db.collection('duties').add(Object.assign(duRec, {status:'open', createdBy:currentUser.uid, createdAtMs:Date.now()})), 'Duty assigned to '+staffNameByUid(duWho)+'.');
+      return;
+    }
+    if(name==='duty-done'){
+      closeModal();
+      hrWrite(db.collection('duties').doc(val('id')).update({status:'done', doneAtMs:Date.now(), doneBy:currentUser.uid, doneNote:String(val('doneNote')||'').trim().slice(0,200)}), 'Marked done.');
+      return;
+    }
+    if(name==='review'){
+      var rvId = val('id') || null, rvUid = val('uid'), rvDate = val('date');
+      if(!rvUid || !rvDate || rvDate > todayISO()){ toast('Pick a date up to today.'); return; }
+      var rvRatings = {}; REVIEW_AREAS.forEach(function(a){ var v = Number(val('rate_'+a[0])||0); if(v>=1 && v<=5) rvRatings[a[0]] = v; });
+      if(!Object.keys(rvRatings).length){ toast('Give at least one rating.'); return; }
+      var rvRec = { uid:rvUid, period:String(val('period')||'').trim().slice(0,40), date:rvDate, ratings:rvRatings,
+        strengths:String(val('strengths')||'').trim(), improvements:String(val('improvements')||'').trim(), goals:String(val('goals')||'').trim(),
+        shared:!!val('shared'), reviewerUid:currentUser.uid, updatedAtMs:Date.now() };
+      closeModal();
+      if(rvId) hrWrite(db.collection('performanceReviews').doc(rvId).update(rvRec), 'Review saved.');
+      else hrWrite(db.collection('performanceReviews').add(rvRec), rvRec.shared ? 'Review saved and shared.' : 'Review saved (private).');
+      return;
+    }
+    if(name==='review-ack'){
+      closeModal();
+      hrWrite(db.collection('performanceReviews').doc(val('id')).update({acknowledgedAtMs:Date.now(), employeeComment:String(val('employeeComment')||'').trim().slice(0,400)}), 'Thanks — marked as read.');
+      return;
+    }
+    if(name==='money-payment'){
+      var mpKind = val('kind'), mpId = val('id'), mpDate = val('date');
+      var mpList = mpKind==='expense' ? state.expenses : state.incomes;
+      var mpX = (mpList||[]).find(function(i){ return i.id===mpId; });
+      if(!mpX){ toast('That record is no longer listed.'); closeModal(); return; }
+      var mpAmt = fromCurrency(Number(val('amount')||0), state.settings.displayCurrency);
+      var mpBal = moneyBalance(mpX);
+      if(!(mpAmt>0)){ toast('Enter an amount above zero.'); return; }
+      if(mpAmt > mpBal + 0.01){ toast('That is more than the '+fmtMoney(mpBal).replace(/&nbsp;/g,' ')+' still due.'); return; }
+      if(!mpDate || mpDate > todayISO() || mpDate < mpX.date){ toast('Pick a date between the '+mpKind+' date and today.'); return; }
+      mutate(function(s){
+        var x = (mpKind==='expense' ? s.expenses : s.incomes).find(function(i){ return i.id===mpId; }); if(!x) return;
+        x.paymentStatus = 'owed';
+        x.payments = (x.payments||[]).concat([{id:uid('pay'), date:mpDate, amount:Math.round(mpAmt*100)/100, method:val('method')||'Cash', note:String(val('note')||'').trim()}]);
+      });
+      closeModal();
+      var mpAfter = (mpKind==='expense' ? state.expenses : state.incomes).find(function(i){ return i.id===mpId; });
+      toast(mpAfter && moneyBalance(mpAfter)<=0 ? 'Paid in full.' : 'Payment recorded.');
+      return;
+    }
+    if(name==='supplier'){
+      var spId = val('id') || null, spName = String(val('name')||'').trim();
+      if(!spName){ toast('Give the supplier a name.'); return; }
+      if(suppliersList().some(function(x){ return x.id!==spId && String(x.name||'').toLowerCase()===spName.toLowerCase(); })){ toast('A supplier called “'+spName+'” already exists.'); return; }
+      var spNew = null;
+      mutate(function(s){
+        s.suppliers = Array.isArray(s.suppliers) ? s.suppliers : [];
+        var x = spId ? s.suppliers.find(function(i){ return i.id===spId; }) : null;
+        if(!x){ x = {id:uid('sup'), createdAt:todayISO()}; s.suppliers.push(x); spNew = x.id; }
+        x.name = spName;
+        ['supplies','phone','email','location','note'].forEach(function(k){ x[k] = String(val(k)||'').trim(); });
+      });
+      closeModal(); toast(spId ? 'Saved.' : 'Supplier added.');
+      if(spNew){ ui.supplierId = spNew; render(); }
       return;
     }
     if(name==='activity-statement-range'){
@@ -17091,6 +18840,7 @@
       });
 
       navigator.serviceWorker.register('sw.js').then(function(reg){
+        if(!reg) return;
         // A phone left open for days shouldn't have to wait for the
         // browser's own (much lazier) background update schedule — nudge it
         // to check whenever the tab is looked at again or comes back online.

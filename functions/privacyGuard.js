@@ -39,8 +39,15 @@ const { sendUrgentPush } = require('./push');
 const MAX_FAILS = 3;
 const DOB_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Signed in AND part of the farm team. A login that exists in Firebase
+// Auth but was never given a team role (e.g. a self-registered account)
+// is refused here, not just later.
 function requireAuth(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const role = request.auth.token && request.auth.token.role;
+  if (role !== 'administrator' && role !== 'coadmin' && role !== 'employee') {
+    throw new HttpsError('permission-denied', 'This account is not part of the farm team. Ask the administrator to add you.');
+  }
   return request.auth;
 }
 // Deliberately `administrator` only, not `coadmin` — same narrower line

@@ -31,16 +31,17 @@ Kenokip Farm keeps a farm's day-to-day records, money and team in one place.
 | --- | --- |
 | 📊 **Dashboard** | Whole-farm overview: animals by type, eggs today, births, sales, deaths and mortality, feed stock, upcoming care, income vs expenses chart, recent activity |
 | 🐔 **Poultry** | Flock batches (hens, cocks, growers, chicks), Guinea Fowl, brooding, daily egg collection, batch profitability, poultry-house sensors |
-| 🐄 **Livestock** | Dairy cattle register with breeding, calving, calf feeding and milk log; goats & sheep, pigs, rabbits, horses, ducks, turkeys, geese, plus any animal type the farm adds |
+| 🐄 **Livestock** | Dairy cattle register with breeding, calving, calf feeding and milk log (sold, home use, calves, spoiled); individual animal register and profiles for goats & sheep, pigs, rabbits, horses and custom types (tags, photos, weights and growth, health and breeding history, sales); ducks, turkeys and geese as groups |
 | 🩺 **Animal Health** | Vaccinations, deworming, treatments, vet visits and symptom notes for every animal, with Healthy / Needs attention / Overdue status and reminders |
 | 💞 **Breeding & Reproduction** | Expected births and hatches, mating records with gestation-based due dates, births added straight to the herd |
 | 🥚 **Production** | Eggs, milk and other yields with 30-day trend charts |
 | 🌾 **Feed & Inventory** | Feed use per animal group, stock on hand and days left; medicines, vaccines, equipment and supplies with low-stock and expiry alerts |
 | 🌱 **Crops** | Planting, harvest and sales |
-| 💰 **Money** | Income, expenses, profit and loss, reports, and a Finance portal with a live balance |
+| 💰 **Money** | Income and expenses in protected storage, credit sales and purchases with payments, printable invoices, suppliers, what customers owe and what you owe, a Finance portal with a live balance, salaries and PDF payslips |
+| 📈 **Reports** | Management summaries (livestock, production, health, inventory, sales and balances, staff) for any period, Excel and PDF exports |
 | 📱 **M-Pesa** | STK Push deposits, automatic detection of Till and Paybill payments, payouts (B2C), account balance, transaction status and payment QR codes; bank payouts through IntaSend |
-| 👥 **Team** | Logins with roles and permissions, approvals, messages, signed receipts, birthdays and kudos |
-| 🔒 **Security** | Authenticator-app (TOTP) codes, fingerprint/Face unlock, PIN lockout and alerts |
+| 👥 **Team** | Logins with roles and permissions, attendance with self check-in, leave requests and approvals, assigned duties, performance reviews, HR details, messages, signed receipts, birthdays and kudos |
+| 🔒 **Security & reliability** | Team-only access enforced by database rules, saving that never overwrites others' work (works offline), weekly backups, Trash, audit log, authenticator-app codes, fingerprint/Face unlock, PIN lockout and alerts |
 | 🔔 **Notifications** | Push notifications even when the app is closed, plus a weekly digest |
 | 🛒 **Installations** | A public order page and an admin page for selling and licensing the app to other farms |
 
@@ -96,7 +97,8 @@ The interface uses one nature-inspired palette (forest green, fresh green, golde
 ├── firestore.rules        Database security rules
 ├── storage.rules          File-storage security rules
 │
-└── docs/                  Setup and how-to guides → see docs/README.md
+├── docs/                  Setup, operations and how-to guides → see docs/README.md
+└── tests/                 About 200 automated checks → see tests/README.md
 ```
 
 ## Getting started
@@ -131,7 +133,7 @@ The app connects to the Firebase project named in `.firebaserc`.
 
 ## Documentation
 
-All setup and how-to guides live in [`docs/`](docs/README.md), grouped by topic: M-Pesa and payments, security and team, notifications and sensors, and running the app for other farms.
+Start with the **[operations guide](docs/OPERATIONS.md)**: putting updates live, who can do what, how data is protected and what to do when something goes wrong. The **[platform audit](docs/AUDIT.md)** records what was reviewed and changed. All setup and how-to guides are in [`docs/`](docs/README.md).
 
 ## License
 

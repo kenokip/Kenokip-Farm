@@ -6,3 +6,12 @@
 video-assets/
 **/secrets.h
 node_modules/
+
+# Test suite (see tests/README.md)
+tests/node_modules
+tests/e2e/out/
+tests/unit/merge-extract.js
+tests/rules/*.log
+tests/rules/firebase-debug.log
+tests/rules/firestore.rules
+tests/rules/storage.rules
