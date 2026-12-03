@@ -15537,6 +15537,15 @@
         if(navGroup){
           var navKids = navGroup.children.filter(function(c){ return sectionAllowed(c.key); });
           if(navKids.length && !navKids.some(function(c){ return c.key===ui.section; })){
+            // The phone's Poultry tab plays the Poultry film first, the same
+            // as picking Poultry on the Dashboard (whatever sector is open,
+            // Whole farm included), then opens its first page.
+            var poultrySector = a1==='poultry-group' && sectorFilmsOn() ? availableSectors().find(function(x){ return x.key==='poultry'; }) : null;
+            if(poultrySector){
+              var firstKid = navKids[0].key;
+              playSectorVideo('poultry', poultrySector, function(){ goToSection(firstKid); });
+              break;
+            }
             goToSection(navKids[0].key);
             break;
           }
