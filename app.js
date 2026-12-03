@@ -9507,10 +9507,12 @@
   // screen. It only ever appears once we know nobody is signed in (so it
   // never gets in the way of a team member's session), and it is loaded
   // on demand, so it costs nothing when it doesn't play. Per-device choice
-  // (Settings → Welcome introduction): 'first' (default — first visit on
-  // this device only), 'always', or 'off'. Replay is always available.
-  var introAuthKnown = false, introChecked = false;
-  function introMode(){ var m = null; try{ m = localStorage.getItem('kf-intro-mode'); }catch(e){} return (m==='always' || m==='off') ? m : 'first'; }
+  // (Settings → Welcome introduction): 'always' (default — every time the
+  // sign-in screen appears: opening the app, after signing out or a session
+  // timeout), 'first' (first visit on this device only), or 'off'.
+  var introAuthKnown = false, gateWasVisible = false, introDoneForGate = false, introSkipNextGate = false;
+  function introMode(){ var m = null; try{ m = localStorage.getItem('kf-intro-mode'); }catch(e){} return (m==='first' || m==='off') ? m : 'always'; }
+  function sessionTimeoutShowing(){ var el = document.getElementById('session-timeout-backdrop'); return !!(el && !el.hidden); }
   function introSeen(){ try{ return localStorage.getItem('kf-intro-seen')==='1'; }catch(e){ return true; } }
   function introWantedNow(){
     var m = introMode();
@@ -9559,8 +9561,8 @@
     }
     return '<div class="card"><div class="card-title"><h3>Welcome introduction</h3><span class="hint">The short farm video before the sign-in screen, on this device</span></div>'+
       '<div class="intro-opts">'+
-        opt('first', 'First visit only', 'Recommended — plays once, then goes straight to sign in')+
-        opt('always', 'Every time', 'Plays whenever the sign-in screen opens')+
+        opt('always', 'Every time', 'Recommended — plays whenever the sign-in screen opens')+
+        opt('first', 'First visit only', 'Plays once on this device, then goes straight to sign in')+
         opt('off', 'Off', 'Never plays by itself')+
       '</div>'+
       '<button class="btn" data-action="intro-replay" style="margin-top:12px">▶ Play the introduction</button>'+
@@ -9571,11 +9573,17 @@
   function updateAuthGate(){
     var gate = document.getElementById('auth-gate');
     if(!gate) return;
-    if(currentUser || guestMode){ gate.hidden = true; gate.innerHTML = ''; return; }
+    if(currentUser || guestMode){ gate.hidden = true; gate.innerHTML = ''; gateWasVisible = false; introDoneForGate = false; return; }
     gate.hidden = false;
     gate.innerHTML = authGateHtml();
-    if(introAuthKnown && !introChecked){
-      introChecked = true;
+    // Play once each time the sign-in screen appears (opening the app,
+    // signing out, a session timeout) — after the "Session Timeout" notice
+    // is dismissed, never on top of it. A guest tapping "Sign in" goes
+    // straight to the form.
+    if(!gateWasVisible){ gateWasVisible = true; introDoneForGate = false; }
+    if(introSkipNextGate){ introSkipNextGate = false; introDoneForGate = true; }
+    if(introAuthKnown && !introDoneForGate && !sessionTimeoutShowing()){
+      introDoneForGate = true;
       if(introWantedNow()) playIntro(false);
     }
   }
@@ -16177,7 +16185,7 @@
         }).catch(function(){ toast('Could not update this — please try again.'); });
         break;
       }
-      case 'guest-signin': guestMode = false; readOnly = false; authGateMode = 'welcome'; authGateError=''; render(); break;
+      case 'guest-signin': introSkipNextGate = true; guestMode = false; readOnly = false; authGateMode = 'welcome'; authGateError=''; render(); break;
       case 'auth-toggle-password': (function(){ var pi = document.getElementById(a1); if(!pi) return; var show = pi.type==='password'; pi.type = show ? 'text' : 'password';
         var eb = document.querySelector('[data-action="auth-toggle-password:'+a1+'"]'); if(eb){ eb.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); eb.title = show ? 'Hide password' : 'Show password'; eb.classList.toggle('on', show); } pi.focus(); })(); break;
       case 'auth-gate-signin': authGateMode = 'signin'; authGateError = ''; authGateNotice = ''; updateAuthGate(); break;
