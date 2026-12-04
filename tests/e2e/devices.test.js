@@ -20,7 +20,7 @@ const PAGES = ['overview','flock','eggs','sensors','livestock','crops','health',
       const fake = pre+fs.readFileSync(path.join(__dirname,'seed.js'),'utf8')+fs.readFileSync(path.join(__dirname,'fake-firebase.js'),'utf8')+'var __u='+JSON.stringify(USERS)+'; Object.keys(__u).forEach(function(k){ window.__fakeDocs[k]=__u[k]; });';
       await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? fake : '' }));
       await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1300);
-      const pick = await page.$('[data-action^="select-sector:poultry"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
+      const pick = await page.$('#panel [data-action^="select-sector:poultry"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
       let visited = 0;
       for(const s of PAGES){
         await page.evaluate(sec => { const b=document.createElement('button'); b.dataset.action='nav:'+sec; document.body.appendChild(b); b.click(); b.parentNode.removeChild(b); }, s);

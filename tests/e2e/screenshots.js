@@ -20,7 +20,7 @@ const H = __dirname;
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html');
   await page.waitForTimeout(800);
   // Pick a sector if the chooser is showing
-  const band = await page.$('[data-action^="select-sector:poultry"]');
+  const band = await page.$('#panel [data-action^="select-sector:poultry"]');
   if(band){ await band.click(); await page.waitForTimeout(300); }
   for(const s of (sections.length?sections:['overview'])){
     await page.evaluate(sec => { const b = document.querySelector('[data-action="nav:'+sec+'"]'); if(b) b.click(); else window.__navMissing = sec; }, s);

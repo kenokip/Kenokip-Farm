@@ -59,7 +59,7 @@ async function boot(browser, who, when, cloud){
   // Owner, Monday 07:00
   const ow = await boot(browser, 'owner', '2026-12-07T07:00:00', cloud);
   const q = ow.page, odocs = () => q.evaluate(() => window.__fakeDocs);
-  const pick = await q.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await q.waitForTimeout(400); }
+  const pick = await q.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await q.waitForTimeout(400); }
   await ow.act('nav:attendance'); await q.waitForTimeout(400);
   const head = await q.textContent('#panel table thead');
   ok(['Shift','In','Out','Hours'].every(h=>head.includes(h)), 'register shows Shift / In / Out / Hours');

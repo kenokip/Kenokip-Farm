@@ -1223,6 +1223,17 @@
       {key:'contact', label:'Contact', icon:NAV_ICONS.contact},
       {key:'settings', label:'Settings', icon:NAV_ICONS.settings}
     ];
+    if(sectorMode()){
+      var secs = availableSectors(), money0 = (sectionAllowed('income')||sectionAllowed('expenses')||sectionAllowed('finance')||sectionAllowed('payroll')) ? {key:'money-group', label:'Money', icon:NAV_ICONS.money, group:true} : null;
+      if(!ui.sector){
+        var tabs = [{key:'overview', label:'Home', icon:NAV_ICONS.dashboard}].concat(secs.slice(0, money0 ? 2 : 3).map(function(x){ return {key:'sector', label:sectorPlainLabel(x).replace('Dairy ',''), icon:sectorNavIcon(x), action:'select-sector:'+x.key}; }));
+        if(money0) tabs.push(money0);
+        return tabs;
+      }
+      var cur = sectorMeta(ui.sector), mods = ui.sector==='poultry' ? ['flock','eggs'] : (ui.sector==='crops' ? ['crops','production'] : ['livestock','health']);
+      return [{key:'overview', label:'Farm', icon:NAV_ICONS.dashboard, action:'sector-all'}, {key:'sector', label:sectorPlainLabel(cur).replace('Dairy ',''), icon:sectorNavIcon(cur)}]
+        .concat(mods.filter(function(k){ return sectionAllowed(k); }).map(function(k){ var it = navItemByKey(k); return {key:k, label: k==='livestock' ? 'Herd' : (k==='eggs' ? 'Eggs' : (k==='flock' ? 'Flock' : it.label)), icon:it.icon}; }));
+    }
     var animals = sectionAllowed('livestock') && !sectionAllowed('flock') ? {key:'livestock', label:'Animals', icon:NAV_ICONS.livestock}
       : (sectionAllowed('flock') ? {key:'poultry-group', label:'Poultry', icon:NAV_ICONS.poultry, group:true} : (sectionAllowed('livestock') ? {key:'livestock', label:'Animals', icon:NAV_ICONS.livestock} : null));
     var money = (sectionAllowed('income')||sectionAllowed('expenses')||sectionAllowed('finance')||sectionAllowed('payroll')) ? {key:'money-group', label:'Money', icon:NAV_ICONS.money, group:true}
@@ -1255,9 +1266,9 @@
     // page this account's role (or the farm's setup) can't open. A group
     // with every child filtered out disappears entirely; a heading only
     // shows when something visible follows it.
-    var groups = NAV_GROUPS.map(function(g){
+    var groups = navGroupsForContext().map(function(g){
       if(g.heading!==undefined) return g;
-      if(!g.children) return sectionAllowed(g.key) ? g : null;
+      if(!g.children) return (g.always || sectionAllowed(g.key)) ? g : null;
       var kids = g.children.filter(function(c){ return sectionAllowed(c.key); });
       return kids.length ? Object.assign({}, g, {children:kids}) : null;
     }).filter(Boolean).filter(function(g, i, arr){
@@ -1274,7 +1285,8 @@
         var activeSp = activeLivestockSpecies();
         if(ui.sector && ui.sector.indexOf('livestock-')===0 && activeSp.length===1) return activeSp[0].label;
       }
-      if(item.key==='overview') return t('title.dashboard', item.label);
+      if(item.key==='overview') return sectorMode() ? item.label : t('title.dashboard', item.label);
+      if(item.key==='sector' || item.key==='switch') return item.label;
       return t('title.'+item.key, item.label);
     }
     function navIcon(item){ return item.icon; }
@@ -1290,7 +1302,8 @@
     var desktopHtml = groups.map(function(g){
       if(g.heading!==undefined) return '<li class="nav-section-label">'+esc(t('nav.'+g.heading.toLowerCase(), g.heading))+'</li>';
       if(!g.children){
-        return '<li><button class="nav-item '+(ui.section===g.key?'active':'')+(guestLocked(g.key)?' nav-locked':'')+'" data-nav-section="'+g.key+'" data-action="nav:'+g.key+'"'+(ui.section===g.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(g)+'</span>'+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span>'+lockHtml(g.key)+'</button></li>';
+        var gAct = !g.action && ui.section===g.key;
+        return '<li><button class="nav-item '+(gAct?'active':'')+(g.cls?' '+g.cls:'')+(guestLocked(g.key)?' nav-locked':'')+'" data-nav-section="'+g.key+'" data-action="'+(g.action||'nav:'+g.key)+'"'+(gAct?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(g)+'</span>'+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span>'+lockHtml(g.key)+'</button></li>';
       }
       var kidsHtml = g.children.map(function(c){
         return '<li><button class="nav-item nav-item-sub '+(ui.section===c.key?'active':'')+(guestLocked(c.key)?' nav-locked':'')+'" data-nav-section="'+c.key+'" data-action="nav:'+c.key+'"'+(ui.section===c.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(c)+'</span>'+badgeHtml(badgeFor(c.key))+'<span class="nav-label">'+esc(navT(c))+'</span>'+lockHtml(c.key)+'</button></li>';
@@ -1329,12 +1342,12 @@
     if(tabbar){
       var primary = mobilePrimaryNav();
       var primaryKeys = primary.map(function(p){ return p.key; });
-      var inPrimary = primaryKeys.indexOf(ui.section)!==-1 || (activeGroup && primaryKeys.indexOf(activeGroup.key)!==-1);
+      var inPrimary = primary.some(function(p){ return !p.action && (p.key===ui.section || (activeGroup && p.key===activeGroup.key)); });
       tabbar.innerHTML = primary.map(function(p){
         var g = navGroupsOnly.find(function(x){ return x.key===p.key; });
-        var isActive = p.group ? (activeGroup && activeGroup.key===p.key) : (ui.section===p.key);
+        var isActive = p.action ? false : (p.group ? (activeGroup && activeGroup.key===p.key) : (ui.section===p.key));
         var n = (g && g.children) ? g.children.reduce(function(a,c){ return a+badgeFor(c.key); },0) : badgeFor(p.key);
-        var action = p.group ? 'nav-group:'+p.key : 'nav:'+p.key;
+        var action = p.action || (p.group ? 'nav-group:'+p.key : 'nav:'+p.key);
         return '<button class="mobile-tab '+(isActive?'active':'')+'" data-action="'+action+'">'+
           '<span class="mobile-tab-ico">'+p.icon+badgeHtml(n)+'</span><span class="mobile-tab-label">'+esc(p.label)+'</span></button>';
       }).join('') +
@@ -1472,9 +1485,21 @@
     return '<nav class="page-nav-controls" aria-label="Page navigation">'+
       '<button type="button" class="page-nav-btn" data-action="nav-back"'+(canBack?' title="Go back to the previous page"':' disabled title="No previous page yet"')+'>'+
         '<span class="page-nav-ico">'+ICONS.chevronLeft+'</span><span class="page-nav-label">'+t('btn.previous','Previous page')+'</span></button>'+
-      '<button type="button" class="page-nav-btn" data-action="nav-home" title="Go to the main farm dashboard">'+
-        '<span class="page-nav-ico">'+ICONS.home+'</span><span class="page-nav-label">'+esc(homeLabel)+'</span></button>'+
+      '<button type="button" class="page-nav-btn" data-action="'+(sectorMode() ? 'sector-all' : 'nav-home')+'" title="Go to the main farm dashboard">'+
+        '<span class="page-nav-ico">'+ICONS.home+'</span><span class="page-nav-label">'+esc(sectorMode() ? 'Whole farm' : homeLabel)+'</span></button>'+
+      navCrumbsHTML()+
     '</nav>';
+  }
+  // Inside a sector: "› Poultry › Egg production" after the two buttons, so
+  // it's always clear which workspace and page you're on.
+  function navCrumbsHTML(){
+    if(!sectorMode() || !ui.sector) return '';
+    var s = sectorMeta(ui.sector); if(!s) return '';
+    var here = ui.section==='sector' ? '' : (navItemByKey(ui.section) || {}).label;
+    return '<span class="crumbs">'+
+      (ui.section==='sector' ? '<span class="crumb-sep">›</span><span class="crumb current">'+esc(sectorPlainLabel(s))+'</span>'
+        : '<span class="crumb-sep">›</span><button type="button" class="crumb" data-action="nav:sector">'+esc(sectorPlainLabel(s))+'</button>'+(here ? '<span class="crumb-sep">›</span><span class="crumb current">'+esc(ui.section==='livestock' ? 'Herd' : here)+'</span>' : ''))+
+    '</span>';
   }
   // Shown instead of the normal app the very first time a brand-new farm
   // document is opened (see migrateState's auto-detect — an existing farm
@@ -1515,6 +1540,7 @@
   function currentThemeZone(sectionKey){
     var z = ZONE_OF_SECTION[sectionKey];
     if(z) return z;
+    if(sectionKey==='sector' && ui && ui.sector) return sectorZone(ui.sector);
     if(false && sectionKey==='overview' && ui && ui.sector){
       if(ui.sector==='poultry') return 'poultry';
       if(ui.sector==='crops') return 'crops';
@@ -1541,7 +1567,7 @@
   // remembered per page (section + its Viewing choice). Works on every
   // section automatically, so new cards get their own tab too. The home
   // Overview dashboard and the Messages feed stay as one page on purpose.
-  var CARD_TABS_SKIP = { overview:1, messages:1, attendance:1, duties:1 };
+  var CARD_TABS_SKIP = { sector:true,  overview:1, messages:1, attendance:1, duties:1 };
   function cardTabKey(label){ return String(label||'').replace(/\([^)]*\)/g,'').replace(/[0-9]+/g,'').replace(/\s+/g,' ').trim(); }
   function applyCardTabs(){
     var panel = document.getElementById('panel');
@@ -1633,6 +1659,16 @@
     }
     setAppChromeHidden(false);
     if(pendingGoSection && (currentUser || guestMode) && sectionAllowed(pendingGoSection)){ ui.section = pendingGoSection; pendingGoSection = null; saveUIPref(); }
+    // Sector workspaces: the Whole farm dashboard means no sector; a page
+    // that belongs to one sector opens inside it (no film — that's only
+    // for choosing a sector). Each sector remembers its last page.
+    if(sectorMode()){
+      var prevSector = ui.sector;
+      if(ui.section==='overview') ui.sector = null;
+      else { var ownSec = sectorOfSection(ui.section); if(ownSec && ownSec!==ui.sector) ui.sector = ownSec; }
+      if(ui.sector!==prevSector) sectorChanged(prevSector);
+      if(ui.sector && ui.section!=='sector' && (sectorOwnSections(ui.sector).indexOf(ui.section)!==-1 || SECTOR_CARE.indexOf(ui.section)!==-1)){ ui.sectorLast = ui.sectorLast || {}; ui.sectorLast[ui.sector] = ui.section; }
+    }
     if(!sectionAllowed(ui.section)){ ui.section = guestHomeSection(); saveUIPref(); }
     renderNav();
     var sec = SECTIONS[ui.section] || SECTIONS.overview;
@@ -2079,19 +2115,10 @@
   // Kept for the once-a-minute greeting refresh (see the setInterval near
   // the bottom of this file): it swaps #overview-greeting in place.
   function overviewGreetingHTML(){ return dashHeroHTML(); }
-  function dashAlertsHTML(){
-    var out = [];
-    if(isAdmin() && !readOnly && cloudMode && !moneySplitActive() && farmSource==='private') out.push('<button type="button" class="dash-alert warn" data-action="nav:settings">'+NAV_ICONS.alert+'<span>Every team member\'s device can currently read income and expenses. Protect them in one step.</span><span class="dash-alert-go">Settings → Backup &amp; data →</span></button>');
-    var overdue = overdueHealthCount();
-    if(overdue>0) out.push('<button type="button" class="dash-alert bad" data-action="nav:health">'+NAV_ICONS.alert+'<span>'+overdue+' health task'+(overdue===1?' is':'s are')+' overdue</span><span class="dash-alert-go">Open Animal Health →</span></button>');
-    if(sectionAllowed('feed')){
-      var fs = feedStockInfo();
-      if(fs.started && fs.low) out.push('<button type="button" class="dash-alert warn" data-action="nav:feed">'+NAV_ICONS.feed+'<span>Feed stock is low — '+fs.onHandKg.toFixed(0)+' kg left'+(fs.daysLeft!=null?' (about '+Math.max(0,Math.round(fs.daysLeft))+' days)':'')+'</span><span class="dash-alert-go">Restock →</span></button>');
-    }
-    var lowInv = inventoryLowItems();
-    if(lowInv.length && sectionAllowed('inventory')) out.push('<button type="button" class="dash-alert warn" data-action="nav:inventory">'+NAV_ICONS.inventory+'<span>'+lowInv.length+' inventory item'+(lowInv.length===1?' is':'s are')+' running low</span><span class="dash-alert-go">Open Inventory →</span></button>');
-    return out.length ? '<div class="dash-alerts">'+out.join('')+'</div>' : '';
-  }
+  // Farm-wide alerts from every sector, each tagged with its sector when
+  // the farm runs sector workspaces (see farmAlerts).
+  function dashAlertsHTML(){ return alertsHtml(farmAlerts(), sectorMode()); }
+
   function dashAnimalsCardHTML(groups){
     var total = groups.reduce(function(a,g){ return a+g.count; }, 0);
     var cards = groups.map(function(g){
@@ -2271,6 +2298,428 @@
     var cls = cards.length===1 ? '' : (cards.length===2 ? ' even' : ' three');
     return cards.length===1 ? cards[0] : '<div class="dash-row'+cls+'">'+cards.join('')+'</div>';
   }
+  /* ======================= SECTOR WORKSPACES ======================= */
+  // When the farm keeps two or more sectors (Farm Setup), the app has two
+  // levels: the Whole farm (the main Dashboard, farm-wide modules, the
+  // business and team pages) and one workspace per sector (Poultry, Dairy
+  // Cattle, Horses, …) with its own dashboard, its own menu and only its
+  // own figures. ui.sector holds the sector being worked in (null = Whole
+  // farm). A one-sector farm keeps the original single menu unchanged.
+  // Everything here reads the same records the rest of the app uses — no
+  // separate copies, no sample numbers.
+  // Animal Health opens filtered to the sector you're in (you can still
+  // change the filter there); leaving the sector clears that filter.
+  function sectorChanged(prev){
+    ui.healthFilter = ui.healthFilter || {};
+    if(ui.sector && sectorEnt(ui.sector)!=='crops'){ ui.healthFilter.group = sectorEnt(ui.sector); ui.healthFilterAuto = true; }
+    else if(ui.healthFilterAuto){ delete ui.healthFilter.group; ui.healthFilterAuto = false; }
+  }
+  function sectorMode(){ return !!currentUser && availableSectors().length >= 2; }
+  function sectorMeta(key){ return availableSectors().find(function(s){ return s.key===key; }) || null; }
+  function sectorEnt(key){ return !key ? null : (key.indexOf('livestock-')===0 ? key.slice(10) : key); }   // 'livestock-cattle' → 'cattle'
+  function sectorPlainLabel(s){ return String((s && s.label) || '').replace(/&amp;/g, '&'); }
+  function sectorNavIcon(s){ return !s ? NAV_ICONS.dashboard : (s.key==='poultry' ? NAV_ICONS.poultry : (s.key==='crops' ? NAV_ICONS.crops : NAV_ICONS.livestock)); }
+  function sectorZone(key){ return !key ? 'home' : (key==='poultry' ? 'poultry' : (key==='crops' ? 'crops' : 'cattle')); }
+  // The sector a page belongs to, so arriving on it (a dashboard link, a
+  // search result, Previous page) opens the right workspace — or null for
+  // pages every sector shares.
+  function sectorOfSection(key){
+    if(!sectorMode()) return null;
+    if(key==='flock' || key==='eggs' || key==='sensors') return sectorMeta('poultry') ? 'poultry' : null;
+    if(key==='crops') return sectorMeta('crops') ? 'crops' : null;
+    if(key==='livestock'){
+      var v = currentView('livestock'), sp = v.split('-')[0];
+      if(livestockSpecies(sp) && sectorMeta('livestock-'+sp)) return 'livestock-'+sp;
+      return (ui.sector && ui.sector.indexOf('livestock-')===0) ? ui.sector : null;
+    }
+    return null;
+  }
+  // A sector's own pages (top of its menu) and the farm-wide care pages
+  // it shares with the others.
+  function sectorOwnSections(key){
+    if(key==='poultry') return ['flock','eggs','sensors'];
+    if(key==='crops') return ['crops'];
+    return ['livestock'];
+  }
+  var SECTOR_CARE = ['health','breeding','production','feed','inventory'];
+  function navItemByKey(k){
+    var out = null;
+    NAV_GROUPS.forEach(function(g){ if(g.key===k) out = g; (g.children||[]).forEach(function(c){ if(c.key===k) out = c; }); });
+    return out;
+  }
+  // The menu for the current context. Whole farm: the dashboard, the
+  // sectors to enter, the farm-wide care pages, business and team. Inside
+  // a sector: back to Whole farm, the sector's dashboard and pages, the
+  // shared care pages (they open filtered to this sector where they can),
+  // then business and team as usual.
+  function navGroupsForContext(){
+    if(!sectorMode()) return NAV_GROUPS;
+    var bizAt = NAV_GROUPS.findIndex(function(g){ return g.heading==='Business'; });
+    var shared = NAV_GROUPS.slice(bizAt);
+    var care = NAV_GROUPS.filter(function(g){ return ['health','breeding','production','stock-group'].indexOf(g.key)!==-1; });
+    if(!ui.sector){
+      return [Object.assign({}, NAV_GROUPS[0], {label:'Whole farm'}), {heading:'Sectors'}]
+        .concat(availableSectors().map(function(s){ return {key:'sector', label:sectorPlainLabel(s), icon:sectorNavIcon(s), action:'select-sector:'+s.key, always:true}; }))
+        .concat([{heading:'Farm-wide'}], care, shared);
+    }
+    var s = sectorMeta(ui.sector);
+    var own = sectorOwnSections(ui.sector).map(function(k){ return navItemByKey(k); }).filter(Boolean);
+    return [
+      {key:'overview', label:'Whole farm', icon:NAV_ICONS.dashboard, action:'sector-all', always:true, cls:'nav-back-farm'},
+      {key:'sector', label:sectorPlainLabel(s)+' dashboard', icon:sectorNavIcon(s)},
+      {key:'switch', label:'Switch sector', icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>', action:'switch-sector', always:true},
+      {heading:sectorPlainLabel(s)}
+    ].concat(own, [{heading:'Care & stock'}], care, shared);
+  }
+  function sectorSwitchHtml(){
+    var cur = ui.sector;
+    function card(action, label, sub, icon, image, theme, current){
+      return '<button type="button" class="dash-sector'+(current?' current':'')+'" style="--sec-from:'+theme.from+';--sec-to:'+theme.to+'" data-action="'+action+'">'+
+        '<span class="dash-sector-media">'+(image ? '<img src="'+image+'" alt="" loading="lazy">' : '<span class="dash-sector-icon">'+icon+'</span>')+'</span>'+
+        '<span class="dash-sector-text"><span class="dash-sector-label">'+esc(label)+'</span><span class="dash-sector-sub">'+sub+'</span></span>'+
+        (current ? '<span class="dash-sector-badge">'+ICONS.check+'<span>Current</span></span>' : '<span class="dash-sector-go">'+ICONS.chevronRight+'</span>')+'</button>';
+    }
+    return '<div class="modal-head"><h3>Switch sector</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="dash-sector-grid switch-grid">'+
+        card('sector-all', 'Whole farm', 'The main dashboard and every sector', NAV_ICONS.dashboard, null, {from:'#1B4332', to:'#2D6A4F'}, !cur)+
+        availableSectors().map(function(s){ return card('select-sector:'+s.key, sectorPlainLabel(s), s.sub, s.icon, s.image, s.theme, cur===s.key); }).join('')+
+      '</div>';
+  }
+
+  // ---- Sector figures (all from recorded data) ----
+  function entIncome(ent, s, e){ var map = enterpriseLinkMap(); return (state.incomes||[]).filter(function(x){ return inRange(x.date, s, e) && entOf(x, 'income', map)===ent; }).reduce(function(a,x){ return a+(x.amount||0); }, 0); }
+  function entExpense(ent, s, e){ var map = enterpriseLinkMap(); return (state.expenses||[]).filter(function(x){ return inRange(x.date, s, e) && entOf(x, 'expense', map)===ent; }).reduce(function(a,x){ return a+(x.amount||0); }, 0); }
+  function entFeedKg(ent, s, e){ return (state.feedLogs||[]).filter(function(x){ return inRange(x.date, s, e) && ((x.species||'poultry')===ent); }).reduce(function(a,x){ return a+(x.quantityKg||0); }, 0); }
+  function entHealthDue(ent){
+    var rem = upcomingHealthReminders().filter(function(r){ return healthSpecies(r)===ent; });
+    return { overdue: rem.filter(function(r){ return r.overdue; }).length, soon: rem.filter(function(r){ return r.dueSoon; }).length, list: rem };
+  }
+  function entPopulation(ent){ return ent==='poultry' ? poultryPopulation() : (ent==='crops' ? 0 : speciesPopulation(ent)); }
+  function entMovements(ent, s, e){ return ent==='poultry' ? poultryMovements(s, e) : speciesMovements(ent, s, e); }
+  // Daily production for a sector: eggs, or the species' log (milk for
+  // dairy). Null when the sector has nothing to measure per day.
+  function entDailyUnit(ent){
+    if(ent==='poultry') return {label:'Eggs', unit:'eggs', short:'eggs'};
+    var sp = livestockSpecies(ent);
+    if(sp && sp.hasJournal) return {label:sp.journalLabel, unit:(sp.journalUnit||'').toLowerCase(), short:(sp.journalUnit||'').toLowerCase()};
+    return null;
+  }
+  function entProduced(ent, s, e){
+    if(ent==='poultry') return sumEggs(s, e);
+    if(ent==='cattle') return milkLitresInRange(s, e);
+    return (lsRO(ent).journal||[]).filter(function(j){ return inRange(j.date, s, e); }).reduce(function(a,j){ return a+(Number(j.quantity)||0); }, 0);
+  }
+
+  // ---- Alerts, tagged by sector (the Whole farm shows them all) ----
+  function farmAlerts(){
+    var out = [], today = todayISO();
+    function add(ent, tone, icon, text, go, action){ out.push({ent:ent, tone:tone, icon:icon, text:text, go:go, action:action}); }
+    if(isAdmin() && !readOnly && cloudMode && !moneySplitActive() && farmSource==='private') add(null, 'warn', NAV_ICONS.alert, 'Every team member\'s device can currently read income and expenses. Protect them in one step.', 'Settings → Backup &amp; data →', 'nav:settings');
+    var groups = {};
+    upcomingHealthReminders().forEach(function(r){ if(r.overdue){ var k = healthSpecies(r); groups[k] = (groups[k]||0)+1; } });
+    Object.keys(groups).forEach(function(k){ add(k, 'bad', NAV_ICONS.alert, groups[k]+' '+healthGroupLabel(k).toLowerCase()+' health task'+(groups[k]===1?' is':'s are')+' overdue', 'Open Animal Health →', 'health-filter-group:'+k); });
+    var ill = {}; openHealthIssues().forEach(function(x){ var k = healthSpecies(x); ill[k] = (ill[k]||0)+1; });
+    Object.keys(ill).forEach(function(k){ add(k, 'warn', NAV_ICONS.health, ill[k]+' '+healthGroupLabel(k).toLowerCase()+' illness'+(ill[k]===1?'':'es')+' being watched', 'See symptoms →', 'health-filter-group:'+k); });
+    (state.broodings||[]).forEach(function(b){ if(b.status!=='hatched' && broodingHatchDateISO(b) < addDaysISO(today, -2)) add('poultry', 'warn', NAV_ICONS.eggs, b.eggsGiven+' '+speciesLabel(broodSpecies(b)).toLowerCase()+' eggs were due to hatch on '+fmtDate(parseISO(broodingHatchDateISO(b)))+' — record the result', 'Brooding →', 'open-flock-view:brooding'); });
+    if(sectionAllowedAnySector('livestock')){
+      try{ cattleEvents().forEach(function(ev){ if(ev.date < today && ev.icon!=='💞' && ev.icon!=='👀') add('cattle', 'bad', NAV_ICONS.livestock, ev.text+' (was due '+fmtDate(parseISO(ev.date))+')', 'Dairy cattle →', 'open-species-view:cattle:cattle-breeding'); }); }catch(e){}
+    }
+    allGenericBreedings().forEach(function(b){ if((b.outcome==='pregnant' || !b.outcome || b.outcome==='pending') && b.expectedDate && b.expectedDate < addDaysISO(today, -3)) add(b.spKey, 'warn', NAV_ICONS.breeding, (b.female||b.spLabel)+' was due to give birth on '+fmtDate(parseISO(b.expectedDate))+' — record the birth', 'Breeding →', 'nav:breeding'); });
+    if(sectionAllowedAnySector('feed')){
+      var fs = feedStockInfo();
+      if(fs.started && fs.low) add('poultry', 'warn', NAV_ICONS.feed, 'Feed stock is low — '+fs.onHandKg.toFixed(0)+' kg left'+(fs.daysLeft!=null?' (about '+Math.max(0,Math.round(fs.daysLeft))+' days)':''), 'Restock →', 'nav:feed');
+    }
+    var lowInv = inventoryLowItems();
+    if(lowInv.length && sectionAllowedAnySector('inventory')) add(null, 'warn', NAV_ICONS.inventory, lowInv.length+' inventory item'+(lowInv.length===1?' is':'s are')+' running low', 'Open Inventory →', 'nav:inventory');
+    return out;
+  }
+  function alertsHtml(list, showSector){
+    if(!list.length) return '';
+    return '<div class="dash-alerts">'+list.map(function(a){
+      var tag = showSector && a.ent ? '<b class="dash-alert-tag">'+esc(a.ent==='poultry' ? 'Poultry' : healthGroupLabel(a.ent))+'</b>' : '';
+      return '<button type="button" class="dash-alert '+a.tone+'" data-action="'+a.action+'">'+a.icon+'<span>'+tag+a.text+'</span><span class="dash-alert-go">'+a.go+'</span></button>';
+    }).join('')+'</div>';
+  }
+
+  // ---- Targets (Settings for each sector, set from its dashboard) ----
+  function sectorTargets(ent){ var t = (state.settings && state.settings.sectorTargets) || {}; return t[ent] || {}; }
+  function targetsCardHtml(s){
+    var ent = sectorEnt(s.key), t = sectorTargets(ent), du = entDailyUnit(ent), today = todayISO();
+    var m0 = todayISO().slice(0,7)+'-01', days = daysBetween(parseISO(m0), parseISO(today)) + 1;
+    var rows = [];
+    function bar(label, val, goal, fmt, hint){
+      var pct = goal>0 ? Math.max(0, Math.min(100, 100*val/goal)) : 0, tone = pct>=100 ? 'good' : (pct>=70 ? '' : 'warn');
+      return '<div class="target-row"><div class="target-head"><span>'+label+'</span><strong>'+fmt(val)+' <span class="hint">of '+fmt(goal)+'</span></strong></div>'+
+        '<div class="meter '+tone+'"><span style="width:'+pct.toFixed(0)+'%"></span></div>'+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>';
+    }
+    var n = function(v){ return Math.round(v).toLocaleString(); };
+    if(du && t.daily>0){
+      rows.push(bar(du.label+' today', entProduced(ent, today, today), t.daily, n, du.unit));
+      rows.push(bar('Daily average this month', entProduced(ent, m0, today)/days, t.daily, n, du.unit+' a day over '+days+' day'+(days===1?'':'s')));
+    }
+    if(t.herd>0) rows.push(bar(ent==='poultry' ? 'Flock size' : 'Herd size', entPopulation(ent), t.herd, n, 'goal'));
+    if(t.revenueMonth>0 && canSeeFinance()) rows.push(bar('Sales this month', entIncome(ent, m0, today), t.revenueMonth, function(v){ return fmtMoney(v); }, 'income recorded for this sector'));
+    var canSet = isAdminLevel() && !readOnly;
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Targets</h3>'+(canSet ? '<button class="link-more" data-action="sector-targets">'+(rows.length?'Change':'Set targets')+' '+NAV_ICONS.arrowRight+'</button>' : '')+'</div>'+
+      (rows.length ? '<div class="target-list">'+rows.join('')+'</div>'
+        : '<div class="empty">'+ICONS.empty+'<div>'+(canSet ? 'Set a '+(du?du.short+'-a-day, ':'')+'herd-size or sales target to see progress here.' : 'No targets set for this sector yet.')+'</div></div>')+
+    '</div>';
+  }
+  function targetsFormHtml(){
+    var s = sectorMeta(ui.sector), ent = sectorEnt(ui.sector), t = sectorTargets(ent), du = entDailyUnit(ent);
+    var inp = function(name, label, v, hint){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="number" min="0" step="1" name="'+name+'" value="'+(v>0?v:'')+'" placeholder="Not set">'+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'; };
+    return '<div class="modal-head"><h3>'+esc(sectorPlainLabel(s))+' targets</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="sector-targets"><div class="field-grid">'+
+        (du ? inp('daily', du.label+' per day ('+du.unit+')', t.daily) : '')+
+        inp('herd', (ent==='poultry'?'Flock':'Herd')+' size goal', t.herd, 'e.g. your plan for the next year or two')+
+        (canSeeFinance() ? inp('revenueMonth', 'Sales per month (KSh)', t.revenueMonth) : '')+
+      '</div><p class="hint" style="margin:10px 0 0">Leave a box empty to hide that target. Progress is worked out from what is recorded in the app.</p>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save targets</button></div></form>';
+  }
+
+  // ---- Which cards a person shows (per device) ----
+  var SECTOR_CARDS = [['kpis','Key figures'],['targets','Targets'],['production','Production chart'],['mix','Composition'],['upcoming','Coming up'],['money','Sales & costs'],['profiles','Animal profiles'],['activity','Recent activity'],['modules','Go to']];
+  function sectorHidden(){ try{ return JSON.parse(localStorage.getItem('kf-sector-hide-'+ui.sector)||'[]') || []; }catch(e){ return []; } }
+  function sectorCardsFormHtml(){
+    var hid = sectorHidden();
+    return '<div class="modal-head"><h3>Customise this dashboard</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="sector-cards"><p class="hint" style="margin:0 0 10px">Choose what to show on the '+esc(sectorPlainLabel(sectorMeta(ui.sector)))+' dashboard on this device.</p>'+
+      '<div class="card-pick">'+SECTOR_CARDS.map(function(c){ return '<label class="check-row"><input type="checkbox" name="show_'+c[0]+'" '+(hid.indexOf(c[0])===-1?'checked':'')+'> '+c[1]+'</label>'; }).join('')+'</div>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>';
+  }
+
+  // ---- The sector dashboard ----
+  function sectorQuickActions(s){
+    if(readOnly) return [];
+    var ent = sectorEnt(s.key), a = [];
+    function btn(action, icon, label, gold){ a.push('<button class="btn'+(gold?' gold':'')+'" data-action="'+action+'">'+icon+label+'</button>'); }
+    if(ent==='poultry'){
+      if(sectionAllowed('eggs')) btn('open-add-egg', NAV_ICONS.eggs, 'Record eggs', true);
+      if(sectionAllowed('flock')) btn('open-add-flock', NAV_ICONS.flock, 'Add birds');
+      if(sectionAllowed('flock')) btn('open-add-brooding', NAV_ICONS.baby, 'Start brooding');
+    } else if(ent==='crops'){
+      if(sectionAllowed('crops')) btn('nav:crops', NAV_ICONS.crops, 'Open crops', true);
+    } else {
+      var sp = livestockSpecies(ent);
+      if(sp && sp.hasJournal && sectionAllowed('livestock')) btn('open-add-livestock-journal:'+ent, NAV_ICONS.production, 'Record '+sp.journalLabel.toLowerCase(), true);
+      if(sectionAllowed('livestock')){
+        if(ent==='cattle') btn('open-cattle-animal', NAV_ICONS.plus, 'Add cattle');
+        else if(speciesHasRegister(sp)) btn('open-add-animal:'+ent, NAV_ICONS.plus, 'Add '+(sp?sp.singular:'animal'), !sp.hasJournal);
+        else btn('open-add-livestock-herd:'+ent, NAV_ICONS.plus, 'Add '+(sp?sp.plural:'animals'));
+      }
+      if(sectionAllowed('breeding') && ent!=='cattle') btn('open-add-breeding-for:'+ent, NAV_ICONS.breeding, 'Record mating');
+    }
+    if(ent!=='crops' && sectionAllowed('feed')) btn('open-add-feed', NAV_ICONS.feed, 'Record feeding');
+    if(ent!=='crops' && sectionAllowed('health')) btn('open-add-health-for:'+ent, NAV_ICONS.health, 'Health record');
+    return a.slice(0, 4);
+  }
+  function sectorHeroHtml(s){
+    var info = greetingTimeInfo(), who = currentUser ? (currentUser.name || roleLabel(currentUser)) : '';
+    var todayLong = fmtDate(new Date(), {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+    var noun = {poultry:'poultry production', crops:'crops', cattle:'dairy herd'}[sectorEnt(s.key)] || sectorPlainLabel(s).toLowerCase();
+    var acts = sectorQuickActions(s);
+    return '<section class="dash-hero sector-hero" style="--hero-img:url(\''+(s.image || FARM_PHOTOS.banners.farmhouse)+'\')">'+
+      '<div class="dash-hero-main"><span class="sector-hero-badge">'+s.icon+'</span>'+
+      '<div><div class="dash-date">'+NAV_ICONS.calendar.replace('<svg','<svg width="14" height="14"')+esc(todayLong)+'</div>'+
+        '<h2>'+info.greeting+(who?', '+esc(who):'')+'</h2><p>Here\'s your '+esc(noun)+' overview.</p>'+
+        '<div class="sector-hero-chips"><button type="button" class="chip-btn" data-action="switch-sector">⇄ Switch sector</button><button type="button" class="chip-btn" data-action="sector-all">⌂ Whole farm</button>'+
+        (currentUser ? '<button type="button" class="chip-btn" data-action="sector-customize">⚙ Customise</button>' : '')+'</div></div></div>'+
+      (acts.length ? '<div class="dash-hero-actions">'+acts.join('')+'</div>' : '')+
+    '</section>';
+  }
+  function sectorKpisHtml(s, r, plabel){
+    var ent = sectorEnt(s.key), k = [], today = todayISO(), yest = addDaysISO(today, -1);
+    var mv = entMovements(ent, r.startISO, r.endISO), mvPrev = entMovements(ent, r.prevStartISO, r.prevEndISO);
+    var pop = entPopulation(ent), hd = entHealthDue(ent), days = daysBetween(parseISO(r.startISO), parseISO(r.endISO)) + 1;
+    if(ent==='poultry'){
+      var inv = buildInventory(), sum = function(g){ return (g.female||0)+(g.male||0)+(g.unsexed||0); }, gf = guineaFowlInventory();
+      k.push(kpiHTML({label:'Birds on the farm', icon:NAV_ICONS.flock, value:pop.toLocaleString(), nav:'flock', foot:'<span>'+sum(inv.chick)+' chicks · '+sum(inv.grower)+' growers · '+sum(inv.layer)+' layers'+(gf.total?' · '+gf.total+' guinea fowl':'')+'</span>'}));
+      var et = sumEggs(today, today), ey = sumEggs(yest, yest);
+      k.push(kpiHTML({label:'Eggs today', icon:NAV_ICONS.eggs, tone:'gold', value:et.toLocaleString(), nav:'eggs', foot:trendHTML(et, ey)+'<span>vs yesterday ('+ey+')</span>'}));
+      var ep = sumEggs(r.startISO, r.endISO, 'hen'), epp = sumEggs(r.prevStartISO, r.prevEndISO, 'hen'), hens = (inv.layer||{}).female || 0;
+      k.push(kpiHTML({label:'Eggs '+plabel, icon:NAV_ICONS.production, value:ep.toLocaleString(), nav:'eggs', foot:trendHTML(ep, epp)+'<span>'+(hens ? 'laying rate '+Math.round(100*ep/(hens*days))+'%' : 'no laying hens yet')+'</span>'}));
+      var broods = (state.broodings||[]).filter(function(b){ return b.status!=='hatched'; }), next = broods.map(broodingHatchDateISO).sort()[0];
+      k.push(kpiHTML({label:'Hatching', icon:NAV_ICONS.baby, value:String(broods.length), nav:'flock', foot:'<span>'+(broods.length ? 'next due '+fmtDate(parseISO(next),{day:'numeric',month:'short'}) : 'no eggs under hens now')+' · '+mv.born+' hatched '+plabel+'</span>'}));
+    } else if(ent==='cattle'){
+      var cc = cattleCounts(), mt = milkLitresInRange(today, today), my = milkLitresInRange(yest, yest), mp = milkLitresInRange(r.startISO, r.endISO), mpp = milkLitresInRange(r.prevStartISO, r.prevEndISO);
+      k.push(kpiHTML({label:'Cattle', icon:NAV_ICONS.livestock, value:pop.toLocaleString(), nav:'livestock', foot:'<span>'+(cc.cow||0)+' cows · '+(cc.heifer||0)+' heifers · '+(cc.calf||0)+' calves · '+(cc.bull||0)+' bulls</span>'}));
+      k.push(kpiHTML({label:'Milk today', icon:NAV_ICONS.drop||NAV_ICONS.production, tone:'gold', value:(Math.round(mt*10)/10).toLocaleString(), unit:'L', nav:'livestock', foot:trendHTML(mt, my)+'<span>vs yesterday ('+(Math.round(my*10)/10)+' L)</span>'}));
+      k.push(kpiHTML({label:'Milk '+plabel, icon:NAV_ICONS.production, value:Math.round(mp).toLocaleString(), unit:'L', nav:'livestock', foot:trendHTML(mp, mpp)+'<span>'+(Math.round(10*mp/days)/10)+' L a day</span>'}));
+      var inCalf = cattleInCalfCount(), nextCalf = breedingUpcoming(3650, true).filter(function(b){ return b.kind==='cattle'; })[0];
+      k.push(kpiHTML({label:'In calf', icon:NAV_ICONS.breeding, value:String(inCalf), nav:'livestock', foot:'<span>'+(nextCalf ? 'next calving '+fmtDate(parseISO(nextCalf.date),{day:'numeric',month:'short'}) : 'no calvings due')+' · '+mv.born+' born '+plabel+'</span>'}));
+    } else if(ent!=='crops'){
+      var sp = livestockSpecies(ent) || {plural:'animals', label:'Animals'};
+      var preg = allGenericBreedings().filter(function(b){ return b.spKey===ent && b.outcome==='pregnant'; }).length;
+      k.push(kpiHTML({label:sp.label, icon:NAV_ICONS.livestock, value:pop.toLocaleString(), nav:'livestock', foot:'<span>'+(animalsOf(ent).length ? animalsOf(ent).filter(function(a){ return (a.status||'active')==='active'; }).length+' with their own profile' : esc(sp.plural)+' on the farm')+'</span>'}));
+      k.push(kpiHTML({label:'Born '+plabel, icon:NAV_ICONS.baby, value:String(mv.born), nav:'breeding', foot:trendHTML(mv.born, mvPrev.born)+'<span>'+preg+' expecting</span>'}));
+      var du = entDailyUnit(ent);
+      if(du){ var jp = entProduced(ent, r.startISO, r.endISO); k.push(kpiHTML({label:du.label+' '+plabel, icon:NAV_ICONS.production, value:Math.round(jp).toLocaleString(), unit:du.short, nav:'livestock', foot:'<span>'+(Math.round(10*jp/days)/10)+' '+du.short+' a day</span>'})); }
+      k.push(kpiHTML({label:'Sold '+plabel, icon:NAV_ICONS.cart, tone:'earth', value:String(mv.sold), nav:'livestock', foot:trendHTML(mv.sold, mvPrev.sold)+'<span>'+esc(sp.plural)+'</span>'}));
+    }
+    if(ent!=='crops'){
+      var mort = (pop+mv.died)>0 ? 100*mv.died/(pop+mv.died) : 0;
+      k.push(kpiHTML({label:'Deaths '+plabel, icon:NAV_ICONS.skull, tone: mv.died ? 'bad' : '', value:String(mv.died), nav:'health', foot:trendHTML(mv.died, mvPrev.died, true)+'<span>mortality '+mort.toFixed(1)+'%</span>'}));
+      k.push(kpiHTML({label:'Health due', icon:NAV_ICONS.health, tone: hd.overdue ? 'bad' : 'info', value:String(hd.overdue + hd.soon), nav:'health', foot:'<span>'+hd.overdue+' overdue · '+hd.soon+' this week</span>'}));
+      var fk = entFeedKg(ent, r.startISO, r.endISO), fkp = entFeedKg(ent, r.prevStartISO, r.prevEndISO);
+      k.push(kpiHTML({label:'Feed used '+plabel, icon:NAV_ICONS.feed, value:Math.round(fk).toLocaleString(), unit:'kg', nav:'feed', foot:trendHTML(fk, fkp, true)+(ent==='poultry' ? (function(){ var fs = feedStockInfo(); return '<span>'+(fs.started ? Math.round(fs.onHandKg)+' kg in stock' : 'stock not tracked yet')+'</span>'; })() : '<span>recorded for this sector</span>')}));
+    }
+    if(canSeeFinance()){
+      var inc = entIncome(ent, r.startISO, r.endISO), exp = entExpense(ent, r.startISO, r.endISO), incP = entIncome(ent, r.prevStartISO, r.prevEndISO);
+      k.push(kpiHTML({label:'Sales '+plabel, icon:NAV_ICONS.income, value:fmtMoney(inc), nav:'income', foot:trendHTML(inc, incP)+'<span>'+(inc-exp>=0?'profit ':'loss ')+fmtMoney(Math.abs(inc-exp))+'</span>'}));
+    }
+    return '<div class="kpi-grid">'+k.join('')+'</div>';
+  }
+  function sectorProductionCardHtml(ent){
+    var du = entDailyUnit(ent), pts = [];
+    if(du){
+      for(var i=13;i>=0;i--){ var iso = toISO(addDays(new Date(),-i)); pts.push({label:fmtDate(parseISO(iso), {weekday:'short', day:'numeric', month:'short'}), short:dashDayLabel(iso), value:entProduced(ent, iso, iso)}); }
+      var tot = pts.reduce(function(a,p){ return a+p.value; }, 0);
+      return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.production+esc(du.label)+', last 14 days</h3><span class="hint">'+Math.round(tot).toLocaleString()+' '+du.short+'</span></div>'+
+        (tot ? areaChartSVG(pts, 'var(--chart-1)', function(v){ return (Math.round(v*10)/10).toLocaleString(); }, du.unit)
+          : '<div class="empty">'+ICONS.empty+'<div>No '+esc(du.label.toLowerCase())+' recorded in the last 14 days.</div></div>')+'</div>';
+    }
+    // No daily product: births, sales and deaths over the last 6 months.
+    var labels = [], born = [], sold = [], died = [], now = new Date();
+    for(var m=5;m>=0;m--){ var a0 = new Date(now.getFullYear(), now.getMonth()-m, 1), a1 = endOfMonth(a0); labels.push(fmtDate(a0,{month:'short'})); var mv = entMovements(ent, toISO(a0), toISO(a1)); born.push(mv.born); sold.push(mv.sold); died.push(mv.died); }
+    var any = born.concat(sold, died).some(function(v){ return v>0; });
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Births, sales &amp; losses</h3><div class="chart-legend"><span><i style="background:var(--chart-1)"></i>Born</span><span><i style="background:var(--chart-2)"></i>Sold</span><span><i style="background:var(--chart-3)"></i>Died</span></div></div>'+
+      (any ? barChartSVG(labels, [{label:'Born', color:'var(--chart-1)', values:born},{label:'Sold', color:'var(--chart-2)', values:sold},{label:'Died', color:'var(--chart-3)', values:died}], function(v){ return String(v); })
+        : '<div class="empty">'+ICONS.empty+'<div>Nothing born, sold or lost in the last 6 months.</div></div>')+'</div>';
+  }
+  function sectorMixCardHtml(ent){
+    var slices = [], colors = ['var(--chart-1)','var(--chart-2)','var(--chart-3)','var(--chart-4)','var(--chart-5)'];
+    if(ent==='poultry'){
+      var inv = buildInventory(), sum = function(g){ return (g.female||0)+(g.male||0)+(g.unsexed||0); }, gf = guineaFowlInventory();
+      slices = [{label:'Chicks', value:sum(inv.chick)}, {label:'Growers', value:sum(inv.grower)}, {label:'Laying hens', value:(inv.layer.female||0)+(inv.layer.unsexed||0)}, {label:'Cocks', value:inv.layer.male||0}, {label:'Guinea fowl', value:gf.total||0}];
+    } else if(ent==='cattle'){
+      var cc = cattleCounts(); slices = [{label:'Cows', value:cc.cow||0}, {label:'Heifers', value:cc.heifer||0}, {label:'Calves', value:cc.calf||0}, {label:'Bulls', value:cc.bull||0}];
+    } else {
+      var an = animalsOf(ent).filter(function(a){ return (a.status||'active')==='active'; });
+      var young = an.filter(function(a){ return a.dob && daysBetween(parseISO(a.dob), parseISO(todayISO())) < 365; }).length;
+      var fem = an.filter(function(a){ return a.sex==='female'; }).length, mal = an.filter(function(a){ return a.sex==='male'; }).length;
+      var herd = (lsRO(ent).herd||[]).reduce(function(a,b){ return a+currentLivestockCount(b); }, 0);
+      var unk = an.length - fem - mal;
+      slices = [{label:'Females', value:fem}, {label:'Males', value:mal}, {label:'Sex not recorded', value:unk}, {label:'In groups (no profile)', value:herd}];
+    }
+    var shown = slices.filter(function(x){ return x.value>0; }).map(function(x,i){ return Object.assign({}, x, {color:colors[i%colors.length]}); });
+    var total = shown.reduce(function(a,x){ return a+x.value; }, 0);
+    var extra = (typeof young==='number' && young) ? '<div class="hint" style="margin-top:6px">'+young+' under a year old</div>' : '';
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.reports+'Composition</h3></div>'+
+      (total ? '<div class="donut-wrap">'+donutSVG(shown, total.toLocaleString(), ent==='poultry'?'birds':'animals')+
+        '<div class="donut-legend">'+shown.map(function(x){ return '<div class="donut-legend-row"><i style="background:'+x.color+'"></i><span>'+esc(x.label)+'</span><strong>'+x.value.toLocaleString()+'</strong></div>'; }).join('')+extra+'</div></div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No animals recorded in this sector yet.</div></div>')+'</div>';
+  }
+  function sectorUpcomingCardHtml(ent){
+    var today = todayISO(), items = [];
+    entHealthDue(ent).list.filter(function(r){ return r.nextDueDate <= addDaysISO(today, 30); }).forEach(function(r){
+      items.push({date:r.nextDueDate, title:r.title, sub:healthTypeLabel(r.type)+' · '+healthTargetLabel(r), status: r.overdue ? ['bad','Overdue'] : (r.dueSoon ? ['warn','Due soon'] : ['info','Upcoming']), action:'edit-health:'+r.id});
+    });
+    if(ent==='poultry') breedingUpcoming(30).filter(function(b){ return b.kind==='brooding'; }).forEach(function(b){ items.push({date:b.date, title:b.title, sub:b.sub, status: b.date<today ? ['bad','Overdue'] : ['info','Hatching'], action:'open-flock-view:brooding'}); });
+    if(ent==='cattle'){ try{ cattleEvents().forEach(function(e){ var late = e.date<today && e.icon!=='💞' && e.icon!=='👀'; items.push({date:e.date, title:e.text, sub:'Dairy cattle', status: late ? ['bad','Overdue'] : (e.urgent ? ['warn','Soon'] : ['info','Coming up']), action:'open-species-view:cattle:cattle-breeding'}); }); }catch(err){} }
+    if(ent!=='poultry' && ent!=='cattle') allGenericBreedings().filter(function(b){ return b.spKey===ent && b.expectedDate && (!b.outcome || b.outcome==='pending' || b.outcome==='pregnant') && b.expectedDate <= addDaysISO(today, 60); }).forEach(function(b){ items.push({date:b.expectedDate, title:(b.female||b.spLabel)+' due to give birth', sub:b.outcome==='pregnant'?'Confirmed pregnant':'Mated '+fmtDate(parseISO(b.date)), status: b.expectedDate<today ? ['bad','Overdue'] : ['info','Birth'], action:'nav:breeding'}); });
+    items.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:0); });
+    var rows = items.slice(0, 7).map(function(it){
+      var d = parseISO(it.date);
+      return '<div class="task" data-action="'+it.action+'" style="cursor:pointer"><div class="task-date"><b>'+d.getDate()+'</b><span>'+fmtDate(d,{month:'short'})+'</span></div>'+
+        '<div class="task-body"><div class="task-title">'+esc(it.title)+'</div><div class="task-sub">'+esc(it.sub)+'</div></div><span class="status '+it.status[0]+'">'+it.status[1]+'</span></div>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.calendar+'Coming up</h3><button class="link-more" data-action="health-filter-group:'+ent+'">Health '+NAV_ICONS.arrowRight+'</button></div>'+
+      (rows ? '<div class="task-list">'+rows+'</div>' : '<div class="empty">'+ICONS.empty+'<div>Nothing due in the next 30 days for this sector.</div></div>')+'</div>';
+  }
+  function sectorMoneyCardHtml(ent, r){
+    if(!canSeeFinance()) return '';
+    var labels = [], inc = [], exp = [], now = new Date();
+    for(var i=5;i>=0;i--){ var m0 = new Date(now.getFullYear(), now.getMonth()-i, 1), m1 = endOfMonth(m0); labels.push(fmtDate(m0, {month:'short'})); inc.push(entIncome(ent, toISO(m0), toISO(m1))); exp.push(entExpense(ent, toISO(m0), toISO(m1))); }
+    var ic = entIncome(ent, r.startISO, r.endISO), ec = entExpense(ent, r.startISO, r.endISO), net = ic-ec;
+    var plain = function(v){ return fmtMoney(v).replace(/&nbsp;/g,' '); };
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.money+'Sales &amp; costs</h3><div class="chart-legend"><span><i style="background:var(--chart-1)"></i>Sales</span><span><i style="background:var(--chart-3)"></i>Costs</span></div></div>'+
+      '<div class="mini-stats" style="margin-bottom:14px"><div class="mini-stat good"><span>Sales · '+esc(r.label)+'</span><strong class="num">'+fmtMoney(ic)+'</strong></div>'+
+        '<div class="mini-stat bad"><span>Direct costs</span><strong class="num">'+fmtMoney(ec)+'</strong></div>'+
+        '<div class="mini-stat '+(net>=0?'good':'bad')+'"><span>'+(net>=0?'Profit':'Loss')+'</span><strong class="num">'+fmtMoney(Math.abs(net))+'</strong></div></div>'+
+      (inc.concat(exp).some(function(v){ return v>0; }) ? barChartSVG(labels, [{label:'Sales', color:'var(--chart-1)', values:inc},{label:'Costs', color:'var(--chart-3)', values:exp}], plain)
+        : '<div class="empty">'+ICONS.empty+'<div>No sales or costs recorded for this sector in the last 6 months.</div></div>')+
+      '<p class="hint" style="margin:8px 0 0">Only money linked to this sector (its sales categories, purchases and records). Shared costs such as salaries stay on the Whole farm and in Reports → Profit by enterprise, so nothing is counted twice.</p>'+
+    '</div>';
+  }
+  function sectorProfilesCardHtml(ent){
+    if(ent==='poultry' || ent==='crops') return '';
+    var list = (ent==='cattle' ? cattleActive() : animalsOf(ent).filter(function(a){ return (a.status||'active')==='active'; })).slice(0, 8);
+    if(!list.length) return '';
+    var sp = livestockSpecies(ent);
+    return '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.livestock+(ent==='cattle'?'Cattle':esc(sp?sp.label:'Animal'))+' profiles</h3><button class="link-more" data-action="open-species:'+ent+'">All '+NAV_ICONS.arrowRight+'</button></div>'+
+      '<div class="profile-chips">'+list.map(function(a){
+        var act = ent==='cattle' ? 'cattle-profile-open:'+a.id : 'sector-animal:'+ent+':'+a.id;
+        var age = ent==='cattle' ? cattleCategoryLabel(a) : (a.dob ? animalAgeText(a) : (a.sex==='male'?'Male':(a.sex==='female'?'Female':'')));
+        return '<button type="button" class="profile-chip" data-action="'+act+'">'+(a.photoURL ? '<img src="'+esc(a.photoURL)+'" alt="" loading="lazy">' : '<span class="profile-chip-ico">'+(sp?sp.icon:NAV_ICONS.livestock)+'</span>')+
+          '<span><strong>'+esc(cattleName(a))+'</strong><small>'+esc((a.tag?a.tag+' · ':'')+age)+'</small></span></button>';
+      }).join('')+'</div></div>';
+  }
+  function sectorActivityCardHtml(ent){
+    var items = [];
+    if(ent==='poultry') items = buildActivity().filter(function(i){ return i.type==='egg' || i.type==='flock'; });
+    else if(ent!=='crops'){
+      var sp = livestockSpecies(ent), d = lsRO(ent);
+      if(sp){
+        (d.herd||[]).forEach(function(b){ items.push({date:b.dateAdded, text:'Added '+b.count+' '+(b.count===1?sp.singular:sp.plural)}); (b.removals||[]).forEach(function(r){ items.push({date:r.date, text:livestockReasonLabel(r.reason)+' '+r.count+' '+(r.count===1?sp.singular:sp.plural)}); }); });
+        (d.animals||[]).forEach(function(a){ if(a.dateAdded || a.dob) items.push({date:a.dateAdded || a.dob, text:'Registered '+cattleName(a)}); if(a.exit && a.exit.date) items.push({date:a.exit.date, text:cattleName(a)+' — '+livestockReasonLabel(a.exit.reason)}); });
+        (d.calvings||[]).forEach(function(c){ items.push({date:c.date, text:'A calving was recorded'}); });
+        (d.breedings||[]).forEach(function(b){ items.push({date:b.date, text:'Mating recorded — '+(b.female||sp.label)}); });
+        (d.journal||[]).slice(-20).forEach(function(j){ if(sp.hasJournal) items.push({date:j.date, text:'Logged '+(j.quantity||0).toLocaleString()+' '+sp.journalUnit.toLowerCase()+' of '+sp.journalLabel.toLowerCase()}); });
+      }
+    }
+    (state.healthRecords||[]).filter(function(h){ return healthSpecies(h)===ent; }).forEach(function(h){ items.push({date:h.date, text:healthTypeLabel(h.type)+': '+(h.title||'')}); });
+    items = items.filter(function(i){ return i.date && i.date<=todayISO(); }).sort(function(a,b){ return a.date<b.date?1:(a.date>b.date?-1:0); }).slice(0, 7);
+    return '<div class="card"><div class="card-title"><h3>'+ICONS.history+'Recent activity</h3></div>'+
+      (items.length ? '<div class="feed-list">'+items.map(function(it){ return '<div class="feed-item"><span class="feed-ico">'+NAV_ICONS.livestock+'</span><div><div class="feed-text">'+esc(it.text)+'</div><div class="feed-when">'+fmtDate(parseISO(it.date))+'</div></div></div>'; }).join('')+'</div>'
+        : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded for this sector yet.</div></div>')+'</div>';
+  }
+  function sectorModulesCardHtml(s){
+    var ent = sectorEnt(s.key), tiles = [];
+    function tile(action, icon, label, sub){ tiles.push('<button type="button" class="module-tile" data-action="'+action+'"><span class="module-ico">'+icon+'</span><span><strong>'+label+'</strong><small>'+sub+'</small></span></button>'); }
+    if(ent==='poultry'){
+      if(sectionAllowed('flock')){ tile('nav:flock', NAV_ICONS.flock, 'Flock &amp; batches', poultryPopulation().toLocaleString()+' birds'); tile('open-flock-view:brooding', NAV_ICONS.baby, 'Brooding &amp; hatching', (state.broodings||[]).filter(function(b){ return b.status!=='hatched'; }).length+' in progress'); }
+      if(sectionAllowed('eggs')) tile('nav:eggs', NAV_ICONS.eggs, 'Egg production', sumEggs(todayISO(), todayISO())+' today');
+      if(sectionAllowed('sensors')) tile('nav:sensors', NAV_ICONS.sensors, 'Poultry house', 'Live readings');
+    } else if(ent==='crops'){ if(sectionAllowed('crops')) tile('nav:crops', NAV_ICONS.crops, 'Crops', 'Planting &amp; harvest'); }
+    else if(sectionAllowed('livestock')) tile('open-species:'+ent, NAV_ICONS.livestock, ent==='cattle' ? 'Herd register' : 'Herd &amp; profiles', entPopulation(ent).toLocaleString()+' on the farm');
+    if(ent!=='crops'){
+      if(sectionAllowed('health')) tile('health-filter-group:'+ent, NAV_ICONS.health, 'Animal health', entHealthDue(ent).overdue+' overdue');
+      if(sectionAllowed('breeding')) tile('nav:breeding', NAV_ICONS.breeding, 'Breeding', 'Matings &amp; births');
+      if(sectionAllowed('feed')) tile('nav:feed', NAV_ICONS.feed, 'Feeding', Math.round(entFeedKg(ent, getRange('week').startISO, todayISO()))+' kg this week');
+    }
+    if(sectionAllowed('production')) tile('nav:production', NAV_ICONS.production, 'Production', 'Trends');
+    if(sectionAllowed('inventory')) tile('nav:inventory', NAV_ICONS.inventory, 'Inventory', 'Medicines &amp; supplies');
+    if(sectionAllowed('customers')) tile('nav:customers', NAV_ICONS.sales, 'Sales', 'Customers &amp; orders');
+    if(sectionAllowed('reports')) tile('nav:reports', NAV_ICONS.reports, 'Reports', 'Profit by enterprise');
+    return tiles.length ? '<div class="card"><div class="card-title"><h3>'+NAV_ICONS.dashboard+'Go to</h3></div><div class="module-grid">'+tiles.join('')+'</div></div>' : '';
+  }
+  function sectorPanel(){
+    var s = sectorMeta(ui.sector);
+    if(!s) return '';
+    var ent = sectorEnt(s.key), period = ui.periods.sector || 'week', r = comparableRange(period);
+    var plabel = {day:'today', week:'this week', month:'this month', year:'this year'}[period] || r.label;
+    var hid = sectorHidden(), show = function(k){ return hid.indexOf(k)===-1; };
+    var last = ui.sectorLast && ui.sectorLast[s.key], lastItem = last && navItemByKey(last);
+    var hasAny = entPopulation(ent) > 0 || entProduced(ent, '2000-01-01', todayISO()) > 0;
+    var empty = (!hasAny && ent!=='crops') ? '<div class="card sector-empty"><div class="sector-empty-ico">'+s.icon+'</div><div><h3>No '+esc(sectorPlainLabel(s).toLowerCase())+' recorded yet</h3><p class="hint">Start by adding your first '+(ent==='poultry'?'birds':'animals')+' — the figures, charts and alerts on this page fill in from what you record.</p>'+
+      (readOnly ? '' : (ent==='poultry' ? '<button class="btn primary" data-action="open-add-flock">'+NAV_ICONS.plus+'Add your first birds</button>' : '<button class="btn primary" data-action="'+(ent==='cattle'?'open-cattle-animal':(speciesHasRegister(livestockSpecies(ent))?'open-add-animal:'+ent:'open-add-livestock-herd:'+ent))+'">'+NAV_ICONS.plus+'Add your first '+esc((livestockSpecies(ent)||{}).singular||'animal')+'</button>'))+'</div></div>' : '';
+    return sectorHeroHtml(s)+
+      (lastItem && last!=='sector' ? '<button type="button" class="continue-chip" data-action="nav:'+last+'">'+ICONS.history+'<span>Continue where you left off: <strong>'+esc(lastItem.label)+'</strong></span>'+ICONS.chevronRight+'</button>' : '')+
+      empty+
+      alertsHtml(farmAlerts().filter(function(a){ return a.ent===ent; }), false)+
+      (show('kpis') ? sectorKpisHtml(s, r, plabel) : '')+
+      dashRowHTML([show('production') ? sectorProductionCardHtml(ent) : '', show('targets') ? targetsCardHtml(s) : ''])+
+      dashRowHTML([show('upcoming') ? sectorUpcomingCardHtml(ent) : '', show('mix') && ent!=='crops' ? sectorMixCardHtml(ent) : ''])+
+      dashRowHTML([show('money') ? sectorMoneyCardHtml(ent, r) : '', show('activity') ? sectorActivityCardHtml(ent) : ''])+
+      (show('profiles') ? sectorProfilesCardHtml(ent) : '')+
+      (show('modules') ? sectorModulesCardHtml(s) : '');
+  }
+  function sectorTopbar(){
+    var s = sectorMeta(ui.sector);
+    if(!ui.periods.sector) ui.periods.sector = 'week';
+    return topbarHTML(esc(sectorPlainLabel(s))+' dashboard', 'Everything about your '+esc(sectorPlainLabel(s).toLowerCase())+' in one place', periodSegment('sector')+currencySelectHTML(), sectorNavIcon(s));
+  }
+
   function overviewPanel(){
     var period = ui.periods.overview || 'week';
     var r = comparableRange(period);
@@ -6476,7 +6925,7 @@
       sectors.map(function(s){ return card(s.key, s.label, s.sub, s.icon, s.image, s.theme, 'select-sector:'+s.key, ui.sector===s.key); }).join('');
     var manage = isAdminLevel() ? '<button type="button" class="linklike" data-action="reopen-farm-setup">+ Add or change sectors</button>' : '';
     return '<section class="card dash-sectors" id="dash-sectors" aria-labelledby="dash-sectors-title">'+
-      '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Choose what to work on — its pages open and the menu shows only that sector. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
+      '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Open a sector to get its own dashboard, menu and figures. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
       '<div class="dash-sector-grid">'+cards+'</div>'+
     '</section>';
   }
@@ -9204,6 +9653,7 @@
     try{ return sectionAllowed(key); } finally { ui.sector = keep; }
   }
   function sectionAllowed(key){
+    if(key==='sector') return sectorMode() && !!ui.sector && !!sectorMeta(ui.sector);
     if(!sectionEnabledByFarmSetup(key)) return false;
     if(!sectionVisibleForCurrentSector(key)) return false;
     if(isAdminLevel() || !currentUser) return sectionAllowedUngated(key);
@@ -9539,7 +9989,7 @@
   }
   // Short films played when a sector is picked on the Dashboard (media in
   // videos/intro/sector-*.mp4/.webm). Per-device on/off in Settings.
-  var SECTOR_FILMS = { 'poultry':'poultry', 'livestock-cattle':'cattle' };
+  var SECTOR_FILMS = { 'poultry':'poultry', 'livestock-cattle':'cattle', 'livestock-horses':'horses' };
   function sectorFilmsOn(){
     var v = null; try{ v = localStorage.getItem('kf-sector-films'); }catch(e){}
     if(v==='off') return false;
@@ -11792,6 +12242,15 @@
     var list = document.getElementById('notices-list'); if(list) list.outerHTML = noticesListHtml();
     var mar = document.getElementById('notices-markall'); if(mar) mar.hidden = !unreadNoticeCount();
   }
+  // Farm alerts from every sector at the top of Notifications (inside a
+  // sector, that sector's alerts first) — the same list the dashboards use.
+  function farmAlertsNoticeHtml(){
+    var all = farmAlerts();
+    if(!all.length) return '';
+    var ent = ui.sector ? sectorEnt(ui.sector) : null;
+    all.sort(function(a, b){ return (b.ent===ent) - (a.ent===ent); });
+    return '<div class="notice-alerts"><div class="notice-alerts-head">Farm alerts <span class="status warn">'+all.length+'</span></div>'+alertsHtml(all, sectorMode())+'</div>';
+  }
   function noticesListHtml(){
     var list = myNotifications.slice(0, 80);
     if(!list.length) return '<div id="notices-list" class="empty" style="padding:24px 8px">'+ICONS.empty+'<div>No notifications yet. Payslips, approvals, new applications, messages and announcements show up here.</div></div>';
@@ -11810,6 +12269,7 @@
     return '<div class="modal-head"><h3>Notifications</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
       '<div class="notices-tools">'+(isAdminLevel() && !readOnly ? '<button class="btn sm primary" data-action="open-announce">📣 Send announcement</button>' : '<span></span>')+
         '<button class="btn sm ghost" id="notices-markall" data-action="notices-read-all"'+(unreadNoticeCount()?'':' hidden')+'>Mark all read</button></div>'+
+      farmAlertsNoticeHtml()+
       noticesListHtml();
   }
   function announcementViewHtml(n){
@@ -14314,6 +14774,7 @@
   }
 
   var SECTIONS = {
+    sector:{ topbar:function(){ return sectorTopbar(); }, panel:sectorPanel },
     overview:{ topbar:function(){ return topbarHTML(t('title.dashboard','Dashboard'),t('sub.overview','Your whole farm at a glance'), periodSegment('overview')+currencySelectHTML(), NAV_ICONS.dashboard); }, panel:overviewPanel },
     breeding:{ topbar:function(){ return topbarHTML(t('title.breeding','Breeding & Reproduction'),'Matings, pregnancies, hatching and births across the farm', (breedingSpecies().length ? addBtn('open-add-breeding','Record mating') : ''), NAV_ICONS.breeding); }, panel:breedingPanel },
     production:{ topbar:function(){ return topbarHTML(t('title.production','Production'),'Eggs, milk and other yields, with trends', (sectionAllowed('eggs') ? addBtn('open-add-egg','Log eggs') : ''), NAV_ICONS.production); }, panel:productionPanel },
@@ -15775,26 +16236,36 @@
         // Opens the sector's own main page: Poultry → Flock, a livestock
         // species → that animal's herd page, Crops → Crops. The Dashboard
         // card shows it as Current when you come back.
+        closeModal(); closeNavDrawer();
+        var entering = ui.sector!==chosen.key;
         var openChosen = function(){
+          var prevS = ui.sector;
           ui.sector = chosen.key;
+          if(prevS!==ui.sector) sectorChanged(prevS);
           if(chosen.species) setView('livestock', chosen.species==='cattle' ? 'cattle-register' : chosen.species+'-herd');
-          goToSection(chosen.landing);
+          // Sector workspaces open on the sector's own dashboard; a
+          // one-sector farm keeps going straight to its main page.
+          goToSection(sectorMode() ? 'sector' : chosen.landing);
         };
-        // Poultry and Dairy Cattle open with a short film first (see
-        // playSectorVideo); every other sector, or with the films off,
-        // opens straight away.
+        // The sector's short film plays when you enter it — not again
+        // while you move around inside it.
         var film = SECTOR_FILMS[chosen.key];
-        if(film && sectorFilmsOn()) playSectorVideo(film, chosen, openChosen);
+        if(film && entering && sectorFilmsOn()) playSectorVideo(film, chosen, openChosen);
         else openChosen();
         break;
       }
       // Older links/buttons that said "Switch sector" now open the Dashboard's
       // sector picker; "Whole farm" clears the focus and stays on the Dashboard.
       case 'switch-sector':
+        if(sectorMode()){ closeNavDrawer(); openModal(sectorSwitchHtml()); break; }
         goToSection('overview');
         setTimeout(function(){ var el = document.getElementById('dash-sectors'); if(el && el.scrollIntoView) el.scrollIntoView({behavior:'smooth', block:'start'}); }, 60);
         break;
-      case 'sector-all': ui.sector = null; if(ui.section!=='overview') goToSection('overview'); else render(); toast('Showing the whole farm.'); break;
+      case 'sector-all': closeModal(); closeNavDrawer(); var wasS = ui.sector; ui.sector = null; if(wasS) sectorChanged(wasS); if(ui.section!=='overview') goToSection('overview'); else render(); break;
+      case 'sector-targets': if(isAdminLevel() && !readOnly) openModal(targetsFormHtml()); break;
+      case 'sector-customize': openModal(sectorCardsFormHtml()); break;
+      case 'open-add-health-for': openModal(healthFormHtml(null, {species:a1})); break;
+      case 'sector-animal': ui.animalId = a2; setView('livestock', a1+'-animal'); goToSection('livestock'); break;
       case 'reopen-farm-setup':
         if(!isAdminLevel()){ toast('Only the administrator can do this.'); break; }
         confirmModal(
@@ -16015,7 +16486,7 @@
         toast('Marked as resolved.');
         break;
       }
-      case 'health-filter-group': ui.healthFilter = Object.assign({}, ui.healthFilter||{}, {group:a1}); setView('health','records'); render(); break;
+      case 'health-filter-group': closeModal(); ui.healthFilter = Object.assign({}, ui.healthFilter||{}, {group:a1}); ui.healthFilterAuto = false; setView('health','records'); if(ui.section!=='health') goToSection('health'); else render(); break;
       case 'open-species': openSpeciesPage(a1); break;
       case 'open-species-view': openSpeciesPage(a1, a2); break;
       case 'cattle-profile-open': ui.cattleAnimalId = a1; openSpeciesPage('cattle', 'cattle-animal'); break;
@@ -17414,6 +17885,22 @@
       var fp = {}; ['name','tagline','ownerName','location','phone','whatsapp','email','website','kraPin','businessReg'].forEach(function(k){ fp[k] = (val(k)||'').trim(); });
       var lv = val('logo'); if(lv==='__remove__') fp.logo = null; else if(lv) fp.logo = lv;
       fsCall('saveFarmProfile', fp, 'Farm profile saved.', null, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='sector-targets'){
+      if(!isAdminLevel() || readOnly || !ui.sector) return;
+      var tEnt = sectorEnt(ui.sector), tNum = function(k){ var v = Number(val(k)); return isFinite(v) && v>0 ? Math.round(v) : null; };
+      var tCur = sectorTargets(tEnt);
+      var tNext = { daily: tNum('daily'), herd: tNum('herd'), revenueMonth: canSeeFinance() ? tNum('revenueMonth') : (tCur.revenueMonth||null) };
+      closeModal();
+      mutate(function(st){ st.settings.sectorTargets = Object.assign({}, st.settings.sectorTargets||{}); st.settings.sectorTargets[tEnt] = tNext; });
+      toast('Targets saved.');
+      return;
+    }
+    if(name==='sector-cards'){
+      var hide = SECTOR_CARDS.filter(function(c){ return !val('show_'+c[0]); }).map(function(c){ return c[0]; });
+      try{ localStorage.setItem('kf-sector-hide-'+ui.sector, JSON.stringify(hide)); }catch(e){}
+      closeModal(); render(); toast('Dashboard updated on this device.');
       return;
     }
     if(name==='att-checkout-for'){

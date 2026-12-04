@@ -14,7 +14,7 @@ async function boot(browser, who, cloud){
   const post = 'var __extra = '+JSON.stringify(Object.assign({}, USERS, cloud||{}))+'; Object.keys(__extra).forEach(function(k){ if(k!=="farms/kenokip") window.__fakeDocs[k]=__extra[k]; });';
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? pre+seed+fake+post : '' }));
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1300);
-  const pick = await page.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(400); }
+  const pick = await page.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(400); }
   const act = a => page.evaluate(a => { const el=document.createElement('button'); el.dataset.action=a; document.body.appendChild(el); el.click(); el.remove(); }, a);
   return {page, errors, act};
 }

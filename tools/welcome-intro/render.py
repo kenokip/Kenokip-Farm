@@ -20,6 +20,7 @@ still('hens_field','hens-field.png',(0.5,0.62))
 still('farmhouse',IMG+'farmhouse.jpg',(0.5,0.55))
 still('poultryhouse',IMG+'poultry-farm.jpg',(0.5,0.40))
 still('calves',IMG+'lightbox-calves.jpg',(0.5,0.12))
+still('foals',IMG+'lightbox-foals.jpg',(0.5,0.5))
 MOVES={ # z, x, y as functions of on/d (p)
  'in':      ("1+0.12*on/{d}", "(iw-iw/zoom)*0.5", "(ih-ih/zoom)*0.5"),
  'in_up':   ("1+0.12*on/{d}", "(iw-iw/zoom)*0.5", "(ih-ih/zoom)*0.3"),
@@ -54,10 +55,12 @@ def render(shots, out, fade_in=True):
     args+=['-filter_complex',';'.join(fc),'-map','[out]','-an','-c:v','libx264','-preset','slow','-crf','17','-pix_fmt','yuv420p',out+'.tmp.mp4']
     subprocess.run(args,check=True); os.replace(out+'.tmp.mp4',out)
     print(out, subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',out],capture_output=True,text=True).stdout.strip())
-which=sys.argv[1:] or ['welcome','poultry','cattle']
+which=sys.argv[1:] or ['welcome','poultry','cattle','horses']
 if 'welcome' in which:
     render([('tea',3.4,'in_up',0.45),('mist',3.0,'pan_r',0.25),('horses',2.8,'in_right',0.55),('cows',2.8,'out',0.3),('hens_sunset',2.8,'in',0.2),('farmhouse',3.4,'in_up',0.35)],'welcome-master.mp4')
 if 'poultry' in which:
     render([('hens_field',2.6,'in',0.25),('hens_sunset',2.4,'pan_l',0.15),('poultryhouse',2.2,'out',0.2)],'poultry-master.mp4')
 if 'cattle' in which:
     render([('cows',3.2,'pan_r',0.3),('calves',3.0,'pan_r_top',0.15)],'cattle-master.mp4')
+if 'horses' in which:
+    render([('mist',2.4,'pan_r',0.3),('horses',2.8,'in_right',0.5),('foals',2.6,'out',0.25)],'horses-master.mp4')

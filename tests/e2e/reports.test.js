@@ -14,7 +14,7 @@ const fs = require('fs'), path = require('path');
     'var __u='+JSON.stringify(USERS)+'; Object.keys(__u).forEach(function(k){ window.__fakeDocs[k]=__u[k]; });';
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? fake : '' }));
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1200);
-  const pick = await page.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
+  const pick = await page.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
   const act = a => page.evaluate(a => { const el=document.createElement('button'); el.dataset.action=a; document.body.appendChild(el); el.click(); el.remove(); }, a);
   const ok = (c, m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exitCode = 1; };
   await act('att-mark:fh1:present'); await page.waitForTimeout(300);

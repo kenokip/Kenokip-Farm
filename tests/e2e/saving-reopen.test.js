@@ -15,7 +15,7 @@ const fs = require('fs'), path = require('path');
   const save = `setInterval(function(){ try{ sessionStorage.setItem('__cloud', JSON.stringify(window.__fakeDocs['farms/kenokip'])); }catch(e){} }, 100);`;
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? seed+persist+fake+save : '' }));
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1200);
-  const pick = await page.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
+  const pick = await page.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
   await page.evaluate(()=>{ window.__txFail = {code:'unavailable'}; });
   await page.evaluate(()=>{ const b=document.createElement('button'); b.dataset.action='open-add-egg'; document.body.appendChild(b); b.click(); b.remove(); });
   await page.waitForTimeout(200);
@@ -24,7 +24,7 @@ const fs = require('fs'), path = require('path');
   await page.evaluate(()=>window.__externalEdit('farms/kenokip', d=>{ d.expenses.push({id:'while-closed', date:'2026-11-30', category:'Other', amount:5, note:''}); }, true));
   await page.waitForTimeout(300);
   await page.reload(); await page.waitForTimeout(1500);
-  const pick2 = await page.$('[data-action^="select-sector"]'); if(pick2){ await pick2.click(); await page.waitForTimeout(800); }
+  const pick2 = await page.$('#panel [data-action^="select-sector"]'); if(pick2){ await pick2.click(); await page.waitForTimeout(800); }
   const d = await page.evaluate(()=>window.__fakeDocs['farms/kenokip']);
   const ok = d.eggs.some(e=>e.date==='2026-11-04' && e.total===44) && d.expenses.some(x=>x.id==='while-closed');
   console.log((ok?'PASS':'FAIL')+' unsent entry survives closing the app and is merged on reopen');

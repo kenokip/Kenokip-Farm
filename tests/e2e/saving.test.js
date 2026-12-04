@@ -13,7 +13,7 @@ const fs = require('fs'), path = require('path');
   const fake = fs.readFileSync(path.join(__dirname,'seed.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'fake-firebase.js'),'utf8');
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? fake : '' }));
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1200);
-  const pick = await page.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
+  const pick = await page.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(300); }
   const doc = () => page.evaluate(() => window.__fakeDocs['farms/kenokip']);
   const ok = (c, m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exitCode = 1; };
   async function logEggs(n, date){

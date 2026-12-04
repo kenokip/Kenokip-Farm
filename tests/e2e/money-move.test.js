@@ -14,7 +14,7 @@ async function boot(browser, claims, cloudKey){
   const post = 'if(window.__SEED_OTHER){ Object.keys(window.__SEED_OTHER).forEach(function(k){ if(k!=="farms/kenokip") window.__fakeDocs[k] = window.__SEED_OTHER[k]; }); }';
   await page.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ? pre+seed.replace('window.__SEED_STATE =', 'window.__SEED_STATE = window.__SEED_STATE ||')+fake+post : '' }));
   await page.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await page.waitForTimeout(1300);
-  const pick = await page.$('[data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(400); }
+  const pick = await page.$('#panel [data-action^="select-sector"]'); if(pick){ await pick.click(); await page.waitForTimeout(400); }
   return {page, ctx, errors};
 }
 const ok = (c, m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exitCode = 1; };
@@ -76,7 +76,7 @@ const ok = (c, m) => { console.log((c?'PASS ':'FAIL ')+m); if(!c) process.exitCo
   await fhPage.route(/gstatic\.com\/firebasejs/, r => r.fulfill({ contentType:'application/javascript', body: r.request().url().includes('app-compat') ?
     'window.__CLAIMS={role:"employee",jobTitle:"farmhand",name:"Kip"}; window.__UID="fh1"; var __all = JSON.parse(sessionStorage.getItem("__cloud"));' + seed + 'window.__SEED_STATE = __all["farms/kenokip"];' + fake + 'Object.keys(__all).forEach(function(k){ if(k!=="farms/kenokip") window.__fakeDocs[k]=__all[k]; });' : '' }));
   await fhPage.goto((process.env.APP_URL||'http://127.0.0.1:8765')+'/index.html'); await fhPage.waitForTimeout(1500);
-  const p2 = await fhPage.$('[data-action^="select-sector"]'); if(p2){ await p2.click(); await fhPage.waitForTimeout(400); }
+  const p2 = await fhPage.$('#panel [data-action^="select-sector"]'); if(p2){ await p2.click(); await fhPage.waitForTimeout(400); }
   const q = await fhPage.evaluate(()=>window.__queries.filter(x=>x.path==='incomes'||x.path==='expenses'));
   ok(q.length>=2 && q.every(x=>x.filters.some(f=>f[0]==='recordedByUid' && f[2]==='fh1')), 'farmhand only asks for records they recorded');
   const fhState = await fhPage.evaluate(()=>JSON.parse(localStorage.getItem('coop-ledger-state')));
