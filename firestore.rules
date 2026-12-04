@@ -347,6 +347,29 @@ service cloud.firestore {
     // Administrator/co-administrator only, same as Finance itself — only
     // those two Cloud Functions and their webhook callbacks ever write
     // here, via the Admin SDK (not subject to these rules at all).
+    // Bank payments sent from the Paybill (M-Pesa B2B) and the names
+    // Safaricom confirmed for each bank paybill — written only by the
+    // payBankViaMpesa / mpesaB2BResult functions.
+    match /b2bPayments/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /bankPaybillSeen/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    // Card payment links (IntaSend hosted checkout) and the publishable
+    // key — written only by createCardPaymentLink / savePaymentSettings /
+    // intasendCollectionWebhook.
+    match /cardPayments/{id} {
+      allow read: if isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
+      allow write: if false;
+    }
+    match /meta/paymentSettings {
+      allow read: if isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
+      allow write: if false;
+    }
+
     match /mpesaQueries/{id} {
       allow read: if request.auth != null &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');

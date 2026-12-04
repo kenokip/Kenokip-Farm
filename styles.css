@@ -1982,3 +1982,13 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
   .module-grid, .profile-chips{ grid-template-columns:1fr; }
 }
 .page-nav-btn{ white-space:nowrap; }
+
+/* Bank payments via M-Pesa + card payment links */
+.b2b-recent{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 12px; }
+.b2b-recent .chip{ padding:5px 11px; font-size:12.5px; }
+.b2b-warn{ color:var(--bad, #b3261e); font-size:12.5px; font-weight:600; }
+.seg-choice{ display:flex; flex-wrap:wrap; gap:8px; }
+.seg-choice label{ display:flex; align-items:center; gap:8px; border:1px solid var(--border); border-radius:10px; padding:9px 13px; cursor:pointer; font-weight:600; font-size:14px; }
+.seg-choice label:has(input:checked){ border-color:var(--primary, #1f4d3a); background:var(--surface-2, rgba(31,77,58,.06)); }
+.seg-choice label:has(input:disabled){ opacity:.55; cursor:not-allowed; }
+.link-box .field{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }

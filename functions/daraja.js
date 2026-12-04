@@ -221,6 +221,43 @@ async function b2cSend({ env, consumerKey, consumerSecret, shortcode, initiatorN
   return data;
 }
 
+// B2B "Business Pay Bill": sends from the farm's Paybill (B2C/B2B enabled)
+// into another paybill — e.g. a bank's M-Pesa paybill with the bank account
+// number as AccountReference. Same Initiator identity + SecurityCredential
+// as B2C. The final answer comes later to resultUrl (mpesaB2BResult).
+async function b2bPayBill({ env, consumerKey, consumerSecret, shortcode, initiatorName, securityCredential, paybill, accountRef, amount, remarks, occasion, requester, resultUrl, timeoutUrl, originatorConversationId }) {
+  const token = await getAccessToken({ consumerKey, consumerSecret, env });
+  const body = {
+    Initiator: initiatorName,
+    SecurityCredential: securityCredential,
+    CommandID: 'BusinessPayBill',
+    SenderIdentifierType: '4',
+    RecieverIdentifierType: '4',
+    Amount: Math.round(amount),
+    PartyA: String(shortcode || '').trim(),
+    PartyB: String(paybill || '').trim(),
+    AccountReference: String(accountRef || '').trim(),
+    Remarks: (remarks || 'Kenokip Farm payment').slice(0, 100),
+    QueueTimeOutURL: timeoutUrl,
+    ResultURL: resultUrl,
+    Occassion: (occasion || '').slice(0, 100),
+  };
+  if (requester) body.Requester = requester;
+  if (originatorConversationId) body.OriginatorConversationID = originatorConversationId;
+  const res = await fetch(`${baseUrl(env)}/mpesa/b2b/v1/paymentrequest`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.errorCode || (data.ResponseCode != null && String(data.ResponseCode) !== '0')) {
+    const err = new Error(`B2B pay bill failed: ${JSON.stringify(data)}`);
+    err.darajaMessage = String(data.errorMessage || data.ResponseDescription || '').slice(0, 200);
+    throw err;
+  }
+  return data;
+}
+
 // Account Balance: asks Safaricom what's currently sitting in the till/
 // paybill's own M-Pesa working account. Uses the same Initiator identity +
 // encrypted SecurityCredential as B2C (it's an "Initiator API", not a
@@ -319,4 +356,4 @@ async function dynamicQR({ env, consumerKey, consumerSecret, merchantName, refNo
   return data;
 }
 
-module.exports = { getAccessToken, stkPush, registerC2BUrls, baseUrl, buildSecurityCredential, b2cSend, accountBalanceQuery, transactionStatusQuery, dynamicQR };
+module.exports = { getAccessToken, stkPush, registerC2BUrls, baseUrl, buildSecurityCredential, b2cSend, b2bPayBill, accountBalanceQuery, transactionStatusQuery, dynamicQR };

@@ -124,4 +124,46 @@ async function getBankCodes({ countryCode }) {
   return data;
 }
 
-module.exports = { initiateSendMoney, approveSendMoney, getSendMoneyStatus, getBankCodes };
+// Hosted checkout ("payment link") for collecting money by card or M-Pesa.
+// Uses only the PUBLISHABLE key (ISPubKey_…), which IntaSend makes to be
+// public — the customer types card details on IntaSend's own page, so card
+// numbers never pass through this app or its servers. Live checkouts are
+// created on payment.intasend.com (falling back to api.intasend.com if that
+// host answers 404); test keys go to sandbox.intasend.com.
+// Docs: https://developers.intasend.com/docs/payment-collection/checkout-api
+async function createCheckout({ publicKey, amount, currency, firstName, lastName, email, phone, apiRef, redirectUrl, host, cardOnly }) {
+  const key = String(publicKey || '').trim();
+  const isTest = key.indexOf('_test_') !== -1;
+  const bases = isTest ? ['https://sandbox.intasend.com/api/v1'] : ['https://payment.intasend.com/api/v1', 'https://api.intasend.com/api/v1'];
+  const body = {
+    public_key: key,
+    amount: Number(amount).toFixed(2),
+    currency: currency || 'KES',
+    api_ref: apiRef,
+  };
+  if (firstName) body.first_name = firstName;
+  if (lastName) body.last_name = lastName;
+  if (email) body.email = email;
+  if (phone) body.phone_number = phone;
+  if (redirectUrl) body.redirect_url = redirectUrl;
+  if (host) body.host = host;
+  if (cardOnly) body.method = 'CARD-PAYMENT';
+  let lastErr = null;
+  for (const base of bases) {
+    const res = await fetch(`${base}/checkout/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-IntaSend-Public-API-Key': key },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.url) return data;
+    const err = new Error(`IntaSend checkout failed: ${res.status} ${JSON.stringify(data)}`);
+    const first = data && Array.isArray(data.errors) ? data.errors[0] : null;
+    if (res.status >= 400 && res.status < 500 && first && first.detail) err.intasendDetail = String(first.detail).slice(0, 300);
+    lastErr = err;
+    if (res.status !== 404) break;
+  }
+  throw lastErr || new Error('IntaSend checkout failed');
+}
+
+module.exports = { initiateSendMoney, approveSendMoney, getSendMoneyStatus, getBankCodes, createCheckout };

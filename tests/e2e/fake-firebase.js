@@ -25,6 +25,7 @@
     setTimeout(function(){ qlisteners.forEach(function(l){ if(l.path===parent && !l.off){ try{ l.cb(qsnapOf(l.path, l.filters)); }catch(e){ console.error(e); } } }); }, 5);
   }
   window.__notifyCol = notifyCol;
+  window.__notifyDoc = function(p){ notify(p); };
   function docRef(path){
     return {
       id: path.split('/').pop(), path:path,
@@ -58,8 +59,11 @@
     signOut: function(){ auth.currentUser=null; authListeners.forEach(function(cb){cb(null);}); return Promise.resolve(); },
     signInWithEmailAndPassword: function(){ return Promise.resolve({user:user}); },
     sendPasswordResetEmail: function(){ return Promise.resolve(); } };
-  function callable(name){ return function(){
+  function callable(name){ return function(arg){
     window.__calls = (window.__calls||[]).concat([name]);
+    window.__callArgs = (window.__callArgs||[]).concat([{name:name, data:arg===undefined?null:clone(arg)}]);
+    var fr = window.__fnResults && window.__fnResults[name];
+    if(fr!==undefined){ try{ var out = typeof fr==='function' ? fr(arg) : fr; return (out && out.__error) ? Promise.reject(out.__error) : Promise.resolve({data:out}); }catch(e){ return Promise.reject(e); } }
     if(name==='migrateMoneyRecords'){
       var f = clone(docs['farms/kenokip']); if(f.moneySplit) return Promise.resolve({data:{ok:true, already:true}});
       var counts = {};

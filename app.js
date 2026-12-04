@@ -8584,7 +8584,7 @@
   //   invoiceNo      set the first time an invoice is printed for an income
   // Suppliers are a contact list (state.suppliers) like Customers; what was
   // bought from them is the Expenses that name them.
-  var PAY_METHODS = ['Cash','M-Pesa','Bank transfer','Cheque','Other'];
+  var PAY_METHODS = ['Cash','M-Pesa','Card','Bank transfer','Cheque','Other'];
   function suppliersList(){ return Array.isArray(state.suppliers) ? state.suppliers : []; }
   function supplierById(id){ return suppliersList().find(function(x){ return x.id===id; }) || null; }
   function customerById(id){ return (state.customers||[]).find(function(x){ return x.id===id; }) || null; }
@@ -10401,6 +10401,7 @@
     initOwnProfileSync();
     if(isAdminLevel()){ initAdminLogsSync(); initSecurityEventsSync(); initPendingSignoffsAdminSync(); initC2BLogSync(); }
     if(isAdminLevel() && mpesaEnabled) initMpesaQueriesSync();
+    if(canProposeFinance()) initPaymentsSync();
     initFarmPermsSync();
     initSensorsSync();
     if(canSeeFinance()){ financeGuardStatus = null; refreshFinanceGuardStatus(); }
@@ -13685,6 +13686,8 @@
     if(mpesaEnabled && isAdmin()) actions += mpesaPayoutsEnabled
       ? '<button class="btn" data-action="open-mpesa-withdraw">Send via M-Pesa</button>'
       : '<button class="btn" data-action="open-mpesa-withdraw" title="Payouts aren\'t available on this M-Pesa account yet" style="opacity:.55">Send via M-Pesa</button>';
+    if(mpesaEnabled && isAdmin() && mpesaPayoutsEnabled) actions += '<button class="btn" data-action="open-b2b-bank">Pay a bank via M-Pesa</button>';
+    if(canProposeFinance()) actions += '<button class="btn" data-action="open-card-link">Card payment link</button>';
     if(isAdmin()) actions += bankPayoutsEnabled
       ? '<button class="btn" data-action="open-bank-withdraw">Send to bank account</button>'
       : '<button class="btn" data-action="open-bank-withdraw" title="Bank payouts aren\'t set up on this deployment yet" style="opacity:.55">Send to bank account</button>';
@@ -13975,6 +13978,8 @@
     '<div class="card statement-cta"><div><h3 style="margin:0">📄 Statements</h3><div class="hint">See money in and out for a week, a month, 3 months, a year, or everything — and download it as a PDF or Excel file.</div></div>'+
       '<button class="btn primary" data-action="view-select:finance:statement">View statements →</button></div>'+
     mpesaToolsCardHTML()+
+    b2bPaymentsCardHtml()+
+    cardPaymentsCardHtml()+
     '<div class="card"><div class="card-title"><h3>Transactions</h3><span class="hint">'+txns.length+' recorded'+(f.openingDate?' · opening balance set '+fmtDate(parseISO(f.openingDate)):'')+'</span></div>'+
       '<div class="table-wrap">'+
       (txns.length ? '<table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th><th>Note</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'
@@ -14330,7 +14335,7 @@
       '<button type="button" class="quickpin-key" data-action="revealpin-key:0">0</button>'+
       '<button type="button" class="quickpin-key ghost" data-action="revealpin-backspace" aria-label="Backspace">⌫</button>'+
     '</div>';
-    var isBank = revealPinMode==='bankpayout', isSalary = revealPinMode==='salary';
+    var isBank = revealPinMode==='bankpayout', isSalary = revealPinMode==='salary', isB2B = revealPinMode==='b2bbank';
     var n = ((isBank ? pendingBankWithdrawRecipients : pendingWithdrawRecipients) || []).length || 1;
     var sp = pendingSalaryPayout || {};
     return '<div class="quickpin-fullscreen">'+
@@ -14338,8 +14343,8 @@
       '<div class="quickpin-card">'+
       '<button class="modal-close" data-action="close-modal" style="position:absolute; top:14px; right:14px; z-index:2; color:#EAF6F1">'+ICONS.close+'</button>'+
       '<div class="quickpin-avatar-ring">'+avatarHTML(currentUser||{}, 84)+'</div>'+
-      '<div class="quickpin-title">'+(isSalary ? 'Pay '+esc(sp.name||'salary')+' by M-Pesa' : isBank?'Send to bank account':'Send via M-Pesa')+'</div>'+
-      '<div class="quickpin-sub">'+(isSalary ? 'Enter your Payout PIN to send <strong>'+fmtMoney(sp.amount||0)+'</strong> to '+esc(sp.phone||'') : 'Enter your Payout PIN'+(n>1?' to send '+n+' payouts':''))+'</div>'+
+      '<div class="quickpin-title">'+(isB2B ? 'Pay '+esc((pendingB2B||{}).bankName||'bank')+' via M-Pesa' : isSalary ? 'Pay '+esc(sp.name||'salary')+' by M-Pesa' : isBank?'Send to bank account':'Send via M-Pesa')+'</div>'+
+      '<div class="quickpin-sub">'+(isB2B ? 'Enter your Payout PIN to send <strong>'+fmtMoney((pendingB2B||{}).amount||0)+'</strong> to account '+esc(maskAcct((pendingB2B||{}).account))+' (paybill '+esc((pendingB2B||{}).paybill||'')+')' : isSalary ? 'Enter your Payout PIN to send <strong>'+fmtMoney(sp.amount||0)+'</strong> to '+esc(sp.phone||'') : 'Enter your Payout PIN'+(n>1?' to send '+n+' payouts':''))+'</div>'+
       '<div class="quickpin-dots" id="revealpin-dots">'+dotsHtml+'</div>'+
       '<div class="quickpin-status" id="revealpin-status">&nbsp;</div>'+
       padHtml+
@@ -14367,7 +14372,7 @@
     if(revealPinBusy) return;
     var pinLen = revealPinMode==='birthday'
       ? ((birthdayGuardStatus && birthdayGuardStatus.pinLength) || 4)
-      : (revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary')
+      : (revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary' || revealPinMode==='b2bbank')
       ? ((financeGuardStatus && financeGuardStatus.payoutPinLength) || 4)
       : ((financeGuardStatus && financeGuardStatus.pinLength) || 4);
     if(revealPinBuffer.length >= pinLen) return;
@@ -14383,7 +14388,7 @@
   }
   function revealPinSubmit(){
     revealPinBusy = true;
-    revealPinSetStatus((revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary') ? 'Sending…' : 'Checking…');
+    revealPinSetStatus((revealPinMode==='payout' || revealPinMode==='bankpayout' || revealPinMode==='salary' || revealPinMode==='b2bbank') ? 'Sending…' : 'Checking…');
     var pinVal = revealPinBuffer;
     var call;
     if(revealPinMode==='birthday'){
@@ -14403,6 +14408,12 @@
       call = firebase.functions().httpsCallable('paySalaryViaMpesa')({ id:sal.id, amount:sal.amount, phone:sal.phone, pin:pinVal, toExpenses:sal.toExpenses }).then(function(res){
         pendingSalaryPayout = null;
         toast('✅ '+((res.data && res.data.message) || 'Sent to Safaricom — the payslip is marked paid once M-Pesa confirms.'), {duration:7000});
+      });
+    } else if(revealPinMode==='b2bbank'){
+      var b2b = pendingB2B || {};
+      call = firebase.functions().httpsCallable('payBankViaMpesa')(Object.assign({ pin: pinVal }, b2b)).then(function(res){
+        pendingB2B = null; b2bDraft = null;
+        toast('✅ '+((res.data && res.data.message) || 'Sent to Safaricom.'), {duration:8000});
       });
     } else if(revealPinMode==='bankpayout'){
       var bankRecipients = pendingBankWithdrawRecipients || [];
@@ -14601,6 +14612,217 @@
   // checkTransactionStatus in functions/index.js) — this card just shows
   // whatever the mpesaQueries listener currently has, live, rather than
   // needing its own polling.
+  // ---- Pay a bank via M-Pesa (B2B from the Paybill) ----
+  // Well-known Kenyan bank paybills (Lipa na M-Pesa → Pay Bill, account =
+  // the bank account number). The administrator can fix or extend the list
+  // (Edit bank list) — saved in settings.bankPaybills, so every device gets
+  // the change. After each real payment Safaricom returns the paybill's
+  // registered name, kept in bankPaybillSeen and shown beside the bank, so
+  // a wrong or changed paybill shows up.
+  var BANK_PAYBILLS_DEFAULT = [
+    {name:'Equity Bank', paybill:'247247'},
+    {name:'KCB Bank', paybill:'522522'},
+    {name:'Co-operative Bank', paybill:'400200'},
+    {name:'NCBA Bank', paybill:'880100'},
+    {name:'Absa Bank Kenya', paybill:'303030'},
+    {name:'Standard Chartered', paybill:'329329'},
+    {name:'Stanbic Bank', paybill:'600100'},
+    {name:'Family Bank', paybill:'222111'},
+    {name:'I&M Bank', paybill:'542542'},
+    {name:'DTB (Diamond Trust Bank)', paybill:'516600'},
+    {name:'National Bank of Kenya', paybill:'547700'},
+    {name:'Ecobank', paybill:'700201'},
+    {name:'Gulf African Bank', paybill:'985050'},
+    {name:'HFC (HF Group)', paybill:'100400'},
+    {name:'Bank of Africa', paybill:'972900'},
+    {name:'UBA Kenya', paybill:'559900'},
+    {name:'Guardian Bank', paybill:'344500'},
+    {name:'KWFT (Kenya Women Microfinance)', paybill:'101200'},
+    {name:'SMEP Microfinance', paybill:'777001'},
+    {name:'Musoni Microfinance', paybill:'514000'},
+    {name:'VisionFund Kenya', paybill:'200555'},
+    {name:'Rafiki Microfinance', paybill:'802200'}
+  ];
+  function bankPaybills(){
+    var custom = state && state.settings && state.settings.bankPaybills;
+    return (Array.isArray(custom) && custom.length) ? custom : BANK_PAYBILLS_DEFAULT;
+  }
+  var b2bPayments = [], paybillSeen = {}, cardPayments = [], paymentSettings = null;
+  var b2bSyncStarted = false, cardSyncStarted = false;
+  function initPaymentsSync(){
+    if(!db || !currentUser) return;
+    if(!b2bSyncStarted && isAdminLevel()){
+      b2bSyncStarted = true;
+      db.collection('b2bPayments').orderBy('requestedAtMs','desc').limit(30).onSnapshot(function(snap){
+        b2bPayments = []; snap.forEach(function(d){ b2bPayments.push(Object.assign({id:d.id}, d.data())); });
+        b2bPayments.sort(function(a,b){ return (b.requestedAtMs||0)-(a.requestedAtMs||0); });
+        if(ui.section==='finance') render();
+      }, function(){ b2bSyncStarted = false; });
+      db.collection('bankPaybillSeen').onSnapshot(function(snap){ paybillSeen = {}; snap.forEach(function(d){ paybillSeen[d.id] = d.data(); }); }, function(){});
+    }
+    if(!cardSyncStarted && canProposeFinance()){
+      cardSyncStarted = true;
+      db.collection('cardPayments').orderBy('createdAtMs','desc').limit(30).onSnapshot(function(snap){
+        cardPayments = []; snap.forEach(function(d){ cardPayments.push(Object.assign({id:d.id}, d.data())); });
+        cardPayments.sort(function(a,b){ return (b.createdAtMs||0)-(a.createdAtMs||0); });
+        if(ui.section==='finance') render();
+      }, function(){ cardSyncStarted = false; });
+      db.collection('meta').doc('paymentSettings').onSnapshot(function(d){ paymentSettings = d.exists ? d.data() : {}; if(ui.section==='finance') render(); }, function(){});
+    }
+  }
+  function maskAcct(a){ a = String(a||''); return a.length<=4 ? a : '••••'+a.slice(-4); }
+  // Does Safaricom's registered name for this paybill look like the bank we
+  // think it is? Compares the first meaningful word.
+  function seenMatches(bankName, seenName){
+    var skip = {the:1, bank:1, kenya:1, ltd:1, limited:1, plc:1};
+    var w = String(bankName||'').toLowerCase().replace(/[^a-z0-9& ]/g,' ').split(/\s+/).filter(function(x){ return x && !skip[x]; });
+    var n = String(seenName||'').toLowerCase();
+    if(!w.length) return true;
+    return w.some(function(x){ return x.length>=3 ? n.indexOf(x)!==-1 : (' '+n+' ').indexOf(' '+x+' ')!==-1 || n.indexOf(x)===0; });
+  }
+  function paybillSeenHtml(paybill, bankName){
+    var s = paybillSeen[paybill];
+    if(!s || !s.name) return '<span class="hint">Not used from this app yet — Safaricom shows the registered name after the first payment.</span>';
+    var ok = seenMatches(bankName, s.name);
+    return '<span class="'+(ok?'hint':'b2b-warn')+'">'+(ok?'✓ ':'⚠ ')+'Safaricom confirmed paybill '+esc(paybill)+' as “'+esc(s.name)+'” on '+fmtDate(new Date(s.lastAtMs||Date.now()))+(ok?'':' — check this is the right bank before sending.')+'</span>';
+  }
+  var pendingB2B = null, b2bDraft = null;
+  function b2bBankFormHtml(){
+    var d = b2bDraft || {}, banks = bankPaybills();
+    var cur = d.paybill && banks.some(function(b){ return b.paybill===d.paybill; }) ? d.paybill : (d.paybill ? '__other' : (banks[0] ? banks[0].paybill : '__other'));
+    var bankName = (banks.find(function(b){ return b.paybill===cur; }) || {}).name || '';
+    var recent = [], seenKey = {};
+    b2bPayments.filter(function(p){ return p.status==='paid'; }).forEach(function(p){ var k = p.paybill+'|'+p.account; if(!seenKey[k] && recent.length<6){ seenKey[k] = 1; recent.push(p); } });
+    return '<div class="modal-head"><h3>Pay a bank via M-Pesa</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0 0 12px">Pays from the farm\'s Paybill into a bank account through the bank\'s M-Pesa paybill — the same as Lipa na M-Pesa → Pay Bill. Real money; it can\'t be undone once Safaricom processes it. You\'ll confirm with your Payout PIN.</p>'+
+      (recent.length ? '<div class="b2b-recent"><span class="hint">Paid before:</span>'+recent.map(function(p){ return '<button type="button" class="chip" data-action="b2b-use:'+p.id+'">'+esc(p.bankName)+' '+esc(p.accountMasked||maskAcct(p.account))+(p.accountName?' · '+esc(p.accountName):'')+'</button>'; }).join('')+'</div>' : '')+
+      '<form data-form="b2b-bank">'+
+        '<div class="field-row"><label>Bank</label><select class="field" name="bank" data-change="b2b-bank">'+
+          banks.map(function(b){ return '<option value="'+esc(b.paybill)+'" '+(cur===b.paybill?'selected':'')+'>'+esc(b.name)+' — paybill '+esc(b.paybill)+'</option>'; }).join('')+
+          '<option value="__other" '+(cur==='__other'?'selected':'')+'>Another bank or paybill…</option></select>'+
+          '<div id="b2b-seen" style="margin-top:6px">'+(cur!=='__other' ? paybillSeenHtml(cur, bankName) : '')+'</div></div>'+
+        '<div class="field-grid" id="b2b-other" '+(cur==='__other'?'':'hidden')+'>'+
+          '<div class="field-row"><label>Paybill number</label><input class="field" name="paybill" inputmode="numeric" maxlength="7" value="'+esc(cur==='__other'?(d.paybill||''):'')+'" placeholder="e.g. 247247"></div>'+
+          '<div class="field-row"><label>Bank or business name</label><input class="field" name="bankName" maxlength="60" value="'+esc(cur==='__other'?(d.bankName||''):'')+'" placeholder="Shown in your records"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+
+          '<div class="field-row"><label>Account number</label><input class="field" name="account" maxlength="20" required value="'+esc(d.account||'')+'" placeholder="The bank account number" autocomplete="off"><div class="hint">Most banks: the full account number. Safaricom accepts up to 13 characters for some paybills.</div></div>'+
+          '<div class="field-row"><label>Account name (optional)</label><input class="field" name="accountName" maxlength="80" value="'+esc(d.accountName||'')+'" placeholder="e.g. Enock K. Kemoi — Equity savings"></div>'+
+        '</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+
+          '<div class="field-row"><label>Amount (KES)</label><input class="field" type="number" name="amount" min="10" max="250000" step="1" required value="'+esc(d.amount||'')+'"></div>'+
+          '<div class="field-row"><label>Note (optional)</label><input class="field" name="note" maxlength="100" value="'+esc(d.note||'')+'" placeholder="What this payment is for"></div>'+
+        '</div>'+
+        '<p class="hint" style="margin:10px 0 0">Safaricom charges its business-to-business fee on each payment; it is added to the Finance record. To pay into someone\'s bank card, send to the bank account that card belongs to — M-Pesa can\'t pay a card number directly.</p>'+
+        '<div class="modal-foot" style="justify-content:space-between">'+(isAdminLevel() ? '<button type="button" class="btn ghost" data-action="open-bank-list">Edit bank list</button>' : '<span></span>')+
+          '<span style="display:flex; gap:8px"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn danger" type="submit">Continue</button></span></div>'+
+      '</form>';
+  }
+  function bankListFormHtml(){
+    var rows = bankPaybills().map(function(b, i){
+      return '<tr><td><input class="field" name="bn'+i+'" maxlength="60" value="'+esc(b.name)+'"></td><td><input class="field" name="bp'+i+'" maxlength="7" inputmode="numeric" value="'+esc(b.paybill)+'"></td>'+
+        '<td>'+(paybillSeen[b.paybill] ? '<span class="hint">'+esc(paybillSeen[b.paybill].name)+'</span>' : '<span class="hint">—</span>')+'</td></tr>';
+    }).join('');
+    for(var k=0;k<3;k++){ var i2 = bankPaybills().length + k; rows += '<tr><td><input class="field" name="bn'+i2+'" maxlength="60" placeholder="Add a bank"></td><td><input class="field" name="bp'+i2+'" maxlength="7" inputmode="numeric" placeholder="Paybill"></td><td></td></tr>'; }
+    return '<div class="modal-head"><h3>Bank paybills</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0 0 10px">Fix a number, add a bank, or clear a name to remove it. Saved for everyone using the app. “Safaricom says” is the registered name Safaricom returned after a real payment — the best check that a paybill is right.</p>'+
+      '<form data-form="bank-list"><input type="hidden" name="count" value="'+(bankPaybills().length+3)+'">'+
+        '<div class="table-wrap"><table><thead><tr><th>Bank</th><th>Paybill</th><th>Safaricom says</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+        '<div class="modal-foot" style="justify-content:space-between"><button type="button" class="btn ghost" data-action="bank-list-reset">Use the built-in list</button><span style="display:flex; gap:8px"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save list</button></span></div>'+
+      '</form>';
+  }
+  function b2bPaymentsCardHtml(){
+    if(!isAdminLevel()) return '';
+    var st = {pending:['warn','Waiting for M-Pesa'], paid:['good','Paid'], failed:['bad','Not sent']};
+    var rows = b2bPayments.slice(0, 10).map(function(p){
+      var s = st[p.status] || ['info', p.status];
+      return '<tr><td>'+fmtDate(new Date(p.requestedAtMs||Date.now()), {day:'numeric', month:'short'})+'</td><td><strong>'+esc(p.bankName||'')+'</strong><div class="hint">'+esc(p.accountMasked||'')+(p.accountName?' · '+esc(p.accountName):'')+'</div></td>'+
+        '<td class="num">'+fmtMoney(p.amount||0)+(p.charges?'<div class="hint">+'+fmtMoney(p.charges)+' fee</div>':'')+'</td>'+
+        '<td><span class="status '+s[0]+'">'+s[1]+'</span>'+(p.receipt?'<div class="hint">'+esc(p.receipt)+'</div>':'')+(p.status==='failed'&&p.resultDesc?'<div class="hint">'+esc(p.resultDesc)+'</div>':'')+(p.receiverName?'<div class="hint">To “'+esc(p.receiverName)+'”</div>':'')+'</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>🏦 Bank payments via M-Pesa</h3>'+(isAdmin() && mpesaPayoutsEnabled && !readOnly ? '<button class="btn sm primary" data-action="open-b2b-bank">Pay a bank</button>' : '')+'</div>'+
+      (rows ? '<div class="table-wrap"><table><thead><tr><th>Date</th><th>To</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No bank payments sent from the Paybill yet.</div></div>')+'</div>';
+  }
+  // ---- Card payment links ----
+  var cardLinkDraft = null;
+  function cardLinkFormHtml(){
+    var d = cardLinkDraft || {}, purpose = d.purpose || 'sale';
+    var owed = receivables().slice().sort(function(a,b){ return a.date<b.date?1:-1; });
+    var cats = (state.settings.incomeCategories||[]);
+    return '<div class="modal-head"><h3>Card payment link</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0 0 12px">Creates a secure IntaSend payment page to send to a customer. They type their card details (or pay by M-Pesa) on IntaSend\'s page — the card number never passes through Kenokip Farm. The money arrives in your IntaSend balance and is recorded here automatically once paid.</p>'+
+      '<form data-form="card-link">'+
+        '<div class="seg-choice"><label><input type="radio" name="purpose" value="sale" data-change="card-purpose" '+(purpose==='sale'?'checked':'')+'> A new sale</label>'+
+          '<label><input type="radio" name="purpose" value="invoice" data-change="card-purpose" '+(purpose==='invoice'?'checked':'')+(owed.length?'':' disabled')+'> An unpaid invoice'+(owed.length?'':' (none)')+'</label></div>'+
+        (purpose==='invoice' ? '<div class="field-row" style="margin-top:12px"><label>Invoice</label><select class="field" name="incomeId" data-change="card-invoice">'+
+            owed.map(function(x){ return '<option value="'+esc(x.id)+'" '+(d.incomeId===x.id?'selected':'')+'>'+esc((partyName('income', x)||'Customer')+' · '+x.category+' · '+fmtDate(parseISO(x.date),{day:'numeric',month:'short'}))+' — '+fmtMoney(moneyBalance(x)).replace(/&nbsp;/g,' ')+' due</option>'; }).join('')+'</select></div>'
+          : '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Record it as</label><select class="field" name="category">'+cats.map(function(c){ return '<option '+(d.category===c?'selected':'')+'>'+esc(c)+'</option>'; }).join('')+'</select></div>'+
+            '<div class="field-row"><label>What for</label><input class="field" name="description" maxlength="120" value="'+esc(d.description||'')+'" placeholder="e.g. 10 trays of eggs"></div></div>')+
+        '<div class="field-grid" style="margin-top:12px">'+
+          '<div class="field-row"><label>Customer name</label><input class="field" name="customerName" maxlength="90" value="'+esc(d.customerName||'')+'"></div>'+
+          '<div class="field-row"><label>Amount (KES)</label><input class="field" type="number" name="amount" min="10" step="1" required value="'+esc(d.amount||'')+'"></div></div>'+
+        '<div class="field-grid" style="margin-top:12px">'+
+          '<div class="field-row"><label>Customer phone (optional)</label><input class="field" name="phone" inputmode="tel" value="'+esc(d.phone||'')+'" placeholder="07…"></div>'+
+          '<div class="field-row"><label>Customer email (optional)</label><input class="field" type="email" name="email" value="'+esc(d.email||'')+'" placeholder="For their receipt"></div></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="card-link-submit">Create link</button></div>'+
+      '</form>';
+  }
+  // Rebuilds the draft from the open card-link form (keeps typed values when
+  // switching between "new sale" and "invoice").
+  function cardLinkDraftFromForm(){
+    var f = document.querySelector('form[data-form="card-link"]'); if(!f) return cardLinkDraft || {};
+    var g = function(n){ var el = f.querySelector('[name="'+n+'"]'); return el ? el.value : ''; };
+    var p = f.querySelector('[name="purpose"]:checked');
+    return { purpose: p ? p.value : 'sale', incomeId: g('incomeId'), category: g('category'), description: g('description'), customerName: g('customerName'), amount: g('amount'), phone: g('phone'), email: g('email') };
+  }
+  function cardLinkFillInvoice(d){
+    var owed = receivables().slice().sort(function(a,b){ return a.date<b.date?1:-1; });
+    var x = owed.find(function(o){ return o.id===d.incomeId; }) || owed[0];
+    if(!x) return d;
+    d.incomeId = x.id; d.amount = String(Math.ceil(moneyBalance(x))); d.category = x.category;
+    d.customerName = partyName('income', x) || d.customerName || '';
+    d.description = (x.category||'Invoice')+' — '+fmtDate(parseISO(x.date),{day:'numeric',month:'short'});
+    var c = x.customerId && customerById(x.customerId);
+    if(c && c.phone && !d.phone) d.phone = c.phone;
+    if(c && c.email && !d.email) d.email = c.email;
+    return d;
+  }
+  function cardLinkShareHtml(cp){
+    var text = 'Kenokip Farm — please pay KSh '+Number(cp.amount).toLocaleString()+(cp.description?' for '+cp.description:'')+' securely by card or M-Pesa here: '+cp.url;
+    var wa = cp.phone ? String(cp.phone).replace(/\D/g,'').replace(/^0/,'254') : '';
+    return '<div class="modal-head"><h3>Payment link ready</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p style="margin:0 0 8px"><strong>'+fmtMoney(cp.amount)+'</strong>'+(cp.customerName?' · '+esc(cp.customerName):'')+'</p>'+
+      '<div class="link-box"><input class="field" readonly value="'+esc(cp.url)+'" id="card-link-url"></div>'+
+      '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">'+
+        '<button class="btn primary" data-action="card-link-copy">Copy link</button>'+
+        '<a class="btn" href="https://wa.me/'+wa+'?text='+encodeURIComponent(text)+'" target="_blank" rel="noopener" style="text-decoration:none">Send on WhatsApp</a>'+
+        '<a class="btn" href="'+esc(cp.url)+'" target="_blank" rel="noopener" style="text-decoration:none">Open</a></div>'+
+      '<p class="hint" style="margin:12px 0 0">Shows as paid in Finance → Card payments once IntaSend confirms it. Never ask customers to send card numbers by message.</p>';
+  }
+  function cardSettingsFormHtml(){
+    var ps = paymentSettings || {};
+    return '<div class="modal-head"><h3>Card payments settings</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="card-settings"><div class="field-row"><label>IntaSend publishable key</label><input class="field" name="key" value="'+esc(ps.intasendPublicKey||'')+'" placeholder="ISPubKey_live_…" autocomplete="off" spellcheck="false">'+
+        '<div class="hint">From the IntaSend dashboard → Settings → API keys: the <strong>publishable</strong> key (ISPubKey_…), which is made to be public. Never paste the secret key (ISSecretKey_…) here.</div></div>'+
+        '<p class="hint" style="margin:10px 0 0">Then in IntaSend → Settings → Webhooks add <code>https://us-central1-'+esc((typeof FIREBASE_CONFIG!=='undefined' && FIREBASE_CONFIG.projectId)||'kenokip-farm')+'.cloudfunctions.net/intasendCollectionWebhook</code> for “Collection” events, with the same Challenge as your INTASEND_WEBHOOK_SECRET.</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>';
+  }
+  function cardPaymentsCardHtml(){
+    if(!canProposeFinance()) return '';
+    var ps = paymentSettings || {}, ready = !!ps.intasendPublicKey;
+    var st = {PENDING:['warn','Waiting'], COMPLETE:['good','Paid'], FAILED:['bad','Failed'], CANCELED:['info','Cancelled'], CHECK:['bad','Check amount']};
+    var rows = cardPayments.slice(0, 10).map(function(c){
+      var s = st[c.state] || ['info', c.state];
+      return '<tr><td>'+fmtDate(new Date(c.createdAtMs||Date.now()), {day:'numeric', month:'short'})+'</td><td><strong>'+esc(c.customerName||'Customer')+'</strong><div class="hint">'+esc(c.description || (c.purpose==='invoice'?'Invoice payment':c.category||''))+'</div></td>'+
+        '<td class="num">'+fmtMoney(c.amount||0)+'</td><td><span class="status '+s[0]+'">'+s[1]+'</span>'+(c.cardType?'<div class="hint">'+esc(c.cardType)+'</div>':'')+(c.note?'<div class="hint">'+esc(c.note)+'</div>':'')+'</td>'+
+        '<td>'+(c.state==='PENDING' && c.url ? '<button class="btn sm" data-action="card-link-show:'+c.id+'">Share</button>' : '')+'</td></tr>';
+    }).join('');
+    return '<div class="card"><div class="card-title"><h3>💳 Card payments</h3><div style="display:flex; gap:8px">'+(isAdmin() ? '<button class="btn sm ghost" data-action="open-card-settings">Settings</button>' : '')+(ready && !readOnly ? '<button class="btn sm primary" data-action="open-card-link">New payment link</button>' : '')+'</div></div>'+
+      (!ready ? '<p class="hint" style="margin:0 0 10px">'+(isAdmin() ? 'Add your IntaSend publishable key in Settings to start taking card payments.' : 'The administrator needs to set up card payments first.')+'</p>' : (ps.cardMode==='test' ? '<p class="hint" style="margin:0 0 10px">Test mode — no real money moves until you switch to the live key.</p>' : ''))+
+      (rows ? '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+        : '<div class="empty">'+ICONS.empty+'<div>No payment links yet. Create one for a sale or an unpaid invoice and send it to the customer.</div></div>')+'</div>';
+  }
+
   function mpesaToolsCardHTML(){
     if(!mpesaEnabled) return '';
     var showBalanceStatus = isAdminLevel();
@@ -16740,6 +16962,24 @@
         pendingWithdrawRecipients = validRecipients;
         openModal(payoutPinQuickPinHtml());
         break;
+      case 'open-b2b-bank':
+        if(!isAdmin()){ toast('Only the administrator can send money out.'); break; }
+        if(!mpesaPayoutsEnabled){ toast('Payouts aren\'t available on this M-Pesa account yet.'); break; }
+        if(!(financeGuardStatus && financeGuardStatus.payoutPinSet)){ toast('Set up your Payout PIN first, in Settings → Your account.'); break; }
+        initPaymentsSync(); openModal(b2bBankFormHtml()); break;
+      case 'b2b-use': { var bp = b2bPayments.find(function(x){ return x.id===a1; }); if(bp){ b2bDraft = {paybill:bp.paybill, bankName:bp.bankName, account:bp.account, accountName:bp.accountName}; openModal(b2bBankFormHtml()); } break; }
+      case 'open-bank-list': if(isAdminLevel()) openModal(bankListFormHtml()); break;
+      case 'bank-list-reset':
+        confirmModal('Go back to the built-in list of bank paybills? Your changes to the list are removed.', function(){ mutate(function(st){ delete st.settings.bankPaybills; }); toast('Built-in bank list restored.'); }, {danger:false, confirmLabel:'Use built-in list'});
+        break;
+      case 'open-card-link':
+        if(!canProposeFinance()) break;
+        initPaymentsSync();
+        if(!(paymentSettings && paymentSettings.intasendPublicKey)){ if(isAdmin()) openModal(cardSettingsFormHtml()); else toast('Card payments aren\'t set up yet — ask the administrator.'); break; }
+        cardLinkDraft = null; openModal(cardLinkFormHtml()); break;
+      case 'open-card-settings': if(isAdmin()){ initPaymentsSync(); openModal(cardSettingsFormHtml()); } break;
+      case 'card-link-show': { var cpx = cardPayments.find(function(x){ return x.id===a1; }); if(cpx) openModal(cardLinkShareHtml(cpx)); break; }
+      case 'card-link-copy': { var cu = document.getElementById('card-link-url'); if(cu){ cu.select(); var copied = function(){ toast('Link copied.'); }; var fallback = function(){ try{ document.execCommand('copy'); }catch(e){} copied(); }; if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cu.value).then(copied, fallback); else fallback(); } break; }
       case 'open-bank-withdraw':
         if(!isAdmin()){ toast('Only the administrator can send money out.'); break; }
         if(!bankPayoutsEnabled){ toast('Bank payouts aren\'t set up on this deployment yet.'); break; }
@@ -17059,6 +17299,18 @@
   }
   function handleChange(name, el){
     if(name==='money-nav'){ goToSection(el.value); return; }
+    if(name==='b2b-bank'){
+      var other = document.getElementById('b2b-other'), seenEl = document.getElementById('b2b-seen');
+      if(other) other.hidden = el.value!=='__other';
+      if(seenEl){ var bk = bankPaybills().find(function(b){ return b.paybill===el.value; }); seenEl.innerHTML = bk ? paybillSeenHtml(bk.paybill, bk.name) : ''; }
+      return;
+    }
+    if(name==='card-purpose' || name==='card-invoice'){
+      var cd = cardLinkDraftFromForm();
+      if(name==='card-purpose' && cd.purpose==='sale'){ cd.incomeId = ''; cd.amount = ''; cd.description = ''; cd.customerName = ''; }
+      if(cd.purpose==='invoice') cd = cardLinkFillInvoice(cd);
+      cardLinkDraft = cd; openModal(cardLinkFormHtml()); return;
+    }
     if(name.indexOf('health-filter:')===0){
       ui.healthFilter = Object.assign({}, ui.healthFilter||{}); ui.healthFilter[name.split(':')[1]] = el.value;
       setPageFor('health-log', 1); render(); return;
@@ -17287,6 +17539,64 @@
     var fd = new FormData(form);
     markFormActivity(name, form);
     function val(k){ return fd.get(k); }
+
+    if(name==='b2b-bank'){
+      var bsel = String(val('bank')||''), bbanks = bankPaybills();
+      var bpb, bnm;
+      if(bsel==='__other'){ bpb = String(val('paybill')||'').replace(/\s+/g,''); bnm = String(val('bankName')||'').trim() || ('Paybill '+bpb); }
+      else { var bk2 = bbanks.find(function(b){ return b.paybill===bsel; }) || {}; bpb = bk2.paybill || bsel; bnm = bk2.name || ('Paybill '+bpb); }
+      var bacct = String(val('account')||'').replace(/\s+/g,'').toUpperCase(), bamt = Math.round(Number(val('amount')||0));
+      b2bDraft = { paybill:bpb, bankName:bnm, account:bacct, accountName:String(val('accountName')||'').trim(), amount:bamt||'', note:String(val('note')||'').trim() };
+      if(!/^\d{5,7}$/.test(bpb)){ toast('Enter the bank\'s paybill number (5 to 7 digits).'); return; }
+      if(!/^[A-Z0-9-]{3,20}$/.test(bacct)){ toast('Enter the account number (letters and digits only).'); return; }
+      if(!bamt || bamt<10){ toast('Send at least KES 10.'); return; }
+      if(bamt>250000){ toast('Send at most KES 250,000 in one payment.'); return; }
+      pendingB2B = Object.assign({}, b2bDraft, {amount:bamt});
+      openModal(payoutPinQuickPinHtml('b2bbank'));
+      return;
+    }
+    if(name==='bank-list'){
+      var bcount = Number(val('count')||0), blist = [], bseen = {}, bbad = '';
+      for(var bi=0; bi<bcount; bi++){
+        var bn = String(val('bn'+bi)||'').trim(), bpn = String(val('bp'+bi)||'').replace(/\s+/g,'');
+        if(!bn && !bpn) continue;
+        if(!bn) continue; // name cleared = removed
+        if(!/^\d{5,7}$/.test(bpn)){ bbad = bn; break; }
+        if(bseen[bpn]) continue; bseen[bpn] = 1;
+        blist.push({name:bn.slice(0,60), paybill:bpn});
+      }
+      if(bbad){ toast('Check the paybill for '+bbad+' — 5 to 7 digits.'); return; }
+      if(!blist.length){ toast('Keep at least one bank in the list.'); return; }
+      mutate(function(st){ st.settings.bankPaybills = blist; });
+      closeModal(); toast('Bank list saved.');
+      return;
+    }
+    if(name==='card-settings'){
+      var ckey = String(val('key')||'').trim();
+      if(/^ISSecretKey_/i.test(ckey)){ toast('That is the SECRET key — never paste it into the app. Use the publishable key (ISPubKey_…).', {duration:8000}); return; }
+      if(ckey && !/^ISPubKey_(test|live)_[A-Za-z0-9-]{8,}$/.test(ckey)){ toast('That doesn\'t look like an IntaSend publishable key (ISPubKey_live_… or ISPubKey_test_…).'); return; }
+      firebase.functions().httpsCallable('savePaymentSettings')({ intasendPublicKey: ckey }).then(function(){ closeModal(); toast(ckey ? 'Card payments are set up.' : 'Card payments turned off.'); })
+        .catch(function(err){ toast((err && err.message) || 'Could not save.'); });
+      return;
+    }
+    if(name==='card-link'){
+      var cdr = cardLinkDraftFromForm();
+      var camt = Math.round(Number(cdr.amount||0));
+      if(!camt || camt<10){ toast('The amount must be at least KES 10.'); return; }
+      if(cdr.purpose==='invoice' && !cdr.incomeId){ toast('Choose the invoice.'); return; }
+      cardLinkDraft = cdr;
+      var cbtn = document.getElementById('card-link-submit'); if(cbtn){ cbtn.disabled = true; cbtn.textContent = 'Creating…'; }
+      var payload = { purpose:cdr.purpose, incomeId:cdr.purpose==='invoice'?cdr.incomeId:null, category:cdr.category||'', description:cdr.description||'', customerName:cdr.customerName||'', amount:camt, phone:cdr.phone||'', email:cdr.email||'' };
+      firebase.functions().httpsCallable('createCardPaymentLink')(payload).then(function(res){
+        var r = res.data || {};
+        cardLinkDraft = null;
+        openModal(cardLinkShareHtml(Object.assign({}, payload, {url:r.url, id:r.id})));
+      }).catch(function(err){
+        if(cbtn){ cbtn.disabled = false; cbtn.textContent = 'Create link'; }
+        toast((err && err.message) || 'Could not create the link.');
+      });
+      return;
+    }
 
     if(name==='egg'){
       var id = val('id') || null;

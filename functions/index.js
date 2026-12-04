@@ -20,8 +20,8 @@ const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https')
 const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
-const { stkPush, buildSecurityCredential, b2cSend, accountBalanceQuery, transactionStatusQuery, dynamicQR } = require('./daraja');
-const { initiateSendMoney, getBankCodes } = require('./intasend');
+const { stkPush, buildSecurityCredential, b2cSend, b2bPayBill, accountBalanceQuery, transactionStatusQuery, dynamicQR } = require('./daraja');
+const { initiateSendMoney, getBankCodes, createCheckout } = require('./intasend');
 const { timingSafeStringEqual } = require('./cryptoHelpers');
 
 admin.initializeApp();
@@ -625,7 +625,7 @@ async function addTransactionIfNew(txn) {
     const existing = Array.isArray(data.transactions) ? data.transactions : [];
     if (existing.some((x) => x.id === txn.id)) return;
 
-    const farmSnap = txn.type === 'deposit' ? await t.get(farmRef) : null;
+    const farmSnap = (txn.type === 'deposit' && !txn.noIncome) ? await t.get(farmRef) : null;
 
     if (farmSnap && farmSnap.exists) {
       // Idempotent: the income id is fixed per transaction, so a retried
@@ -1172,6 +1172,287 @@ exports.getBankList = onCall({ secrets: [INTASEND_API_SECRET], region: 'us-centr
     logger.error('IntaSend bank-codes lookup failed', err);
     throw new HttpsError('internal', 'Could not load the bank list — try again.');
   }
+});
+
+// ---- Pay a bank from the Paybill (M-Pesa B2B "Business Pay Bill") -------
+// Sends from the farm's own Paybill (the one with B2C/B2B enabled) into a
+// bank's M-Pesa paybill, with the bank account number as the account — the
+// same thing as Lipa na M-Pesa → Pay Bill on a phone. Administrator only,
+// confirmed with the Payout PIN, blocked while Finance is locked, and each
+// request is written to b2bPayments *before* it is sent, so a double tap
+// can't send the same payment twice. Nothing is counted in Finance until
+// Safaricom confirms it (mpesaB2BResult below).
+function maskAccount(acct) { const a = String(acct || ''); return a.length <= 4 ? a : '••••' + a.slice(-4); }
+exports.payBankViaMpesa = onCall({ secrets: B2C_SECRETS, region: 'us-central1' }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  if (request.auth.token.role !== 'administrator') throw new HttpsError('permission-denied', 'Only the administrator can send money out.');
+  if (!PAYOUTS_ENABLED) throw new HttpsError('failed-precondition', "Payouts aren't available on this M-Pesa account yet.");
+  await financeGuard.helpers.assertNotLocked();
+  const d = request.data || {};
+  const pin = d.pin != null ? String(d.pin) : null;
+  if (!pin) throw new HttpsError('invalid-argument', 'Enter your Payout PIN.');
+  const paybill = String(d.paybill || '').replace(/\s+/g, '');
+  const account = String(d.account || '').replace(/\s+/g, '').toUpperCase();
+  const bankName = String(d.bankName || '').trim().slice(0, 60) || ('Paybill ' + paybill);
+  const accountName = String(d.accountName || '').trim().slice(0, 80);
+  const note = String(d.note || '').trim().slice(0, 100);
+  const amount = Math.round(Number(d.amount));
+  if (!/^\d{5,7}$/.test(paybill)) throw new HttpsError('invalid-argument', 'Enter the bank\'s paybill number (5 to 7 digits).');
+  if (!/^[A-Z0-9-]{3,20}$/.test(account)) throw new HttpsError('invalid-argument', 'Enter the account number (letters and digits only).');
+  if (!amount || amount < 10) throw new HttpsError('invalid-argument', 'Send at least KES 10.');
+  if (amount > 250000) throw new HttpsError('invalid-argument', 'Send at most KES 250,000 in one payment.');
+  if (paybill === sval(MPESA_PAYOUT_SHORTCODE)) throw new HttpsError('invalid-argument', 'That is the farm\'s own paybill.');
+
+  // Same payment (paybill, account, amount) still waiting on Safaricom? Don't send it twice.
+  const recent = await db.collection('b2bPayments').where('paybill', '==', paybill).where('account', '==', account).where('status', '==', 'pending').get().catch(() => null);
+  if (recent && recent.docs.some((x) => x.data().amount === amount && Date.now() - (x.data().requestedAtMs || 0) < 3 * 60 * 1000)) {
+    throw new HttpsError('already-exists', 'This exact payment was sent a moment ago and is still waiting for Safaricom. Check the list before sending again.');
+  }
+
+  try {
+    await financeGuard.helpers.verifyPayoutPin(request.auth.uid, pin);
+  } catch (err) {
+    await financeGuard.helpers.onFail(request, 'payout-pin', (err && err.message) || 'unknown');
+    throw err;
+  }
+  await financeGuard.helpers.onSuccess(request, 'payout-pin');
+
+  const certPem = sval(MPESA_B2C_CERT);
+  const precomputedCred = sval(MPESA_SECURITY_CREDENTIAL);
+  const initiatorName = sval(MPESA_INITIATOR_NAME);
+  const initiatorPassword = sval(MPESA_INITIATOR_PASSWORD);
+  if (!initiatorName || !(looksConfigured(precomputedCred) || (certPem && initiatorPassword))) {
+    throw new HttpsError('failed-precondition', "M-Pesa payouts aren't set up on this deployment yet — see SETUP-B2C.md.");
+  }
+  const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
+  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
+  const ocid = `KFB2B${Date.now()}${Math.floor(Math.random() * 10000)}`;
+  const ref = db.collection('b2bPayments').doc(ocid);
+  await ref.set({ paybill, account, accountMasked: maskAccount(account), bankName, accountName, note, amount, status: 'pending', requestedAtMs: Date.now(), requestedBy: request.auth.uid });
+  try {
+    const result = await b2bPayBill({
+      env: sval(MPESA_ENV, 'sandbox'),
+      consumerKey: sval(MPESA_PAYOUT_CONSUMER_KEY),
+      consumerSecret: sval(MPESA_PAYOUT_CONSUMER_SECRET),
+      shortcode: sval(MPESA_PAYOUT_SHORTCODE),
+      initiatorName,
+      securityCredential: resolveSecurityCredential({ precomputed: precomputedCred, initiatorPassword, certPem }),
+      paybill, accountRef: account, amount,
+      remarks: note || ('Kenokip Farm to ' + bankName),
+      originatorConversationId: ocid,
+      resultUrl: `${callbackBase}/mpesaB2BResult${webhookQs}`,
+      timeoutUrl: `${callbackBase}/mpesaB2BTimeout${webhookQs}`,
+    });
+    await ref.set({ conversationId: result.ConversationID || null, originatorConversationId: result.OriginatorConversationID || ocid }, { merge: true });
+    return { ok: true, id: ocid, message: 'Sent to Safaricom — ' + bankName + ' ' + maskAccount(account) + '. It shows as paid once M-Pesa confirms (usually within a minute).' };
+  } catch (err) {
+    logger.error('B2B pay bill failed', err);
+    await ref.set({ status: 'failed', resultDesc: (err && err.darajaMessage) || 'Safaricom did not accept the request.', settledAtMs: Date.now() }, { merge: true });
+    throw new HttpsError('failed-precondition', 'Safaricom did not accept this payment' + ((err && err.darajaMessage) ? ': ' + err.darajaMessage : '') + '. Check that Business Pay Bill (B2B) is enabled on your paybill.');
+  }
+});
+
+// Safaricom's answer for a B2B payment. Matched to the b2bPayments record
+// by OriginatorConversationID (or ConversationID). On success: marked paid
+// with the M-Pesa receipt, the name Safaricom shows for the receiving
+// paybill (kept per paybill as "last confirmed as …", so a changed or wrong
+// bank paybill shows up), and one Finance withdrawal — once only.
+async function findB2BDoc(result) {
+  const ocid = String((result && result.OriginatorConversationID) || '');
+  if (ocid) { const s = await db.collection('b2bPayments').doc(ocid).get(); if (s.exists) return s.ref; }
+  const cid = String((result && result.ConversationID) || '');
+  if (cid) { const q = await db.collection('b2bPayments').where('conversationId', '==', cid).limit(1).get(); if (!q.empty) return q.docs[0].ref; }
+  return null;
+}
+exports.mpesaB2BResult = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
+  if (!checkWebhookSecret(req, res)) return;
+  try {
+    const result = req.body && req.body.Result;
+    logger.info('mpesaB2BResult', { code: result && result.ResultCode, desc: result && result.ResultDesc, id: result && result.OriginatorConversationID });
+    const ref = await findB2BDoc(result);
+    if (!ref) { res.status(200).send('ok'); return; }
+    const snap = await ref.get(), p = snap.data() || {};
+    if (p.status === 'paid') { res.status(200).send('ok'); return; }
+    if (result && Number(result.ResultCode) === 0) {
+      const items = (result.ResultParameters && result.ResultParameters.ResultParameter) || [];
+      const list = Array.isArray(items) ? items : [items];
+      const get = (k) => { const it = list.find((i) => i && i.Key === k); return it ? it.Value : undefined; };
+      const receipt = String(result.TransactionID || '');
+      const receiverName = get('ReceiverPartyPublicName') ? String(get('ReceiverPartyPublicName')) : null;
+      const charges = Number(get('DebitPartyCharges') || 0) || 0;
+      const amount = Number(get('Amount') || p.amount || 0);
+      await ref.set({ status: 'paid', receipt, receiverName, charges, paidAmount: amount, settledAtMs: Date.now() }, { merge: true });
+      if (receiverName && p.paybill) await db.collection('bankPaybillSeen').doc(String(p.paybill)).set({ paybill: p.paybill, name: receiverName, lastAtMs: Date.now() }, { merge: true });
+      await addTransactionIfNew({
+        id: 'mpesab2b_' + (receipt || ref.id),
+        date: new Date().toISOString().slice(0, 10),
+        type: 'withdrawal',
+        amount: amount + charges,
+        note: 'Paid to ' + (p.bankName || 'bank') + ' ' + (p.accountMasked || '') + (p.accountName ? ' (' + p.accountName + ')' : '') + ' via M-Pesa' + (receipt ? ' ' + receipt : '') + (charges ? ', incl. KES ' + charges + ' charges' : ''),
+        source: 'mpesa-b2b',
+        status: 'approved',
+        reviewedBy: 'mpesa-b2b',
+        reviewedAt: new Date().toISOString(),
+      });
+    } else {
+      await ref.set({ status: 'failed', resultDesc: String((result && result.ResultDesc) || 'Not completed'), settledAtMs: Date.now() }, { merge: true });
+    }
+  } catch (err) {
+    logger.error('mpesaB2BResult failed', err);
+  }
+  res.status(200).send('ok');
+});
+exports.mpesaB2BTimeout = onRequest({ secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
+  if (!checkWebhookSecret(req, res)) return;
+  try {
+    const result = (req.body && req.body.Result) || req.body || {};
+    const ref = await findB2BDoc(result);
+    if (ref) {
+      const p = (await ref.get()).data() || {};
+      if (p.status === 'pending') await ref.set({ status: 'failed', resultDesc: 'Timed out at Safaricom — no money was taken. Check the M-Pesa statement before trying again.', settledAtMs: Date.now() }, { merge: true });
+    }
+  } catch (err) {
+    logger.error('mpesaB2BTimeout failed', err);
+  }
+  res.status(200).send('ok');
+});
+
+// ---- Card payment links (IntaSend hosted checkout) ----------------------
+// Customers pay by card (or M-Pesa) on IntaSend's own secure page; the app
+// only ever holds the PUBLISHABLE key (meta/paymentSettings). The secret
+// key stays in Secret Manager. The result arrives on
+// intasendCollectionWebhook below, which records the money in Finance and,
+// for an invoice, adds the payment to it.
+function canTakePayments(auth) {
+  const t = (auth && auth.token) || {};
+  return t.role === 'administrator' || t.role === 'coadmin' || (t.role === 'employee' && t.jobTitle === 'financial');
+}
+exports.savePaymentSettings = onCall({ region: 'us-central1' }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  if (request.auth.token.role !== 'administrator') throw new HttpsError('permission-denied', 'Only the administrator can change payment settings.');
+  const key = String((request.data && request.data.intasendPublicKey) || '').trim();
+  if (/^ISSecretKey_/i.test(key)) throw new HttpsError('invalid-argument', 'That is the SECRET key — never put it in the app. Use the publishable key (ISPubKey_…).');
+  if (key && !/^ISPubKey_(test|live)_[A-Za-z0-9-]{8,}$/.test(key)) throw new HttpsError('invalid-argument', 'That doesn\'t look like an IntaSend publishable key (ISPubKey_live_… or ISPubKey_test_…).');
+  await db.collection('meta').doc('paymentSettings').set({ intasendPublicKey: key, cardMode: key.indexOf('_test_') !== -1 ? 'test' : 'live', updatedAtMs: Date.now(), updatedBy: request.auth.uid }, { merge: true });
+  return { ok: true };
+});
+exports.createCardPaymentLink = onCall({ secrets: [MPESA_CALLBACK_BASE_URL], region: 'us-central1' }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  if (!canTakePayments(request.auth)) throw new HttpsError('permission-denied', 'Only the administrator, co-administrator or Financial Staff can create payment links.');
+  const d = request.data || {};
+  const amount = Math.round(Number(d.amount));
+  if (!amount || amount < 10) throw new HttpsError('invalid-argument', 'The amount must be at least KES 10.');
+  if (amount > 1000000) throw new HttpsError('invalid-argument', 'The amount is too large for one link.');
+  const purpose = d.purpose === 'invoice' ? 'invoice' : 'sale';
+  const incomeId = purpose === 'invoice' ? String(d.incomeId || '').slice(0, 80) : null;
+  if (purpose === 'invoice' && !incomeId) throw new HttpsError('invalid-argument', 'Choose the invoice.');
+  const category = String(d.category || '').trim().slice(0, 60) || 'Card payments';
+  const description = String(d.description || '').trim().slice(0, 120);
+  const customerName = String(d.customerName || '').trim().slice(0, 90);
+  const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(d.email || '').trim()) ? String(d.email).trim().slice(0, 120) : '';
+  const phone = normalizePhone(d.phone) || '';
+  const ps = (await db.collection('meta').doc('paymentSettings').get()).data() || {};
+  if (!ps.intasendPublicKey) throw new HttpsError('failed-precondition', 'Card payments aren\'t set up yet — the administrator adds the IntaSend publishable key in Finance → Card payments → Settings.');
+  const ref = db.collection('cardPayments').doc();
+  const apiRef = 'kfcard-' + ref.id;
+  const parts = customerName.split(/\s+/).filter(Boolean);
+  let checkout;
+  try {
+    checkout = await createCheckout({
+      publicKey: ps.intasendPublicKey, amount, currency: 'KES',
+      firstName: parts[0] || '', lastName: parts.slice(1).join(' '), email, phone, apiRef,
+      redirectUrl: 'https://kenokipfarm.netlify.app/about.html', host: 'https://kenokipfarm.netlify.app',
+    });
+  } catch (err) {
+    logger.error('IntaSend checkout failed', err);
+    throw new HttpsError('failed-precondition', 'IntaSend did not create the link' + (err && err.intasendDetail ? ': ' + err.intasendDetail : '') + '.');
+  }
+  await ref.set({ apiRef, url: checkout.url, checkoutId: checkout.id || checkout.signature || null, amount, purpose, incomeId, category, description, customerName, email, phone, state: 'PENDING', createdAtMs: Date.now(), createdBy: request.auth.uid });
+  return { url: checkout.url, id: ref.id };
+});
+
+// Adds one payment to an income record (inside a transaction), wherever
+// incomes live (split collection or the farm record). Skips a payment with
+// the same id, so a repeated webhook can't add it twice.
+async function txAddIncomePayment(t, incomeId, payment) {
+  const farmSnap = await t.get(FARM_REF());
+  const farm = farmSnap.exists ? farmSnap.data() : {};
+  if (moneyStore.isSplit(farm)) {
+    const ref = db.collection('incomes').doc(incomeId);
+    const s = await t.get(ref);
+    if (!s.exists) return false;
+    const x = s.data();
+    const pays = Array.isArray(x.payments) ? x.payments : [];
+    if (pays.some((p) => p.id === payment.id)) return false;
+    t.set(ref, { payments: pays.concat([payment]) }, { merge: true });
+    return true;
+  }
+  const incomes = Array.isArray(farm.incomes) ? farm.incomes.slice() : [];
+  const i = incomes.findIndex((x) => x.id === incomeId);
+  if (i < 0) return false;
+  const pays = Array.isArray(incomes[i].payments) ? incomes[i].payments : [];
+  if (pays.some((p) => p.id === payment.id)) return false;
+  incomes[i] = Object.assign({}, incomes[i], { payments: pays.concat([payment]) });
+  t.set(FARM_REF(), { incomes }, { merge: true });
+  return true;
+}
+
+// IntaSend calls this for collection events (set up in IntaSend →
+// Settings → Webhooks, "Collection", with the Challenge set to the same
+// value as INTASEND_WEBHOOK_SECRET). Only our own links (api_ref kfcard-…)
+// are handled. COMPLETE + KES + at least the asked amount → recorded once.
+exports.intasendCollectionWebhook = onRequest({ secrets: [INTASEND_WEBHOOK_SECRET] }, async (req, res) => {
+  const configured = sval(INTASEND_WEBHOOK_SECRET);
+  const body = req.body || {};
+  const provided = String(body.challenge || (req.query && req.query.key) || '');
+  if (!configured || !timingSafeStringEqual(provided, configured)) { res.status(403).send('forbidden'); return; }
+  try {
+    const apiRef = String(body.api_ref || '');
+    if (apiRef.indexOf('kfcard-') !== 0) { res.status(200).send('ok'); return; }
+    const ref = db.collection('cardPayments').doc(apiRef.slice(7));
+    const snap = await ref.get();
+    if (!snap.exists) { res.status(200).send('ok'); return; }
+    const cp = snap.data();
+    if (cp.state === 'COMPLETE') { res.status(200).send('ok'); return; }
+    const state = String(body.state || '').toUpperCase();
+    const invoiceRef = String(body.invoice_id || '');
+    const value = Number(body.value || 0);
+    if (state === 'COMPLETE') {
+      if (String(body.currency || 'KES').toUpperCase() !== 'KES' || value + 0.001 < Number(cp.amount || 0)) {
+        await ref.set({ state: 'CHECK', note: 'Paid ' + (body.currency || '') + ' ' + value + ' — check it against KES ' + cp.amount + ' in IntaSend.', invoiceRef, lastAtMs: Date.now() }, { merge: true });
+        res.status(200).send('ok'); return;
+      }
+      const provider = String(body.provider || '');
+      const method = /m-?pesa/i.test(provider) ? 'M-Pesa' : 'Card';
+      const today = new Date().toISOString().slice(0, 10);
+      if (cp.purpose === 'invoice' && cp.incomeId) {
+        await db.runTransaction((t) => txAddIncomePayment(t, cp.incomeId, { id: 'pay_is_' + invoiceRef, date: today, amount: Number(cp.amount), method, note: 'IntaSend ' + invoiceRef }));
+      }
+      await addTransactionIfNew({
+        id: 'intasendcard_' + invoiceRef,
+        date: today,
+        type: 'deposit',
+        amount: Number(cp.amount),
+        category: cp.category || 'Card payments',
+        note: (method === 'Card' ? 'Card payment' : 'M-Pesa payment') + ' via IntaSend' + (cp.customerName ? ' from ' + cp.customerName : '') + (cp.description ? ' — ' + cp.description : '') + ' (' + invoiceRef + ')',
+        noIncome: cp.purpose === 'invoice',
+        source: 'intasend-card',
+        status: 'approved',
+        reviewedBy: 'intasend',
+        reviewedAt: new Date().toISOString(),
+      });
+      const cardInfo = body.card_info || {};
+      await ref.set({ state: 'COMPLETE', invoiceRef, provider, netAmount: body.net_amount != null ? Number(body.net_amount) : null, charges: body.charges != null ? Number(body.charges) : null, cardType: cardInfo.type || cardInfo.brand || null, paidAtMs: Date.now() }, { merge: true });
+    } else if (state === 'FAILED' || state === 'CANCELED' || state === 'CANCELLED') {
+      await ref.set({ state: state === 'FAILED' ? 'FAILED' : 'CANCELED', invoiceRef, note: String(body.failed_reason || '').slice(0, 200), lastAtMs: Date.now() }, { merge: true });
+    } else {
+      await ref.set({ lastState: state, invoiceRef, lastAtMs: Date.now() }, { merge: true });
+    }
+  } catch (err) {
+    logger.error('intasendCollectionWebhook failed', err);
+  }
+  res.status(200).send('ok');
 });
 
 // IntaSend calls this once a send-money batch finishes — success, partial,

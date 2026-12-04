@@ -28,7 +28,7 @@ const server = spawn(process.execPath, [path.join(__dirname,'serve.js'), String(
 spawnSync(process.execPath, ['-e', 'setTimeout(function(){}, 800)']);
 let allOk = true;
 allOk = run('Merge (unit)', process.execPath, ['unit/merge.test.js'], __dirname) && allOk;
-['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices'].forEach(function(n){
+['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });
 server.kill();
