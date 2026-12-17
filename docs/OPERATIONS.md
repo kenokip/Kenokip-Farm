@@ -72,9 +72,27 @@ safely.
 **Staff records.** Attendance, leave, duties, reviews and HR details are kept
 in their own protected storage, never in the shared farm record.
 
-**Backups.** A compressed backup of everything is made every Sunday night and
-whenever you press *Back up now* (Settings → Backup & data). The newest 26 are
-kept (about six months). You can also have the weekly backup emailed to you.
+**Backups.** A compressed backup is made every Sunday night and whenever you
+press *Back up now* (Settings → Backup & data). It holds every record: the
+farm record, money, the Finance portal ledger, payroll and salary history,
+staff records (attendance, leave, duties, reviews, HR details), the team
+list, messages and the logs. Three things are left out on purpose: passwords,
+PINs and authenticator secrets; dates of birth (behind the Birthday PIN); and
+raw sensor readings. The newest 26 are kept (about six months). You can also
+have the weekly backup emailed to you.
+
+If any part can't be copied, the backup is marked **Incomplete** in the list
+(with what's missing), the email copy says so, and the audit log records it.
+Backups made before December 2026 are marked **Partial (older)**: they hold
+the farm record, money and payroll only.
+
+**Restore** in the app puts back the farm record (animals, eggs, feed,
+health, crops, inventory…). The other records stay in the backup file so they
+can be recovered if ever needed.
+
+**Point-in-time recovery** (once turned on, see [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md)
+section 11): Google keeps the whole database's history for 7 days, so it can be
+read as it was at any minute in that time.
 
 **Trash.** Deleted records can be restored for 30 days (Settings → Trash).
 
@@ -85,6 +103,7 @@ they can be downloaded or put back at any time.
 
 | Problem | What to do |
 | --- | --- |
+| Payments say "Payments are paused: the webhook secret … is not set" | The `MPESA_WEBHOOK_SECRET` (or `INTASEND_WEBHOOK_SECRET`) function secret is missing. Set it and redeploy functions — see [SETUP-SECURITY.md](setup/SETUP-SECURITY.md). Callbacks are refused while it's missing, so nobody can post a fake payment. |
 | A record is missing | Check **Trash** first (30 days). If it isn't there, open Settings → Backup & data → *Show saved backups*, **Download** the most recent backup from before it went missing and look for it; **Restore** replaces everything with that backup, so download first. |
 | Someone's phone shows old data or "Not saved to the cloud" | Ask them to refresh the app (or reinstall it). An old version can't save money records after the move, by design. |
 | A phone was lost or someone left | Team → their row → **Sign out everywhere**, then disable or delete the account. |
