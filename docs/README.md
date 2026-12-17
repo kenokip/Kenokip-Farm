@@ -12,6 +12,7 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | Guide | What it covers |
 | --- | --- |
 | [OPERATIONS.md](OPERATIONS.md) | Putting updates live, who can do what, how data is protected, backups and recovery, what to do when something goes wrong |
+| [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md) | December 2026 infrastructure and security review: findings by severity, proposed architecture, roles, backup plan, roadmap and costs |
 | [AUDIT.md](AUDIT.md) | The December 2026 platform review: problems found, what was changed in each phase, how it was tested, what is still open |
 | [../tests/README.md](../tests/README.md) | Running the automated checks before a change goes live |
 
