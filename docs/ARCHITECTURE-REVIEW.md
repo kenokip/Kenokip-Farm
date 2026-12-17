@@ -53,6 +53,14 @@ The most important problems:
 
 All of these can be fixed without rewriting the app or changing database. Section 12 orders the work.
 
+### Progress since the review
+
+| Item | Status |
+| --- | --- |
+| H2: webhooks refuse callers when the secret is missing; payment requests don't start without it | Done in code, with 20 unit checks. **Not live until functions are deployed**: check the secrets are set first (OPERATIONS.md). |
+| H1: backup copies every collection except deliberate skips, pages through large collections, and reports errors; the app marks incomplete or older backups | Done in code, with 18 emulator checks. **Not live until functions and the app are deployed.** |
+| Point-in-time recovery, web API key restriction | Console settings for the owner; steps were given separately. |
+
 ---
 
 ## 2. Existing architecture

@@ -78,29 +78,86 @@ module.exports = function (admin, db, platform) {
   });
 
   // ---- Backups ------------------------------------------------------------------------
-  // incomes/expenses: their own collections once moved out of the farm
-  // record (see money.js) — empty, and harmless, before that.
-  const EXTRA = ['payrollEmployees', 'payslips', 'jobs', 'applications', 'contactMessages', 'announcements', 'incomes', 'expenses'];
-  async function makeBackup(reason, byUid) {
-    const farm = await db.collection('farms').doc('kenokip').get();
-    const out = { kind: 'kenokip-backup', version: 2, createdAtMs: Date.now(), createdAt: new Date().toISOString(), reason, farm: farm.exists ? farm.data() : null, meta: {}, collections: {} };
-    for (const m of ['farmProfile', 'farmProfilePrivate', 'contactInfo', 'payrollSettings', 'permissions', 'securitySettings']) {
-      try { const s = await db.collection('meta').doc(m).get(); if (s.exists) out.meta[m] = s.data(); } catch (e) {}
+  // Everything in the database goes in, except what is listed in
+  // BACKUP_SKIP below (with the reason). New collections are picked up
+  // automatically, so a new feature can't be left out of the backup by
+  // mistake. Nothing is silently dropped: each collection's count and any
+  // error are written into the backup and its file details, the app shows a
+  // warning on an incomplete backup, and the audit log records it.
+  const BACKUP_SKIP = {
+    security: 'passwords, PIN hashes and authenticator secrets — never copied into a file that may be emailed',
+    privateProfiles: 'dates of birth — only readable behind the Birthday PIN',
+    sensorDevices: 'sensor box key hashes — re-pair the boxes after a restore',
+    sensorLatest: 'live sensor readings — refilled by the boxes within minutes',
+    sensorDays: 'raw sensor history — large, and not needed to run the farm',
+    rateLimits: 'temporary anti-spam counters',
+    farmsPublic: 'rebuilt automatically from the farm record',
+    appUpdateFor: 'temporary "please refresh" signals',
+  };
+  // Sub-collections worth keeping, by parent collection.
+  const BACKUP_SUBS = { payrollEmployees: ['salaryHistory'] };
+  const PAGE = 500;
+  async function readAll(ref) {
+    const docs = [];
+    let last = null;
+    for (;;) {
+      let q = ref.orderBy('__name__').limit(PAGE); // document id order
+      if (last) q = q.startAfter(last);
+      const s = await q.get();
+      s.docs.forEach(function (x) { docs.push(x); });
+      if (s.size < PAGE) return docs;
+      last = s.docs[s.docs.length - 1];
     }
-    for (const c of EXTRA) {
-      try { const s = await db.collection(c).limit(5000).get(); out.collections[c] = s.docs.map(function (x) { return Object.assign({ _id: x.id }, x.data()); }); } catch (e) {}
+  }
+  async function makeBackup(reason, byUid) {
+    const out = { kind: 'kenokip-backup', version: 3, createdAtMs: Date.now(), createdAt: new Date().toISOString(), reason,
+      farm: null, finance: null, meta: {}, collections: {}, counts: {}, skipped: BACKUP_SKIP, errors: [] };
+    const farm = await db.collection('farms').doc('kenokip').get(); // must succeed: a backup without the farm record is useless
+    out.farm = farm.exists ? farm.data() : null;
+    let cols = [];
+    try { cols = (await db.listCollections()).map(function (c) { return c.id; }); }
+    catch (e) { out.errors.push({ where: 'list collections', error: String(e && e.message || e).slice(0, 200) }); }
+    for (const c of cols.sort()) {
+      if (BACKUP_SKIP[c] || c === 'farms') continue;
+      try {
+        const docs = await readAll(db.collection(c));
+        const rows = [];
+        for (const x of docs) {
+          const row = Object.assign({ _id: x.id }, x.data());
+          for (const sub of (BACKUP_SUBS[c] || [])) {
+            const subDocs = await readAll(x.ref.collection(sub));
+            if (subDocs.length) row['_' + sub] = subDocs.map(function (y) { return Object.assign({ _id: y.id }, y.data()); });
+          }
+          rows.push(row);
+        }
+        if (c === 'meta') rows.forEach(function (r) { const id = r._id; const d = Object.assign({}, r); delete d._id; out.meta[id] = d; });
+        else if (c === 'finance') { const f = rows.find(function (r) { return r._id === 'kenokip'; }); out.finance = f || null; out.collections.finance = rows; }
+        else out.collections[c] = rows;
+        out.counts[c] = rows.length;
+      } catch (e) {
+        out.errors.push({ where: c, error: String(e && e.message || e).slice(0, 200) });
+        logger.error('backup: could not copy ' + c, e);
+      }
     }
     const json = JSON.stringify(out, function (k, v) { return v && typeof v.toMillis === 'function' ? { _ts: v.toMillis() } : v; });
     const gz = zlib.gzipSync(Buffer.from(json));
     const name = 'backups/' + nairobiISO() + '_' + Date.now() + '_' + reason + '.json.gz';
-    await bucket().file(name).save(gz, { contentType: 'application/gzip', resumable: false, metadata: { metadata: { reason, byUid: byUid || 'schedule', rawBytes: String(json.length) } } });
+    const docsTotal = Object.keys(out.counts).reduce(function (n, k) { return n + out.counts[k]; }, 0);
+    await bucket().file(name).save(gz, { contentType: 'application/gzip', resumable: false, metadata: { metadata: {
+      reason, byUid: byUid || 'schedule', rawBytes: String(json.length), version: '3',
+      docs: String(docsTotal), collections: String(Object.keys(out.counts).length), errors: String(out.errors.length),
+      errorList: out.errors.map(function (e) { return e.where; }).join(', ').slice(0, 500) } } });
+    if (out.errors.length) {
+      await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-incomplete',
+        name + ' — could not copy: ' + out.errors.map(function (e) { return e.where; }).join(', '));
+    }
     // Keep the newest 26 backups (about 6 months of weekly ones).
     try {
       const [files] = await bucket().getFiles({ prefix: 'backups/' });
       files.sort(function (a, b) { return a.name < b.name ? 1 : -1; });
       for (const f of files.slice(26)) await f.delete().catch(function () {});
     } catch (e) { logger.error('backup prune failed', e); }
-    return { name, bytes: gz.length, rawBytes: json.length, gz, json };
+    return { name, bytes: gz.length, rawBytes: json.length, gz, json, counts: out.counts, errors: out.errors, docs: docsTotal };
   }
   async function backupSettings() {
     const s = await db.collection('meta').doc('backupSettings').get();
@@ -117,8 +174,8 @@ module.exports = function (admin, db, platform) {
   const backupNow = onCall({ region: 'us-central1', memory: '512MiB', timeoutSeconds: 120 }, async (request) => {
     const auth = requireOwner(request);
     const r = await makeBackup('manual', auth.uid);
-    await audit(auth, 'backup-made', r.name + ' (' + Math.round(r.bytes / 1024) + ' KB)');
-    return { ok: true, name: r.name, kb: Math.round(r.bytes / 1024) };
+    await audit(auth, 'backup-made', r.name + ' (' + Math.round(r.bytes / 1024) + ' KB, ' + r.docs + ' records)');
+    return { ok: true, name: r.name, kb: Math.round(r.bytes / 1024), docs: r.docs, errors: r.errors.map(function (e) { return e.where; }) };
   });
   const weeklyBackup = onSchedule({ schedule: '40 2 * * 0', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, memory: '512MiB', timeoutSeconds: 300 }, async () => {
     try {
@@ -129,18 +186,22 @@ module.exports = function (admin, db, platform) {
       const owners = await db.collection('users').where('role', '==', 'administrator').get();
       for (const o of owners.docs) {
         const to = o.data().email; if (!to) continue;
-        const tpl = mailer.templates.notification({ subject: 'Weekly backup – Kenokip Farm – ' + nairobiISO(), title: 'Your weekly farm backup', body: 'Attached is this week\'s backup of all farm records (' + Math.round(r.bytes / 1024) + ' KB, compressed). Keep this email: you can restore from it in the app (Settings → Backup & data). It contains private farm and staff details — don\'t forward it.' });
+        const tpl = mailer.templates.notification({ subject: 'Weekly backup – Kenokip Farm – ' + nairobiISO(), title: 'Your weekly farm backup', body: (r.errors.length ? 'WARNING: this backup is incomplete — these parts could not be copied: ' + r.errors.map(function (e) { return e.where; }).join(', ') + '. Press "Back up now" in the app, and check again next week. ' : '') + 'Attached is this week\'s backup of all farm records (' + r.docs + ' records, ' + Math.round(r.bytes / 1024) + ' KB, compressed). Keep this email: you can restore from it in the app (Settings → Backup & data). It contains private farm and staff details — don\'t forward it.' });
         if (r.bytes < 15 * 1024 * 1024) tpl.attachments = [{ filename: 'kenokip-backup-' + nairobiISO() + '.json.gz', content: r.gz, contentType: 'application/gzip' }];
         await mailer.send(mailCreds(), to, tpl, 'backup-email');
       }
-    } catch (e) { logger.error('weeklyBackup failed', e); }
+    } catch (e) {
+      logger.error('weeklyBackup failed', e);
+      await audit(null, 'backup-failed', 'Weekly backup failed: ' + String(e && e.message || e).slice(0, 200));
+    }
   });
   const listBackups = onCall({ region: 'us-central1' }, async (request) => {
     requireOwner(request);
     const [files] = await bucket().getFiles({ prefix: 'backups/' });
     const list = files.map(function (f) {
       const m = f.metadata || {}, cm = m.metadata || {};
-      return { name: f.name, kb: Math.round(Number(m.size || 0) / 1024), reason: cm.reason || '', createdMs: m.timeCreated ? Date.parse(m.timeCreated) : 0 };
+      return { name: f.name, kb: Math.round(Number(m.size || 0) / 1024), reason: cm.reason || '', createdMs: m.timeCreated ? Date.parse(m.timeCreated) : 0,
+        version: Number(cm.version || 2), docs: cm.docs != null ? Number(cm.docs) : null, errors: Number(cm.errors || 0), errorList: cm.errorList || '' };
     }).sort(function (a, b) { return b.createdMs - a.createdMs; });
     return { backups: list.slice(0, 40) };
   });
@@ -185,5 +246,5 @@ module.exports = function (admin, db, platform) {
 
   const migrateMoneyRecords = require('./money')(admin, db).migrateTrigger(platform, makeBackup);
 
-  return { triggers: { migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
+  return { makeBackup, BACKUP_SKIP, triggers: { migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
 };

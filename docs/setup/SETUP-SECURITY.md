@@ -94,10 +94,16 @@ your Finance/Income, even though no real money moved. It could NOT let
 anyone take money out or see your real M-Pesa PIN — just plant a fake
 income entry.
 
-**The fix:** every webhook URL now optionally requires a secret value that
-only you know, checked before anything is recorded. Until you set it up,
-everything works exactly as before (nothing breaks) — this step is what
-actually turns the protection on. STK/B2C webhooks carry it as `?key=...`
+**The fix:** every webhook URL requires a secret value that only you know,
+checked before anything is recorded.
+
+> **Required since December 2026.** If `MPESA_WEBHOOK_SECRET` is not set,
+> every M-Pesa callback is refused and the app won't start M-Pesa requests
+> (deposits, payouts, salary payments, bank payments, balance and status
+> checks) — it shows "Payments are paused: the webhook secret … is not
+> set". Bank payouts through IntaSend need `INTASEND_WEBHOOK_SECRET` in the
+> same way. Earlier versions skipped the check when the secret was missing,
+> which let anyone who knew the URL post a fake payment. STK/B2C webhooks carry it as `?key=...`
 in the URL; the C2B ones carry it as part of the URL's path instead (see
 step 4) — different because of how each kind of URL reaches Safaricom (see
 the note inside step 4).
@@ -144,10 +150,8 @@ the note inside step 4).
    step 4, a direct till/paybill payment from someone else's phone won't
    record itself automatically (everything else keeps working — deposits
    you start yourself, and Finance/Income in general, are unaffected).
-   If you're not ready to do all of it in one sitting, skip this whole
-   section for now — it's the one part of this update that isn't already
-   protecting you the moment you deploy, so there's no harm in coming back
-   to it later.
+   Do all of it in one sitting: with the December 2026 version, direct
+   till/paybill payments are only recorded once step 4 is done.
 
    **If step 4 fails with `"URLs are already registered"` (error code
    500.003.1001):** this is Safaricom's own limitation, not a bug — in

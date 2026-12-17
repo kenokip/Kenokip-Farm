@@ -97,9 +97,10 @@ const MPESA_STORE_NUMBER = defineSecret('MPESA_STORE_NUMBER');
 // so a stranger who finds or guesses this Cloud Function's public URL
 // (project IDs aren't secret — this one's visible in the app's own Firebase
 // config) can't feed it a fake "payment received" and pollute Finance/
-// Income. See SETUP-SECURITY.md for the one-time setup this needs — until
-// it's set, every check below is skipped so nothing breaks on a fresh
-// install or before you've gotten to that step.
+// Income. See SETUP-SECURITY.md for the one-time setup this needs. Until it
+// is set, every callback is refused (403) and no M-Pesa request that would
+// need a callback is started — so money never moves without being recorded,
+// and nobody can post a fake "payment received".
 const MPESA_WEBHOOK_SECRET = defineSecret('MPESA_WEBHOOK_SECRET');
 
 // B2C ("send money out") credentials — separate from the collections
@@ -507,7 +508,9 @@ function extractProvidedKeyInfo(req) {
 // whether a call was accepted or rejected before a response is sent.
 function webhookKeyMatches(req) {
   const configured = sval(MPESA_WEBHOOK_SECRET);
-  if (!configured) return true; // not set up yet on this deployment — don't break anything
+  // Not set up: refuse. Accepting unsigned callbacks would let anyone who
+  // knows the URL record a fake payment.
+  if (!configured) { logger.error('MPESA_WEBHOOK_SECRET is not set — refusing M-Pesa callback. Set it with: firebase functions:secrets:set MPESA_WEBHOOK_SECRET'); return false; }
   const provided = extractProvidedKeyInfo(req).value;
   return timingSafeStringEqual(provided, configured);
 }
@@ -516,6 +519,18 @@ function webhookKeyMatches(req) {
 // through; returns false (and has already sent a 403) when it wasn't —
 // every onRequest handler below starts with
 // `if (!checkWebhookSecret(req, res)) return;`.
+// The callback key for an outgoing request. Refuses to start the request
+// when the secret isn't set, because its callback would be refused and the
+// payment would never be recorded.
+function requireWebhookKey(secretRef, name) {
+  const key = sval(secretRef);
+  if (!key) {
+    logger.error(name + ' is not set — refusing to start a payment request whose callback could not be verified.');
+    throw new HttpsError('failed-precondition', 'Payments are paused: the webhook secret (' + name + ') is not set on the server. Ask the administrator to set it — see SETUP-SECURITY.md.');
+  }
+  return key;
+}
+
 function checkWebhookSecret(req, res) {
   if (webhookKeyMatches(req)) return true;
   logger.warn('Webhook called with a missing/incorrect key', { path: req.path });
@@ -666,7 +681,7 @@ exports.initiateDeposit = onCall({ secrets: DEPOSIT_SECRETS, region: 'us-central
   if (!amount || amount <= 0) throw new HttpsError('invalid-argument', 'Enter a valid amount.');
   if (!phone) throw new HttpsError('invalid-argument', 'Enter a valid Safaricom number, e.g. 0712345678.');
 
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const callbackUrl = `${sval(MPESA_CALLBACK_BASE_URL)}/mpesaStkCallback?acct=${account}` + (webhookKey ? `&key=${encodeURIComponent(webhookKey)}` : '');
   const stkParams = account === 'paybill' ? {
     env: sval(MPESA_ENV, 'sandbox'),
@@ -882,7 +897,7 @@ exports.initiateWithdrawal = onCall({ secrets: B2C_SECRETS, region: 'us-central1
     throw new HttpsError('failed-precondition', "B2C isn't set up on this deployment yet — see SETUP-B2C.md.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
   const securityCredential = resolveSecurityCredential({ precomputed: precomputedCred, initiatorPassword, certPem });
 
@@ -979,7 +994,7 @@ exports.paySalaryViaMpesa = onCall({ secrets: B2C_SECRETS, region: 'us-central1'
     throw new HttpsError('failed-precondition', "M-Pesa payouts aren't set up on this deployment yet — see SETUP-B2C.md.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
   try {
     const result = await b2cSend({
@@ -1105,7 +1120,7 @@ exports.initiateBankPayout = onCall({ secrets: INTASEND_SECRETS, region: 'us-cen
     throw new HttpsError('failed-precondition', "Bank payouts aren't set up on this deployment yet — add your IntaSend API secret key first.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(INTASEND_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(INTASEND_WEBHOOK_SECRET, 'INTASEND_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
 
   const transactions = recipients.map((r) => ({
@@ -1225,7 +1240,7 @@ exports.payBankViaMpesa = onCall({ secrets: B2C_SECRETS, region: 'us-central1' }
     throw new HttpsError('failed-precondition', "M-Pesa payouts aren't set up on this deployment yet — see SETUP-B2C.md.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
   const ocid = `KFB2B${Date.now()}${Math.floor(Math.random() * 10000)}`;
   const ref = db.collection('b2bPayments').doc(ocid);
@@ -1471,8 +1486,8 @@ exports.intasendCollectionWebhook = onRequest({ secrets: [INTASEND_WEBHOOK_SECRE
 exports.intasendSendMoneyWebhook = onRequest({ secrets: [INTASEND_WEBHOOK_SECRET] }, async (req, res) => {
   const configured = sval(INTASEND_WEBHOOK_SECRET);
   const provided = String((req.query && req.query.key) || '');
-  if (configured && !timingSafeStringEqual(provided, configured)) {
-    logger.warn('IntaSend webhook called with a missing/incorrect key');
+  if (!configured || !timingSafeStringEqual(provided, configured)) {
+    logger.warn(configured ? 'IntaSend webhook called with a missing/incorrect key' : 'INTASEND_WEBHOOK_SECRET is not set — refusing IntaSend callback');
     res.status(403).send('forbidden');
     return;
   }
@@ -1706,7 +1721,7 @@ exports.checkAccountBalance = onCall({ secrets: B2C_SECRETS, region: 'us-central
     throw new HttpsError('failed-precondition', "This needs the same Initiator setup as B2C ('Send via M-Pesa') — see SETUP-B2C.md.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
   try {
     const securityCredential = resolveSecurityCredential({ precomputed: precomputedCred, initiatorPassword, certPem });
@@ -1788,7 +1803,7 @@ exports.checkTransactionStatus = onCall({ secrets: B2C_SECRETS, region: 'us-cent
     throw new HttpsError('failed-precondition', "This needs the same Initiator setup as B2C ('Send via M-Pesa') — see SETUP-B2C.md.");
   }
   const callbackBase = sval(MPESA_CALLBACK_BASE_URL);
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const webhookQs = webhookKey ? `?key=${encodeURIComponent(webhookKey)}` : '';
   try {
     const securityCredential = resolveSecurityCredential({ precomputed: precomputedCred, initiatorPassword, certPem });
@@ -2002,7 +2017,7 @@ exports.payOrderFee = onCall({ secrets: DEPOSIT_SECRETS, region: 'us-central1' }
   const amount = o.feeDeposit > 0 && o.amountPaid < o.feeDeposit ? o.feeDeposit - o.amountPaid : o.feeTotal - o.amountPaid;
   if (!(amount > 0)) throw new HttpsError('failed-precondition', 'Nothing currently owed on this order.');
 
-  const webhookKey = sval(MPESA_WEBHOOK_SECRET);
+  const webhookKey = requireWebhookKey(MPESA_WEBHOOK_SECRET, 'MPESA_WEBHOOK_SECRET');
   const callbackUrl = `${sval(MPESA_CALLBACK_BASE_URL)}/mpesaStkCallback?acct=till` + (webhookKey ? `&key=${encodeURIComponent(webhookKey)}` : '');
   try {
     const result = await stkPush({

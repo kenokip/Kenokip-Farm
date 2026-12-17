@@ -12796,7 +12796,7 @@
       return '<tr><td><strong>'+a.year+'</strong></td><td class="num">'+n.toLocaleString()+' records</td><td>'+relTime(a.atMs)+'</td><td><div class="row-actions">'+(own?'<button class="btn sm" data-action="archive-download:'+a.year+'">Download</button><button class="btn sm" data-action="archive-restore:'+a.year+'">Put back</button>':'')+'</div></td></tr>';
     }).join('');
     var cb = cloudBackups;
-    var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+'</td><td class="num">'+b.kb+' KB</td>'+
+    var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+(b.errors ? ' <span class="status bad" title="'+esc('Could not copy: '+(b.errorList||''))+'">Incomplete</span>' : (b.version<3 ? ' <span class="status warn" title="Made before December 2026: holds the farm record, money and payroll, not staff or finance-portal records">Partial (older)</span>' : ''))+'</td><td class="num">'+b.kb+' KB</td>'+
       '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'">Restore</button></div></td></tr>'; }).join('') : '';
     return moneyMoveCardHTML()+'<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
       '<div class="size-meter"><div class="size-meter-bar"><i style="width:'+Math.min(100, pct)+'%;background:'+(pct>80?'var(--bad)':pct>60?'var(--gold)':'var(--fresh)')+'"></i></div>'+
@@ -12812,7 +12812,7 @@
       '<div class="contact-actions"><button class="btn sm" data-action="export-backup">Download backup (.json)</button>'+
         (own ? '<label class="btn sm" style="margin:0">Restore from a file<input type="file" accept="application/json,.json,.gz" data-change="import-file" style="display:none"></label>' : '')+
         '<button class="btn sm" data-action="nav:reports">Excel exports (Reports)</button></div>'+
-      '<p class="hint">Restoring replaces the farm records in the app with the backup. A safety copy is made first.</p>'+
+      '<p class="hint">Saved backups hold every record (farm, money, finance portal, payroll, staff, messages, logs) except passwords and PINs, dates of birth and raw sensor readings. <strong>Restore</strong> puts back the farm record (animals, eggs, feed, health…) and makes a safety copy first; the other records stay in the file for recovery.</p>'+
       '<h4 class="fp-sub">Archive finished years</h4>'+
       '<p class="hint" style="margin-top:-4px">Moves eggs, feed, sales, expenses and health records from a finished year into a safe archive file, keeping the app fast and the record small. Flock batches, animals and anything still linked stay. You can download an archive or put it back any time. Archived years don\'t show in reports until put back.</p>'+
       (yearRows ? '<div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Records</th><th></th><th></th></tr></thead><tbody>'+yearRows+'</tbody></table></div>' : '<p class="hint">Nothing to archive yet — only years that have ended can be archived.</p>')+
@@ -16154,7 +16154,7 @@
         if(verb==='vax-reset') toast('Standard schedule restored.');
       })(); break;
       case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
-      case 'backup-now': fsCall('backupNow', {}, function(d){ return '💾 Backup saved ('+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
+      case 'backup-now': fsCall('backupNow', {}, function(d){ return (d.errors && d.errors.length) ? '⚠️ Backup saved ('+d.kb+' KB) but incomplete — could not copy: '+d.errors.join(', ')+'. Try again in a few minutes.' : '💾 Backup saved ('+(d.docs!=null ? d.docs.toLocaleString()+' records, ' : '')+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
       case 'money-move':
         confirmModal('Move all income and expense records to protected storage? A backup is made first. This only needs doing once.', function(){
           // Send any unsaved change first so nothing is left behind.
