@@ -5,7 +5,7 @@
 import { createRequire } from 'module';
 import { readFileSync } from 'fs';
 import zlib from 'zlib';
-const require = createRequire(import.meta.url);
+const require = createRequire(new URL('../../functions/package.json', import.meta.url)); // firebase-admin from functions/, the version the backend uses
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8181';
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199';
 process.env.GCLOUD_PROJECT = 'demo-kenokip';
@@ -33,7 +33,7 @@ await batch.commit();
 
 const audits = [];
 const platform = { audit: async (a, action, detail) => { audits.push(action + ' ' + detail); }, mailer: {}, mailCreds: () => ({}), MAIL_SECRETS: [], requireOwner: () => ({ uid: 'owner' }) };
-const fs = require('../../functions/farmsettings.js')(app, db, platform);
+const fs = require('./farmsettings.js')(app, db, platform);
 const r = await fs.makeBackup('test', 'owner');
 ok(r.errors.length === 0, 'backup reports no errors');
 const [buf] = await app.storage().bucket().file(r.name).download();
