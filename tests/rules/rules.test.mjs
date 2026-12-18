@@ -34,7 +34,8 @@ await t('vet can add health records', assertSucceeds(updateDoc(doc(v,'farms/keno
 await t('vet cannot change expenses', assertFails(updateDoc(doc(v,'farms/kenokip'), {expenses:[{id:'x'}]})));
 await t('farmhand can read team list', assertSucceeds(getDoc(doc(f,'users/u1'))));
 await t('farmhand can read team-wide messages', assertSucceeds(getDoc(doc(f,'messages/m1'))));
-await t('farmhand can view record photos', assertSucceeds(getBytes(ref(farmhand.storage(),'attachments/health/h1/p.jpg'))));
+await t('farmhand cannot fetch health-record photos (not a health role)', assertFails(getBytes(ref(farmhand.storage(),'attachments/health/h1/p.jpg'))));
+await t('vet can view health-record photos', assertSucceeds(getBytes(ref(vet.storage(),'attachments/health/h1/p.jpg'))));
 await t('admin can change settings', assertSucceeds(updateDoc(doc(a,'farms/kenokip'), {'settings.about.bio':'new'})));
 await t('farmhand cannot read finance ledger', assertFails(getDoc(doc(f,'finance/kenokip'))));
 await t('nobody writes payslips directly', assertFails(setDoc(doc(a,'payslips/p1'), {uid:'fh1'})));

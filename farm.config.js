@@ -31,5 +31,24 @@ window.FARM_CONFIG = {
   // itself, and for any deployment you never want locked to a payment —
   // app.js treats a `null` licenseKey as "never check, never lock,"
   // so this is always safe to leave alone.
-  licenseKey: null
+  licenseKey: null,
+
+  // App Check: proves requests come from this real app and not from a
+  // script using the (public) web API key. Paste the reCAPTCHA Enterprise
+  // SITE key here (Firebase Console → App Check → Apps → register the web
+  // app). It is not a secret. Leave null and App Check stays off. Turning
+  // it on only REPORTS at first; nothing is blocked until "Enforce" is
+  // pressed in the console — see docs/OPERATIONS.md, "App Check".
+  appCheckSiteKey: null,
+
+  // Test copy (staging). A second Firebase project with made-up data, so
+  // changes can be tried without touching the real farm. When the page is
+  // opened from one of `hosts` (or a Netlify preview / branch address),
+  // the app uses `firebase` below instead of the real project. Leave
+  // `firebase` null until the test project exists — see
+  // docs/setup/SETUP-STAGING.md. Never put the real project's config here.
+  staging: {
+    hosts: [],          // e.g. ['staging--kenokip-farm.netlify.app']
+    firebase: null      // the test project's web config: { apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId }
+  }
 };

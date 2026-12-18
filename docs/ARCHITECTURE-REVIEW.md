@@ -59,7 +59,17 @@ All of these can be fixed without rewriting the app or changing database. Sectio
 | --- | --- |
 | H2: webhooks refuse callers when the secret is missing; payment requests don't start without it | Done in code, with 20 unit checks. **Not live until functions are deployed**: check the secrets are set first (OPERATIONS.md). |
 | H1: backup copies every collection except deliberate skips, pages through large collections, and reports errors; the app marks incomplete or older backups | Done in code, with 18 emulator checks. **Not live until functions and the app are deployed.** |
+| H2, H1 | **Live** (merged as PR #3 and deployed by the owner). |
 | Point-in-time recovery, web API key restriction | Console settings for the owner; steps were given separately. |
+| M1: only owner and co-admin can change farm settings; staff keep categories; language and display currency become per-phone for staff | Done in code and rules, with emulator and browser checks. Not live until rules and the app are deployed. |
+| Staff deletes (found while testing M1): staff deletes into Trash were being refused by the rules | Fixed: staff may delete per Settings → Security "Who can delete", up to 5 records per save. |
+| Mass-delete guard: staff can't shrink any animal, egg, feed, health, customer or inventory list by more than 5 at once | Done in rules, emulator checks. |
+| M2: record photos limited per type (expense / health / animal) by job; uploader recorded; no overwriting | Done in storage rules and the app, emulator checks. |
+| M3: server-side change log for the farm record, money, HR details and reviews, with copies of removed records | Done (`functions/audit.js`), 15 unit checks. Not live until functions are deployed. |
+| M4: `voiceCallback` refuses callers without the webhook secret | Done, unit checks. If voice calls are used, add `?key=` to the Africa's Talking URL. |
+| H5: App Check | Built in, **off** until a site key is set in `farm.config.js`; then monitor-only until enforced in the console (OPERATIONS.md). |
+| Security headers | `netlify.toml`: frame, HTTPS, MIME, referrer, permissions; content policy in report-only mode; no-cache for `sw.js` and `index.html`. |
+| H4: staging and automatic tests | Tests run on GitHub on every push/PR (`.github/workflows/tests.yml`). Test-copy switch built in; the owner creates the test project ([SETUP-STAGING.md](setup/SETUP-STAGING.md)). |
 
 ---
 

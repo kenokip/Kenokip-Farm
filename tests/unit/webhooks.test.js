@@ -19,7 +19,7 @@ function call(fn, query){
   });
 }
 (async function(){
-  const hooks = ['mpesaB2CTimeout', 'mpesaAccountBalanceTimeout', 'mpesaTransactionStatusTimeout', 'mpesaB2BTimeout', 'intasendSendMoneyWebhook'];
+  const hooks = ['mpesaB2CTimeout', 'mpesaAccountBalanceTimeout', 'mpesaTransactionStatusTimeout', 'mpesaB2BTimeout', 'intasendSendMoneyWebhook', 'voiceCallback'];
   delete process.env.MPESA_WEBHOOK_SECRET; delete process.env.INTASEND_WEBHOOK_SECRET;
   for (const h of hooks) {
     if (typeof fns[h] !== 'function') { check(h + ' exists', false); continue; }

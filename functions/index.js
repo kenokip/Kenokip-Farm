@@ -76,6 +76,9 @@ Object.assign(exports, payrollMod.triggers);
 Object.assign(exports, require('./kudos')(admin, db).triggers);
 // Employee features: leave and duty notifications — see hr.js.
 Object.assign(exports, require('./hr')(admin, db).triggers);
+// Server-side change log: who changed the farm record, money and HR
+// records, and a copy of anything removed — see audit.js.
+Object.assign(exports, require('./audit')(admin, db).triggers);
 
 const MPESA_CONSUMER_KEY = defineSecret('MPESA_CONSUMER_KEY');
 const MPESA_CONSUMER_SECRET = defineSecret('MPESA_CONSUMER_SECRET');
@@ -2310,13 +2313,19 @@ exports.getCallToken = onCall({ region: 'us-central1', secrets: CALL_TOKEN_SECRE
 // also visible via `firebase functions:list`) as the "Callback URL" on
 // that number in the Africa's Talking dashboard. See the big comment above
 // this section for the inbound-routing caveat.
-exports.voiceCallback = onRequest({ region: 'us-central1' }, async (req, res) => {
+// Protected the same way as the M-Pesa webhooks: the callback URL set in
+// Africa's Talking (Voice → Phone numbers → callback URL) must end with
+// ?key=<the MPESA_WEBHOOK_SECRET value>. Without it the call is refused, so
+// nobody can call this URL to read the team's call extensions.
+exports.voiceCallback = onRequest({ region: 'us-central1', secrets: [MPESA_WEBHOOK_SECRET] }, async (req, res) => {
+  if (!checkWebhookSecret(req, res)) return;
   res.set('Content-Type', 'text/xml');
   try {
     const body = req.body || {};
     const callerNumber = String(body.callerNumber || body.from || '');
     const sessionState = String(body.callSessionState || body.callSessionEvent || '');
-    logger.info('voiceCallback', { callerNumber, sessionState, body });
+    // Only the fields needed to follow a call — not the whole request.
+    logger.info('voiceCallback', { caller: callerNumber.slice(0, 6) + '…', sessionState, sessionId: String(body.sessionId || '').slice(0, 64) });
 
     // Ring every team member who currently has an assigned extension.
     // Africa's Talking's Dial action is documented for dialing phone

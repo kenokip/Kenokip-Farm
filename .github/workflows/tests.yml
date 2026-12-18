@@ -1,0 +1,65 @@
+# Runs every automated check (tests/README.md) on each push and pull
+# request, so a change that breaks saving, permissions or payments is
+# caught before it is merged and goes live. Uses only the fake Firebase and
+# the local emulator: no real farm data, no secrets.
+name: Tests
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # The Firestore and Storage emulators need Java.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install backend packages
+        working-directory: functions
+        run: npm ci
+
+      - name: Install test packages
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Cache emulator downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-${{ hashFiles('tests/package.json') }}
+
+      - name: Run all checks
+        working-directory: tests
+        run: node run-all.js --rules
+
+      - name: Keep screenshots and logs if something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: |
+            tests/e2e/out/
+            tests/rules/*.log
+          if-no-files-found: ignore
