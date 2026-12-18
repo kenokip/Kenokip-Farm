@@ -595,16 +595,38 @@
 
   /* ============================= MONEY ============================= */
   function rateOf(code){ var c = state.settings.currencies[code]; return c ? c.rate : 1; }
+  // Language and display currency are personal: each person's choice is
+  // kept on their own device. The farm-wide value in settings (set by the
+  // owner or co-administrator) is the default for everyone else. Before,
+  // one person switching to Kiswahili switched the whole team's app.
+  var DEVICE_PREFS_KEY = 'kenokip-device-prefs', devicePrefsCache = null;
+  function devicePrefs(){
+    if(devicePrefsCache) return devicePrefsCache;
+    try{ devicePrefsCache = JSON.parse(localStorage.getItem(DEVICE_PREFS_KEY)||'{}') || {}; }catch(e){ devicePrefsCache = {}; }
+    return devicePrefsCache;
+  }
+  function setDevicePref(k, v){
+    var p = devicePrefs(); if(v==null) delete p[k]; else p[k] = v;
+    try{ localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify(p)); }catch(e){}
+  }
+  function dispCur(){
+    var st = state.settings || {}, p = devicePrefs().displayCurrency;
+    return (p && st.currencies && st.currencies[p]) ? p : st.displayCurrency;
+  }
+  function uiLang(){
+    var p = devicePrefs().language;
+    return (p==='sw' || p==='en') ? p : ((state.settings && state.settings.language) || 'en');
+  }
   function currencyDef(code){ return state.settings.currencies[code] || {symbol:code,rate:1,decimals:0}; }
   function fromCurrency(amount, code){ return amount / rateOf(code); }
   function fmtMoney(amountKES){
-    var cur = currencyDef(state.settings.displayCurrency);
+    var cur = currencyDef(dispCur());
     var v = amountKES * cur.rate;
     return esc(cur.symbol)+' '+v.toLocaleString('en-KE',{minimumFractionDigits:cur.decimals,maximumFractionDigits:cur.decimals});
   }
   function currencyOptions(){
     return Object.keys(state.settings.currencies).map(function(c){
-      return '<option value="'+c+'" '+(c===state.settings.displayCurrency?'selected':'')+'>'+c+'</option>';
+      return '<option value="'+c+'" '+(c===dispCur()?'selected':'')+'>'+c+'</option>';
     }).join('');
   }
 
@@ -1799,11 +1821,11 @@
     'Add customer':'Ongeza Mteja', 'Restock':'Ongeza Akiba'
   };
   function t(key, fallback){
-    var lang = (state.settings && state.settings.language) || 'en';
+    var lang = uiLang();
     return (lang==='sw' && I18N.sw.hasOwnProperty(key)) ? I18N.sw[key] : fallback;
   }
   function swTranslateFragment(html){
-    if(((state.settings && state.settings.language)||'en')!=='sw') return html;
+    if(uiLang()!=='sw') return html;
     return html.replace(/>([^<]+)</g, function(whole, text){
       var trimmed = text.trim();
       if(!trimmed || !COMMON_SW.hasOwnProperty(trimmed)) return whole;
@@ -3555,7 +3577,7 @@
       '</div>'+
       '<div class="field-row" style="margin-top:12px"><label>Source / notes</label><input class="field" type="text" name="source" value="'+(b?esc(b.source||''):'')+'" placeholder="e.g. Hatched on farm, bought from market…"></div>'+
       '<div class="field-grid" style="margin-top:12px">'+
-        '<div class="field-row"><label>Cost to acquire (optional)</label><input class="field" type="number" min="0" step="0.01" name="acquisitionCost" value="'+(b&&b.acquisitionCost?(b.acquisitionCost*rateOf(state.settings.displayCurrency)).toFixed(2):'')+'" placeholder="0"></div>'+
+        '<div class="field-row"><label>Cost to acquire (optional)</label><input class="field" type="number" min="0" step="0.01" name="acquisitionCost" value="'+(b&&b.acquisitionCost?(b.acquisitionCost*rateOf(dispCur())).toFixed(2):'')+'" placeholder="0"></div>'+
         '<div class="field-row"><label>Currency</label><select class="field" name="acqCurrency">'+currencyOptions()+'</select></div>'+
       '</div>'+
       '<p class="hint" style="margin-top:8px">If entered, it\'s added to Expenses automatically (under "Chicks / Restocking") and used for this batch\'s profitability. The app keeps ageing this batch automatically from the date acquired and its age then.</p>'+
@@ -3594,7 +3616,7 @@
       return '<option value="'+pair[0]+'" '+(editRem?(editRem.reason===pair[0]?'selected':''):(pair[0]==='sold'?'selected':''))+'>'+pair[1]+'</option>';
     }).join('');
     var isSold = editRem ? editRem.reason==='sold' : true;
-    var curCost = editRem && editRem.saleAmount ? (editRem.saleAmount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = editRem && editRem.saleAmount ? (editRem.saleAmount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(editRem?'Edit loss or sale':'Record loss or sale')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="removal">'+
       '<input type="hidden" name="id" value="'+(editRem?editRem.id:'')+'">'+
@@ -3968,7 +3990,7 @@
   function eggLossFormHtml(id){
     var x = id ? state.eggLosses.find(function(i){return i.id===id;}) : null;
     var isSold = !x || x.reason==='sold';
-    var curCost = x && x.saleAmount ? (x.saleAmount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = x && x.saleAmount ? (x.saleAmount * rateOf(dispCur())).toFixed(2) : '';
     var lossSpecies = x ? eggSpecies(x) : 'hen';
     var lossGfOk = guineaFowlAvailable();
     var lossSpeciesOptionsHtml = SPECIES_LIST.map(function(p){
@@ -4315,7 +4337,7 @@
   }
   function feedFormHtml(id){
     var x = id ? (state.feedLogs||[]).find(function(i){return i.id===id;}) : null;
-    var curCost = x && x.cost ? (x.cost * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = x && x.cost ? (x.cost * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(x?'Edit feed entry':'Log feed')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     (!x ? '<p class="hint">If you enter a cost, it\'s added to Expenses automatically under "Feed" — no need to log it twice.</p>' : '')+
     '<form data-form="feed">'+
@@ -4545,7 +4567,7 @@
     var sp = livestockSpecies(spKey);
     var d = livestockData(spKey);
     var b = id ? d.herd.find(function(x){return x.id===id;}) : null;
-    var curCost = b && b.acquisitionCost ? (b.acquisitionCost * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = b && b.acquisitionCost ? (b.acquisitionCost * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(b?'Edit '+sp.singular+' batch':'Add '+sp.plural)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="livestock-herd">'+
       '<input type="hidden" name="species" value="'+sp.key+'">'+
@@ -4596,7 +4618,7 @@
     var b = d.herd.find(function(x){return x.id===herdId;});
     var x = id ? (b && (b.removals||[]).find(function(i){return i.id===id;})) : null;
     var isSold = !x || x.reason==='sold';
-    var curCost = x && x.saleAmount ? (x.saleAmount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = x && x.saleAmount ? (x.saleAmount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(x?'Edit entry':'Sale or loss — '+(b?esc(b.label||sp.label):sp.label))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="livestock-removal">'+
       '<input type="hidden" name="species" value="'+sp.key+'">'+
@@ -4651,7 +4673,7 @@
   function isMilkJournal(sp){ return !!sp && sp.journalLabel==='Milk'; }
   function milkUseFieldsHTML(j){
     var defPrice = j ? j.pricePerL : farmRules().milkPriceLitre;
-    var price = defPrice ? (defPrice * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var price = defPrice ? (defPrice * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="hint" style="margin:12px 0 6px; font-weight:700">Where the milk went (optional)</div>'+
       '<div class="field-grid">'+MILK_USES.map(function(u){ return '<div class="field-row"><label>'+u[1]+' (L)</label><input class="field" type="number" min="0" step="0.1" name="'+u[0]+'" value="'+(j&&j[u[0]]?j[u[0]]:'')+'" placeholder="0"></div>'; }).join('')+'</div>'+
       (isVetUser() ? '' : '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Price per litre sold</label><input class="field" type="number" min="0" step="0.01" name="pricePerL" value="'+price+'" placeholder="e.g. 55"></div><div class="field-row"><label>Currency</label><select class="field" name="currency">'+currencyOptions()+'</select></div><div class="field-row"><label>Buyer</label><input class="field" type="text" name="buyer" maxlength="60" value="'+(j?esc(j.buyer||''):'')+'" placeholder="e.g. Brookside, neighbours"></div></div>'+
@@ -4868,7 +4890,7 @@
     var a = id ? animalById(spKey, id) : null;
     var females = animalsOf(spKey).filter(function(x){ return x.sex==='female' && x.id!==(a&&a.id); });
     var sel = function(name, opts, cur){ return '<select class="field" name="'+name+'">'+opts.map(function(o){ return '<option value="'+esc(o[0])+'" '+(cur===o[0]?'selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>'; };
-    var acq = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(state.settings.displayCurrency)).toFixed(0) : '';
+    var acq = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(dispCur())).toFixed(0) : '';
     return '<div class="modal-head"><h3>'+(a?'Edit '+esc(animalLabel(a)):'Register '+esc(sp.singular))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="animal">'+
       '<input type="hidden" name="species" value="'+esc(spKey)+'"><input type="hidden" name="id" value="'+(a?a.id:'')+'">'+
@@ -5498,7 +5520,7 @@
     var typeVal = a ? (a.type==='calf' ? (a.sex==='male'?'calf-m':'calf-f') : a.type) : (presetType==='calf' ? 'calf-f' : 'cow');
     var types = [['cow','🐄 Cow (has calved)'],['heifer','🐮 Heifer (young female, not calved yet)'],['calf-f','🍼 Heifer calf (female, under 6 months)'],['calf-m','🍼 Bull calf (male, under 6 months)'],['bull','🐂 Bull']];
     var mothers = d.animals.filter(function(x){ return x.sex!=='male' && (!a || x.id!==a.id); });
-    var curCost = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = a && a.acquisitionCost ? (a.acquisitionCost * rateOf(dispCur())).toFixed(2) : '';
     var isCalf = typeVal.indexOf('calf')===0;
     return '<div class="modal-head"><h3>'+(a?'Edit '+esc(cattleName(a)):'Add an animal')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="cattle-animal">'+
@@ -5625,7 +5647,7 @@
         '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Close</button></div>';
     }
     var date = s ? s.date : todayISO();
-    var curCost = s && s.cost ? (s.cost * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = s && s.cost ? (s.cost * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(s?'Edit service':'💞 Record a service')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="cattle-service">'+
       '<input type="hidden" name="id" value="'+(s?s.id:'')+'">'+
@@ -5725,7 +5747,7 @@
     var a = cattleAnimal(id); if(!a) return '';
     var ex = a.exit || {};
     var isSold = (a.status||'active')==='active' || a.status==='sold';
-    var cur = ex.saleAmount ? (ex.saleAmount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var cur = ex.saleAmount ? (ex.saleAmount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+esc(cattleName(a))+' — sold or lost</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="cattle-exit">'+
       '<input type="hidden" name="id" value="'+a.id+'">'+
@@ -6176,7 +6198,7 @@
     var r = id ? (cattleData().records||[]).find(function(x){ return x.id===id; }) : null;
     var a = cattleAnimal(r ? r.animalId : animalId); if(!a) return '';
     var k = r ? r.kind : (kind || 'milk');
-    var curCost = r && r.cost ? (r.cost * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curCost = r && r.cost ? (r.cost * rateOf(dispCur())).toFixed(2) : '';
     function box(kk, inner){ return '<div class="cattle-rec-box" data-kind="'+kk+'" style="display:'+(k===kk?'block':'none')+'; margin-top:12px">'+inner+'</div>'; }
     return '<div class="modal-head"><h3>'+(r?'Edit record':'Add a record')+' — '+esc(cattleName(a))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="cattle-record">'+
@@ -6686,7 +6708,7 @@
   function cropEntryFormHtml(id){
     var x = id ? (state.crops||{entries:[]}).entries.find(function(i){return i.id===id;}) : null;
     var isSold = x && x.type==='sold';
-    var curAmount = x && x.amount ? (x.amount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curAmount = x && x.amount ? (x.amount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(x?'Edit entry':'Add crop entry')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="crop-entry">'+
       '<input type="hidden" name="id" value="'+(x?x.id:'')+'">'+
@@ -8553,7 +8575,7 @@
     var list = kind==='expense' ? state.expenses : state.incomes;
     var categories = kind==='expense' ? state.settings.expenseCategories : state.settings.incomeCategories;
     var x = id ? list.find(function(i){return i.id===id;}) : null;
-    var curAmount = x ? (x.amount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curAmount = x ? (x.amount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(x?'Edit '+kind:'Add '+kind)+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="'+kind+'">'+
       '<input type="hidden" name="id" value="'+(x?x.id:'')+'">'+
@@ -8639,7 +8661,7 @@
     var x = (list||[]).find(function(i){ return i.id===id; });
     if(!x) return '';
     var bal = moneyBalance(x);
-    var cur = currencyDef(state.settings.displayCurrency);
+    var cur = currencyDef(dispCur());
     var who = partyName(kind, x);
     var hist = (x.payments||[]).slice().sort(function(a,b){ return a.date<b.date?-1:1; }).map(function(p){
       return '<div class="kv-row"><span>'+fmtDate(parseISO(p.date))+' · '+esc(p.method||'')+(p.note?' · '+esc(p.note):'')+'</span><strong class="num">'+fmtMoney(p.amount)+'</strong></div>';
@@ -9364,7 +9386,7 @@
       if(isMilkJournal(sp)){
         var t = milkUseTotals(sp, r.startISO, r.endISO);
         MILK_USES.forEach(function(u){ if(t[u[0]]) prod.push(['  '+u[1], plain(t[u[0]]), 'litres', '']); });
-        if(money && t.soldL) prod.push(['  Milk sales', plain(t.revenue), currencyDef(state.settings.displayCurrency).symbol, 'average '+plain(t.revenue/t.soldL)+' a litre']);
+        if(money && t.soldL) prod.push(['  Milk sales', plain(t.revenue), currencyDef(dispCur()).symbol, 'average '+plain(t.revenue/t.soldL)+' a litre']);
       }
     });
     var harvests = ((state.crops&&state.crops.entries)||[]).filter(function(c){ return c.type==='harvested' && inRange(c.date, r.startISO, r.endISO); });
@@ -9396,7 +9418,7 @@
       var byCust = {};
       inc.forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].sales += x.amount||0; byCust[n].n++; });
       receivables().forEach(function(x){ var n = partyName('income', x) || 'No customer named'; byCust[n] = byCust[n] || {sales:0, n:0, owed:0}; byCust[n].owed += moneyBalance(x); });
-      var sym = currencyDef(state.settings.displayCurrency);
+      var sym = currencyDef(dispCur());
       var conv = function(v){ return plain(v*sym.rate); };
       out.push({ key:'sales', title:'Sales & money owed by customers', head:['Customer','Sales in period ('+sym.symbol+')','Number of sales','Still owes now ('+sym.symbol+')'],
         rows: Object.keys(byCust).sort(function(a,b){ return byCust[b].sales-byCust[a].sales; }).map(function(n){ return [n, conv(byCust[n].sales), byCust[n].n, conv(byCust[n].owed)]; }) });
@@ -9479,7 +9501,7 @@
       '</div></td></tr>';
     }).join('');
 
-    var lang = (state.settings.language)||'en';
+    var lang = uiLang();
     var trashCount = visibleTrashItems().length;
     if(isAdminLevel()) initAdminLogsSync();
     if(!currentUser) return guestSettingsPanelHTML(lang);
@@ -10862,10 +10884,10 @@
       '<div class="table-wrap">'+(rows ? '<table><thead><tr><th>When</th><th>Email</th><th>To</th><th>Result</th><th>Details</th></tr></thead><tbody>'+rows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No emails yet. Tap "Send me a test email" to check the setup.</div></div>')+'</div></div>';
   }
   var ACTIVITY_GROUPS = {
-    team: /^(team-|permissions-|reset-link|password-reset)/,
+    team: /^(team-|permissions-|reset-link|password-reset|hr-change)/,
     sensors: /^sensor/,
-    animals: /^(flock|removal|brooding|rebrood|resolve-brooding|edit-brooding|cattle|livestock|health|breeding|egg|eggloss|feed|delete-(flock|brooding|egg|health|feed|livestock|cattle))/,
-    money: /^(expense|income|finance|customer|delete-(expense|income|customer)|feed-plan)/
+    animals: /^(record-change|flock|removal|brooding|rebrood|resolve-brooding|edit-brooding|cattle|livestock|health|breeding|egg|eggloss|feed|delete-(flock|brooding|egg|health|feed|livestock|cattle))/,
+    money: /^(money-change|expense|income|finance|customer|delete-(expense|income|customer)|feed-plan)/
   };
   function activityGroupOf(a){ for(var k in ACTIVITY_GROUPS){ if(ACTIVITY_GROUPS[k].test(a||'')) return k; } return 'other'; }
   function activityLogCardHTML(){
@@ -10878,7 +10900,7 @@
       return '<tr><td>'+(e.atMs ? fmtDate(new Date(e.atMs),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—')+'</td>'+
         '<td>'+esc(who)+'<div class="hint">'+esc(roleLabel({role:e.role, jobTitle:e.jobTitle}))+'</div></td>'+
         '<td><strong>'+esc((e.action||'').replace(/-/g,' '))+'</strong>'+(e.source==='server' ? ' <span class="pill" title="Recorded by the server">server</span>' : '')+'</td>'+
-        '<td class="hint">'+esc(e.detail||'')+'</td></tr>';
+        '<td class="hint">'+esc(e.detail||'')+(e.removed && e.removed.length ? '<div>A copy of '+e.removed.length+(e.moreNotCopied?'+':'')+' removed record'+(e.removed.length===1?'':'s')+' is kept with this entry.</div>' : '')+'</td></tr>';
     }).join('');
     var chips = [['all','All'],['team','Team & access'],['animals','Animals & records'],['money','Money'],['sensors','Sensors'],['other','Other']].map(function(c){
       return '<button type="button" class="chip'+(f===c[0]?' active':'')+'" data-action="activity-filter:'+c[0]+'">'+c[1]+'</button>';
@@ -13142,7 +13164,7 @@
         if(!blob){ toast('Could not process that image.'); return; }
         toast('Uploading photo…');
         var ref = storage.ref('attachments/'+type+'/'+id+'/'+uid('photo')+'.jpg');
-        ref.put(blob, {contentType:'image/jpeg'}).then(function(){
+        ref.put(blob, {contentType:'image/jpeg', customMetadata:{ uploadedBy: currentUser ? currentUser.uid : '' }}).then(function(){
           return ref.getDownloadURL();
         }).then(function(downloadURL){
           mutate(function(s){
@@ -14462,7 +14484,7 @@
   function financeFormHtml(id){
     var f = financeState();
     var t = id ? f.transactions.find(function(x){return x.id===id;}) : null;
-    var curAmount = t ? (t.amount * rateOf(state.settings.displayCurrency)).toFixed(2) : '';
+    var curAmount = t ? (t.amount * rateOf(dispCur())).toFixed(2) : '';
     return '<div class="modal-head"><h3>'+(t?'Edit transaction':(isAdmin()?'Add transaction':'New transaction'))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     (!t && !isAdmin() ? '<p class="hint">A deposit is added right away. A withdrawal is sent to the administrator for approval before it affects the balance.</p>' : '')+
     '<form data-form="finance">'+
@@ -14484,7 +14506,7 @@
   }
   function openingBalanceFormHtml(){
     var f = financeState();
-    var curAmount = ((f.openingBalance||0) * rateOf(state.settings.displayCurrency)).toFixed(2);
+    var curAmount = ((f.openingBalance||0) * rateOf(dispCur())).toFixed(2);
     return '<div class="modal-head"><h3>Set opening balance</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="finance-opening">'+
       '<p class="hint">The balance this account had before you started tracking transactions here — the app adds deposits and subtracts withdrawals from it.</p>'+
@@ -15705,6 +15727,28 @@
     if(syncRetryTimer) return;
     syncRetryTimer = setTimeout(function(){ syncRetryTimer = null; flushSync(); }, ms||15000);
   }
+  // Farm settings (prices, pay day, working hours, vaccine schedule,
+  // currencies, farm profile text…) can only be changed by the owner and
+  // co-administrator — the database rules refuse anyone else. Team members
+  // may still add income and expense categories. So a team member's save
+  // sends the farm settings exactly as the cloud has them, apart from the
+  // category lists; defaults this app version fills in locally are not
+  // written back by their device.
+  var STAFF_SETTINGS = ['expenseCategories', 'incomeCategories'];
+  function staffSettingsGuard(merged, raw){
+    if(isAdminLevel() || !merged || !raw || !raw.settings) return merged;
+    var keep = JSON.parse(JSON.stringify(raw.settings));
+    STAFF_SETTINGS.forEach(function(k){ if(merged.settings && merged.settings[k]!==undefined) keep[k] = merged.settings[k]; });
+    merged.settings = keep;
+    return merged;
+  }
+  function staffComparable(x){
+    if(isAdminLevel() || !x || !x.settings) return x;
+    var c = Object.assign({}, x), st = {};
+    STAFF_SETTINGS.forEach(function(k){ if(x.settings[k]!==undefined) st[k] = x.settings[k]; });
+    c.settings = st;
+    return c;
+  }
   function flushSync(){
     if(syncInFlight){ syncAgain = true; return; }
     if(!syncPending || !syncBase || !db || farmSource!=='private' || !farmPrivateLoaded) return;
@@ -15720,6 +15764,7 @@
         // Money moved out after this device last looked: never write it back.
         if(merged && merged.moneySplit){ delete merged.incomes; delete merged.expenses; }
         merged = JSON.parse(JSON.stringify(merged));
+        if(doc.exists) staffSettingsGuard(merged, doc.data());
         t.set(ref, merged);
         return merged;
       });
@@ -15728,7 +15773,7 @@
       syncBase = JSON.parse(JSON.stringify(merged));
       // Keep anything typed while the save was on its way.
       state = keepMoneyFrom(migrateState(JSON.parse(JSON.stringify(syncMerge3(sentLocal, farmOnly(state), merged, null)))), state);
-      syncPending = !syncEq(farmOnly(state), merged);
+      syncPending = !syncEq(staffComparable(farmOnly(state)), staffComparable(merged));
       syncSaveLocalMeta();
       persistLocalFallback();
       render();
@@ -15967,6 +16012,14 @@
     }
     try{
       if(!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+      // App Check, before anything talks to Firebase, so every request
+      // carries a token. Off until a site key is set in farm.config.js; and
+      // while the console's "Enforce" is off, missing tokens are only
+      // counted, never refused.
+      if(APP_CHECK_SITE_KEY && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider){
+        try{ firebase.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY), true); }
+        catch(e){ console.warn('App Check could not start', e); }
+      }
       db = firebase.firestore();
       storage = firebase.storage ? firebase.storage() : null;
       mpesaEnabled = !!firebase.functions;
@@ -16841,7 +16894,7 @@
       case 'open-edit-currency': openModal(currencyFormHtml(a1)); break;
       case 'delete-currency':
         if(a1==='KES'){ toast('KES is the base currency and can\'t be removed.'); break; }
-        if(state.settings.displayCurrency===a1){ toast('Switch away from '+a1+' before deleting it.'); break; }
+        if(state.settings.displayCurrency===a1 || dispCur()===a1){ toast('Switch away from '+a1+' before deleting it.'); break; }
         confirmModal('Delete currency '+a1+'?', function(){ mutate(function(s){ delete s.settings.currencies[a1]; }); });
         break;
       case 'delete-category': {
@@ -16873,7 +16926,10 @@
         confirmModal('Delete this forever? This can\'t be undone.', function(){ purgeTrashItem(a1); });
         break;
       case 'set-language':
-        mutate(function(s){ s.settings.language = (a1==='sw') ? 'sw' : 'en'; });
+        // Owner / co-admin set the farm default (and follow it); everyone
+        // else changes only their own device.
+        if(isAdminLevel() && !readOnly){ setDevicePref('language', null); mutate(function(s){ s.settings.language = (a1==='sw') ? 'sw' : 'en'; }); }
+        else { setDevicePref('language', (a1==='sw') ? 'sw' : 'en'); render(); }
         break;
       case 'export-backup': doExportBackup(); break;
       case 'export-report-csv': exportReportCSV(getRange(ui.periods.reports)); break;
@@ -17396,7 +17452,11 @@
       if(hint) hint.textContent = cMax+' bird'+(cMax===1?'':'s')+' available in this batch.';
       return;
     }
-    if(name==='display-currency'){ mutate(function(s){ s.settings.displayCurrency = el.value; }); return; }
+    if(name==='display-currency'){
+      if(isAdminLevel() && !readOnly){ setDevicePref('displayCurrency', null); mutate(function(s){ s.settings.displayCurrency = el.value; }); }
+      else { setDevicePref('displayCurrency', el.value); render(); }
+      return;
+    }
     if(name==='feed-plan-until'){ ui.feedPlanUntil = el.value; render(); return; }
     if(name==='import-file'){ importBackupFile(el.files[0]); el.value=''; return; }
     if(name==='profile-photo-file'){ uploadProfilePhoto(el.files[0]); el.value=''; return; }
@@ -18943,7 +19003,7 @@
       var mpList = mpKind==='expense' ? state.expenses : state.incomes;
       var mpX = (mpList||[]).find(function(i){ return i.id===mpId; });
       if(!mpX){ toast('That record is no longer listed.'); closeModal(); return; }
-      var mpAmt = fromCurrency(Number(val('amount')||0), state.settings.displayCurrency);
+      var mpAmt = fromCurrency(Number(val('amount')||0), dispCur());
       var mpBal = moneyBalance(mpX);
       if(!(mpAmt>0)){ toast('Enter an amount above zero.'); return; }
       if(mpAmt > mpBal + 0.01){ toast('That is more than the '+fmtMoney(mpBal).replace(/&nbsp;/g,' ')+' still due.'); return; }
@@ -19456,6 +19516,30 @@
     messagingSenderId: "386891888391",
     appId: "1:386891888391:web:d038b1fde6e4f223ff37a2"
   };
+  // Test copy (staging): on a staging address the app talks to the test
+  // Firebase project from farm.config.js instead of the real farm. On a
+  // Netlify preview with no test project set up, it still uses the real
+  // farm, and a banner says so, so nobody mistakes it for a sandbox.
+  var STAGING = (function(){
+    var cfg = (window.FARM_CONFIG && window.FARM_CONFIG.staging) || {};
+    var host = (location && location.hostname) || '';
+    var isStagingHost = (cfg.hosts || []).indexOf(host) >= 0 || /--[a-z0-9-]+\.netlify\.app$/.test(host);
+    var fb = cfg.firebase;
+    var usable = !!(fb && fb.apiKey && fb.projectId && fb.projectId !== FIREBASE_CONFIG.projectId);
+    return { host: isStagingHost, active: isStagingHost && usable };
+  })();
+  if(STAGING.active) FIREBASE_CONFIG = window.FARM_CONFIG.staging.firebase;
+  var APP_CHECK_SITE_KEY = (!STAGING.active && window.FARM_CONFIG && window.FARM_CONFIG.appCheckSiteKey) || null;
+  function showStagingBanner(){
+    if(!STAGING.host) return;
+    try{
+      var b = document.createElement('div');
+      b.className = 'staging-banner' + (STAGING.active ? '' : ' danger');
+      b.setAttribute('role', 'status');
+      b.textContent = STAGING.active ? 'Test copy — made-up data, safe to try things.' : 'Preview address, but using the REAL farm data. Changes here are real.';
+      document.body.insertBefore(b, document.body.firstChild);
+    }catch(e){}
+  }
   // Web Push certificate key from Firebase Console → Project Settings →
   // Cloud Messaging → Web Push certificates. Needed so the browser can ask
   // Google to deliver a push to this exact site — replace the placeholder
@@ -19707,6 +19791,7 @@
     kemAiRenderShell();
     var footerEl = document.getElementById('app-footer');
     if(footerEl) footerEl.innerHTML = appFooterHTML();
+    showStagingBanner();
     initArtifact();
     checkVerifyLinkOnLoad();
   }

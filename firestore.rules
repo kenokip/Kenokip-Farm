@@ -69,16 +69,58 @@ service cloud.firestore {
         request.auth.token.jobTitle in (exists(/databases/$(database)/documents/meta/permissions)
           ? get(/databases/$(database)/documents/meta/permissions).data.sensorView : ['supervisor', 'farmhand', 'vet', 'technician']));
     }
-    // 'settings' (currencies/categories/the About text) and 'version' (a
-    // schema-migration counter) aren't restricted by job — every signed-in
-    // account could already change these before roles existed, and nothing
-    // about them is specific to one job.
+    // 'version' (a schema-migration counter) isn't restricted by job.
+    // 'settings' is limited further by staffSettingsOk() below.
     function farmWriteAllowed() {
       return request.auth.token.role == 'administrator' ||
         request.auth.token.role == 'coadmin' ||
         resource == null ||
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(jobAllowedFarmKeys(request.auth.token.jobTitle).concat(['settings', 'version']));
+        (request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(jobAllowedFarmKeys(request.auth.token.jobTitle).concat(['settings', 'version'])
+            .concat(staffMayDelete() ? ['trash'] : [])) &&
+         staffSettingsOk() && noMassDelete());
+    }
+    // Deleting farm records (team members). The owner chooses who may
+    // delete in Settings → Team security (meta/securitySettings.deleteWho,
+    // written only by saveSecuritySettings); the app moves a deleted record
+    // to Trash, so team members who may delete may also change 'trash'.
+    function deleteWho() {
+      return exists(/databases/$(database)/documents/meta/securitySettings)
+        ? get(/databases/$(database)/documents/meta/securitySettings).data.get('deleteWho', 'everyone') : 'everyone';
+    }
+    function staffMayDelete() {
+      return deleteWho() == 'everyone' || (deleteWho() == 'supervisors' && request.auth.token.get('jobTitle', '') == 'supervisor');
+    }
+    // A list may shrink only if this person may delete, and by at most 5
+    // records in one save — so one account (a lost phone, a former
+    // employee) can't empty the flock, the herd or the health history.
+    // The owner and co-administrator aren't limited (archiving a year
+    // removes many records at once).
+    function shrinkOk(path) {
+      let before = resource.data.get(path, []);
+      let after = request.resource.data.get(path, []);
+      return after.size() >= before.size() || (staffMayDelete() && after.size() >= before.size() - 5);
+    }
+    function noMassDelete() {
+      return shrinkOk(['flock']) && shrinkOk(['broodings']) && shrinkOk(['eggs']) && shrinkOk(['eggLosses']) &&
+        shrinkOk(['feedLogs']) && shrinkOk(['healthRecords']) && shrinkOk(['customers']) && shrinkOk(['inventory']) &&
+        shrinkOk(['suppliers']) && shrinkOk(['feedStock', 'restocks']) && shrinkOk(['crops', 'entries']) &&
+        shrinkOk(['livestock', 'cattle', 'herd']) && shrinkOk(['livestock', 'cattle', 'animals']) &&
+        shrinkOk(['livestock', 'cattle', 'journal']) && shrinkOk(['livestock', 'cattle', 'services']) &&
+        shrinkOk(['livestock', 'cattle', 'calvings']) && shrinkOk(['livestock', 'cattle', 'records']) &&
+        shrinkOk(['livestock', 'goatsheep', 'herd']) && shrinkOk(['livestock', 'goatsheep', 'animals']) && shrinkOk(['livestock', 'goatsheep', 'journal']) &&
+        shrinkOk(['livestock', 'pigs', 'herd']) && shrinkOk(['livestock', 'pigs', 'animals']) && shrinkOk(['livestock', 'pigs', 'journal']) &&
+        shrinkOk(['livestock', 'rabbits', 'herd']) && shrinkOk(['livestock', 'rabbits', 'animals']) && shrinkOk(['livestock', 'rabbits', 'journal']) &&
+        shrinkOk(['livestock', 'horses', 'herd']) && shrinkOk(['livestock', 'horses', 'animals']) && shrinkOk(['livestock', 'horses', 'journal']);
+    }
+    // Farm settings — prices, pay day, working hours and shifts, vaccine
+    // schedule, currencies, About text, sector targets, bank paybills… —
+    // are the owner's and co-administrator's to change. Team members may
+    // only add income / expense categories (a sale or cost can need a new
+    // one). Language and display currency are kept per device in the app.
+    function staffSettingsOk() {
+      return request.resource.data.get('settings', {}).diff(resource.data.get('settings', {})).affectedKeys()
+        .hasOnly(['expenseCategories', 'incomeCategories']);
     }
 
     // Flock / Eggs / Expenses / Income / Settings — the general farm record.

@@ -22,6 +22,7 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | --- | --- |
 | [SETUP-ROLES.md](setup/SETUP-ROLES.md) | Logins, roles (Administrator, Co-Administrator, team), and Finance approvals |
 | [SETUP-SECURITY.md](setup/SETUP-SECURITY.md) | Finance portal security: fingerprint/Face unlock, PIN, lockout and alerts, webhook secret |
+| [SETUP-STAGING.md](setup/SETUP-STAGING.md) | The test copy: a separate Firebase project and web address for trying changes safely |
 | [HOW-TO-FARM-SETUP-AND-CROPS.md](guides/HOW-TO-FARM-SETUP-AND-CROPS.md) | The Farm Setup picker, Crops, and Horses |
 | [HOW-TO-SECTOR-SWITCHER.md](guides/HOW-TO-SECTOR-SWITCHER.md) | Switching between Poultry, Livestock and Crops |
 | [HOW-TO-ADD-OTHER-LIVESTOCK.md](guides/HOW-TO-ADD-OTHER-LIVESTOCK.md) | Dairy cattle, goats & sheep, pigs, rabbits and horses |

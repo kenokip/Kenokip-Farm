@@ -29,7 +29,8 @@ spawnSync(process.execPath, ['-e', 'setTimeout(function(){}, 800)']);
 let allOk = true;
 allOk = run('Merge (unit)', process.execPath, ['unit/merge.test.js'], __dirname) && allOk;
 allOk = run('Webhook secret checks (unit)', process.execPath, ['unit/webhooks.test.js'], __dirname) && allOk;
-['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments'].forEach(function(n){
+allOk = run('Server change log (unit)', process.execPath, ['unit/audit.test.js'], __dirname) && allOk;
+['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments','staff-settings'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });
 server.kill();
@@ -38,7 +39,7 @@ if(process.argv.indexOf('--rules')!==-1){
   ['firestore.rules','storage.rules'].forEach(function(f){ fs.copyFileSync(path.join(__dirname,'..',f), path.join(__dirname,'rules',f)); });
   const npx = process.platform==='win32' ? 'npx.cmd' : 'npx';
   allOk = run('Security rules + backend (emulator)', npx, ['firebase','emulators:exec','--only','firestore,storage','--project','demo-kenokip',
-    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node hrtrig.test.mjs && node backup.test.mjs'], path.join(__dirname,'rules')) && allOk;
+    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node hrtrig.test.mjs && node backup.test.mjs && node p1.test.mjs'], path.join(__dirname,'rules')) && allOk;
 }
 console.log(allOk ? '\nAll checks passed.' : '\nSome checks failed — see above.');
 process.exit(allOk ? 0 : 1);
