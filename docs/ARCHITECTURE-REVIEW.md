@@ -2,7 +2,7 @@
 
 **Date:** 17 December 2026
 **Scope:** the code on `main` at commit `0f012ad` ("Pay a bank via M-Pesa and card payment links"), plus the Firebase settings that can be read from the repository.
-**Status:** findings and a proposed plan for approval. Nothing in production (app, rules, functions or data) was changed while preparing this review.
+**Status:** findings and a proposed plan, written on 17 December 2026. Nothing in production was changed while preparing it. **Updated 19 December 2026**: the P0 and most P1 fixes have since been made and deployed. See "Where things stand now" below.
 
 How to read it:
 
@@ -53,10 +53,49 @@ The most important problems:
 
 All of these can be fixed without rewriting the app or changing database. Section 12 orders the work.
 
+### Where things stand now (19 December 2026)
+
+The findings below describe the code as it was on 17 December. Since then, two changes were reviewed, tested and merged (pull requests #3 and #4), and the owner has deployed them. "Deployed" here means the owner reported running the deploy; it was not checked from the Firebase console as part of this review.
+
+**Are the Firebase rules secure?** Yes, for a single farm with a small team. No critical issue was found then or since. Every role is enforced by the database rules, not just hidden in the app, and 148 rule and backend tests pass in the official Firebase emulator. They also run automatically on GitHub for every change. Remaining weaknesses, in order of importance:
+
+1. Staff permissions still apply to whole lists, not individual records (H3). This is now limited: staff can remove at most 5 records per save, and the server logs who changed what, with copies of removed records. The full fix is moving lists into per-record collections (below).
+2. App Check is built in but not switched on yet, so scripts can still call the public endpoints (H5).
+3. The main sign-in is password only; multi-factor protects only the Finance portal (M5).
+4. The team list shows emails and phone numbers to every team member (L1).
+
+**Does the database structure need changes?** Not urgently, and Firestore should stay. The one structural limit is that animals, eggs, feed, health and similar lists all live in a single farm document. That document is capped at 1 MiB, every save rewrites it, and permissions can only be set per list. Money, HR, payroll, messages and sensors already use one document per record, and the money move proved this can be done safely on live data. The recommended next structural step is to move `healthRecords`, then animal profiles, then daily logs into their own collections, one approved move at a time (section 6.2, roadmap P2).
+
+**What should be fixed before adding new features?**
+
+| Item | Why first | Who |
+| --- | --- | --- |
+| Create the staging (test) project | New features can then be tried without touching real data. The app already supports it ([SETUP-STAGING.md](setup/SETUP-STAGING.md)). | Owner, about 15 minutes |
+| Turn on point-in-time recovery, restrict the web API key | Cheap protection against data loss and misuse of the key. | Owner, console |
+| Switch on App Check (monitor, then enforce) | Blocks scripted abuse of public forms and endpoints. | Owner adds the key; enforce after 1–2 weeks |
+| Daily managed export plus a restore drill (roadmap 14) | Weekly backups exist and are complete now, but the app's Restore puts back only the farm document; other collections would be restored by hand from the backup file. | To do |
+| Any feature that adds large lists (photos, animal histories) | Should go into its own collection, not the farm document. | Design rule |
+
 ### Progress since the review
 
 | Item | Status |
 | --- | --- |
+| M6: 4 December rules, functions and webhook URLs | Confirmed deployed. |
+| H2: webhooks and payment requests refuse callers when the secret is missing | Deployed (PR #3). Both secrets confirmed set. 20 unit checks. |
+| H1: backup copies every collection except deliberate skips (secrets, dates of birth, raw sensor data), pages through large collections, and reports errors | Deployed (PR #3). 18 emulator checks. App restore still covers the farm document only. |
+| M1: only owner and co-admin can change farm settings; staff keep categories; language and display currency are per phone for staff | Deployed (PR #4). Emulator and browser checks. |
+| Staff deletes: found while testing M1, staff deletes into Trash were being refused by the rules | Fixed and deployed (PR #4): allowed per Settings → Security "Who can delete", up to 5 records per save. |
+| H3 (partly): mass-delete guard. Staff can't shrink any animal, egg, feed, health, customer or inventory list by more than 5 at once | Deployed (PR #4). Per-record collections remain the full fix (P2). |
+| M2: record photos limited per type (expense / health / animal) by job; uploader recorded; no overwriting | Deployed (PR #4). |
+| M3: server-side change log for the farm record, money, HR details and reviews, with copies of removed records | Deployed (PR #4, `functions/audit.js`). 15 unit checks. |
+| M4: `voiceCallback` refuses callers without the webhook secret | Deployed (PR #4). If voice calls are used, the Africa's Talking URL needs `?key=`. |
+| L3: security headers | Live with PR #4 (`netlify.toml`). Content policy is report-only for now. |
+| H5: App Check | Built in, **off** until the owner sets a reCAPTCHA site key. |
+| H4: staging and automatic tests | Tests run on GitHub for every change (384 checks). The test-copy switch is built in; the staging project isn't created yet. |
+| Point-in-time recovery, web API key restriction (L4) | Owner's console steps; not yet confirmed. |
+| Still open | Daily export and restore drill (14), multi-factor sign-in (M5), team-list contact details (L1), dependency upgrades (L5), function region (L6), per-record collections (P2). |
+
+--- | --- |
 | H2: webhooks refuse callers when the secret is missing; payment requests don't start without it | Done in code, with 20 unit checks. **Not live until functions are deployed**: check the secrets are set first (OPERATIONS.md). |
 | H1: backup copies every collection except deliberate skips, pages through large collections, and reports errors; the app marks incomplete or older backups | Done in code, with 18 emulator checks. **Not live until functions and the app are deployed.** |
 | H2, H1 | **Live** (merged as PR #3 and deployed by the owner). |
