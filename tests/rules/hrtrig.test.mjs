@@ -1,5 +1,5 @@
 import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
+const require = createRequire(new URL('../../functions/package.json', import.meta.url)); // firebase-admin from functions/, the version the backend uses
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8181'; process.env.GCLOUD_PROJECT = 'demo-kenokip';
 const admin = require('firebase-admin'); admin.initializeApp({ projectId:'demo-kenokip' });
 const db = admin.firestore();
@@ -7,7 +7,7 @@ await db.collection('users').doc('owner').set({role:'administrator', name:'Enock
 await db.collection('users').doc('co').set({role:'coadmin', name:'Co'});
 await db.collection('users').doc('fh1').set({role:'employee', jobTitle:'farmhand', name:'Kip'});
 await db.collection('users').doc('sup1').set({role:'employee', jobTitle:'supervisor', name:'Sue'});
-const { triggers } = require('../../functions/hr.js')(admin, db);
+const { triggers } = require('./hr.js')(admin, db);
 function ev(before, after){ const mk = d => ({ exists: !!d, data: () => d }); return { data: { before: mk(before), after: mk(after) }, params:{} }; }
 async function notes(uid){ return (await db.collection('notifications').where('uid','==',uid).get()).docs.map(d=>d.data()); }
 let fails = 0; const ok = (c,m)=>{ console.log((c?'PASS ':'FAIL ')+m); if(!c) fails++; };

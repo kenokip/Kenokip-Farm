@@ -50,10 +50,19 @@ Roles are set in Team → Manage team. "Own" means records that person entered.
 | HR details | edit all | edit all | own (read) | own (read) | own (read) | own (read) | own (read) |
 | Sensors | configure | configure | — | view | view | view | configure |
 | Team accounts, roles, backups | ✅ | accounts | — | — | — | — | — |
+| Farm settings (prices, currencies, alerts…) | ✅ | ✅ | categories only | categories only | categories only | categories only | categories only |
+| Language and display currency | farm default | farm default | own phone | own phone | own phone | own phone | own phone |
+| Record photos | all | all | expense | expense, health, animal | expense, animal | health, animal | — |
+| Deleting records (to Trash) | ✅ | ✅ | per Security settings, up to 5 a save | per Security settings, up to 5 a save | per Security settings, up to 5 a save | per Security settings, up to 5 a save | per Security settings, up to 5 a save |
 
 Every row is enforced twice: the app hides what a role can't use, and the
 database rules (`firestore.rules`, `storage.rules`) refuse it even if someone
 tries directly. The rules are tested automatically (see section 6).
+
+Staff can only delete records the way the app does it: moved to Trash, a few
+at a time, and only if Settings → Security → "Who can delete" includes them.
+A phone (or a script) that tries to wipe a whole list is refused by the
+database.
 
 ## 3. How your data is kept safe
 
@@ -96,6 +105,14 @@ read as it was at any minute in that time.
 
 **Trash.** Deleted records can be restored for 30 days (Settings → Trash).
 
+**Change log.** Every change to the farm record, money records, HR details
+and reviews is recorded by the server in Team → Activity log (marked
+"server"): who made it, what changed (for example "eggs +1, 1 changed, −2"),
+and a copy of up to 25 records that were removed or changed. Unlike the
+lines the app writes itself, these can't be skipped by an old or modified
+app, and nobody can edit or delete them. Saves that change nothing are not
+logged.
+
 **Archives.** Finished years can be archived to keep the farm record small;
 they can be downloaded or put back at any time.
 
@@ -122,14 +139,40 @@ they can be downloaded or put back at any time.
 | Phone alerts | Web push key — [SETUP-PUSH.md](setup/SETUP-PUSH.md) |
 | SMS / WhatsApp / calls | Africa's Talking — [HOW-TO-ORDER-NOTIFICATIONS.md](guides/HOW-TO-ORDER-NOTIFICATIONS.md) |
 | Sensor boxes | [SETUP-SENSORS.md](setup/SETUP-SENSORS.md) |
+| App Check (optional, see below) | Firebase Console → App Check |
+| Test copy (staging) | [SETUP-STAGING.md](setup/SETUP-STAGING.md) |
 | Receipt signing | [SETUP-RECEIPTS.md](setup/SETUP-RECEIPTS.md) |
 
 Secrets are set with `firebase functions:secrets:set NAME` and are never
 stored in the code.
 
+**Voice calls (Africa's Talking).** The voice callback now refuses callers
+without the webhook secret, like the payment webhooks. If you use voice
+calls, the callback URL in Africa's Talking must end with
+`?key=<the MPESA_WEBHOOK_SECRET value>`; if you don't, nothing to do.
+
+**App Check.** Proves requests come from the real app, not a script using
+the public web key. To turn it on:
+1. Firebase Console → App Check → Apps → the web app → **reCAPTCHA
+   Enterprise**; let it create a site key (add `kenokipfarm.netlify.app`).
+2. Paste the **site key** into `farm.config.js` as `appCheckSiteKey` (it is
+   not a secret), merge and let Netlify deploy.
+3. Wait one to two weeks and watch App Check → APIs: "Verified requests"
+   should be nearly 100 %. Phones on an old version show as unverified until
+   they update.
+4. Only then press **Enforce** for Firestore, then Storage. Until you do,
+   nothing is ever blocked. To undo, press **Unenforce**.
+
+**Security headers.** `netlify.toml` tells browsers to refuse framing by
+other sites, to use HTTPS only, and which outside addresses the pages may
+load from. That last list is in *report-only* mode: nothing is blocked, the
+browser console only warns. After a few weeks with no warnings, rename
+`Content-Security-Policy-Report-Only` to `Content-Security-Policy` to
+enforce it.
+
 ## 6. Checking changes before they go live
 
-The `tests/` folder holds about 200 automated checks: saving and offline
+The `tests/` folder holds about 380 automated checks: saving and offline
 behaviour, every main feature, all pages on phone/tablet/laptop, and the
 security rules in the official Firebase emulator. See
 [tests/README.md](../tests/README.md):
@@ -139,3 +182,8 @@ cd tests && npm install && npx playwright install chromium
 npm test            # app checks
 npm run test:all    # also security rules and backend (needs Java)
 ```
+
+The same checks run on GitHub automatically on every push and pull request
+(`.github/workflows/tests.yml`); a red cross on a pull request means don't
+merge yet. To try a change on real screens without touching the real farm,
+use the test copy — [SETUP-STAGING.md](setup/SETUP-STAGING.md).

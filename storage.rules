@@ -23,20 +23,35 @@ service firebase.storage {
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
 
-    // Photo attachments on Health records and Expenses (see index.html —
-    // attachPhotoTo()). recordId is that record's own id (already
-    // unguessable — see uid() client-side), so the path itself isn't a
-    // meaningful access boundary; real access control for who can even see
-    // or add these records happens in the app (sectionAllowed) same as
-    // every other farm record. Any signed-in team member can read or
-    // write — there's no per-owner folder like profile photos above,
-    // since these are shared farm records the whole team already sees.
+    // Photo attachments: health records, expenses and individual animals
+    // (see attachPhotoTo() in app.js). Who may add a photo follows who may
+    // record that kind of entry (the same roles as firestore.rules):
+    //   expense - owner, co-admin, Financial Staff, supervisors, farmhands
+    //   health  - owner, co-admin, supervisors, vets
+    //   animal  - owner, co-admin, supervisors, farmhands, vets
+    // Each upload is stamped with its uploader. A photo is never
+    // overwritten (a replacement is a new file); only the uploader or the
+    // owner / co-admin may delete one, and only the owner / co-admin may
+    // list a folder. The app shows a photo through its download link, which
+    // is stored only on the record, so seeing it follows record access.
+    function job() { return request.auth.token.get('jobTitle', ''); }
+    function adminLevel() { return isTeam() && request.auth.token.role in ['administrator', 'coadmin']; }
+    function attachRoles(recordType) {
+      return adminLevel() || (isTeam() && (
+        (recordType == 'expense' && job() in ['financial', 'supervisor', 'farmhand']) ||
+        (recordType == 'health' && job() in ['supervisor', 'vet']) ||
+        (recordType == 'animal' && job() in ['supervisor', 'farmhand', 'vet'])));
+    }
     match /attachments/{recordType}/{recordId}/{fileName} {
-      allow read: if isTeam();
-      allow write: if isTeam()
+      allow get: if attachRoles(recordType);
+      allow list: if adminLevel();
+      allow create: if resource == null && attachRoles(recordType)
         && request.resource.size < 8 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-      allow delete: if isTeam();
+        && request.resource.contentType.matches('image/.*')
+        && request.resource.metadata.get('uploadedBy', '') == request.auth.uid;
+      allow update: if false;
+      allow delete: if adminLevel() ||
+        (attachRoles(recordType) && resource.metadata != null && resource.metadata.get('uploadedBy', '') == request.auth.uid);
     }
 
     // Deny everything else by default.

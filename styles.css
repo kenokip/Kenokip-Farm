@@ -1992,3 +1992,7 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .seg-choice label:has(input:checked){ border-color:var(--primary, #1f4d3a); background:var(--surface-2, rgba(31,77,58,.06)); }
 .seg-choice label:has(input:disabled){ opacity:.55; cursor:not-allowed; }
 .link-box .field{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }
+
+/* Test-copy (staging) banner — see STAGING in app.js */
+.staging-banner{position:sticky;top:0;z-index:1000;padding:6px 16px;text-align:center;font-size:13px;font-weight:600;background:#fde68a;color:#422006}
+.staging-banner.danger{background:#b91c1c;color:#fff}

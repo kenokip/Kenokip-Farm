@@ -3,7 +3,7 @@ import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebas
 import { readFileSync } from 'fs';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
+const require = createRequire(new URL('../../functions/package.json', import.meta.url)); // firebase-admin from functions/, the version the backend uses
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip',
   firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 } });
 let fails = 0;
@@ -19,7 +19,7 @@ const adb = admin.firestore();
 await adb.collection('farms').doc('kenokip').set({ version:1, settings:{}, eggs:[{id:'e1',total:3}],
   incomes:[{id:'inc_a', date:'2026-11-01', category:'Egg Sales', amount:500, note:'', recordedByRole:'Farmhand'}, {id:'inc_b', date:'2026-11-02', category:'Milk Sales', amount:900}],
   expenses:[{id:'exp_a', date:'2026-11-03', category:'Feed', amount:2000}] });
-const money = require('../../functions/money.js')(admin, adb);
+const money = require('./money.js')(admin, adb);
 let backups = 0;
 const trigger = money.migrateTrigger({ audit: async ()=>{} }, async ()=>{ backups++; return { name:'backups/test.json.gz' }; });
 const call = (auth) => trigger.run({ auth, data:{} });
