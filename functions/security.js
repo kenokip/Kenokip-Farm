@@ -26,6 +26,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { randomBase32Secret, verifyTotp, otpauthUri } = require('./totp');
 const { hashPassword, verifyPassword } = require('./cryptoHelpers');
+const { sessionVerified } = require('./mfaGate');
 
 // Signed in AND part of the farm team. A login that exists in Firebase
 // Auth but was never given a team role (e.g. a self-registered account)
@@ -48,7 +49,8 @@ function canUseAuthApp(auth) {
 // fingerprint/PIN attempt over there. Kept optional (falls back to no-ops)
 // so this file still works standalone, e.g. in a unit test that doesn't
 // need the lockout behavior.
-module.exports = function (admin, db, guard) {
+module.exports = function (admin, db, guard, mfaHooks) {
+  mfaHooks = mfaHooks || {};
   guard = guard || {
     assertNotLocked: async () => {},
     onFail: async () => {},
@@ -63,9 +65,20 @@ module.exports = function (admin, db, guard) {
   // sends. Unchanged from before.
   // ---------------------------------------------------------------------
 
-  const startTotpEnrollment = onCall({ region: 'us-central1' }, async (request) => {
+  // Both setup steps are reachable before the sign-in code has been
+  // entered (mfaExempt), because someone covered by 2-step sign-in who has
+  // no authenticator yet must be able to set one up. Once they HAVE one,
+  // replacing it needs a verified sign-in, so a stolen password can't be
+  // used to swap in the thief's own authenticator.
+  async function refuseSwapWhileUnverified(auth) {
+    if (auth.token.mfaReq !== true || sessionVerified(auth.token)) return;
+    const snap = await SECURITY_REF(auth.uid).get();
+    if (snap.exists && snap.data().totpSecret) throw new HttpsError('permission-denied', 'Enter the code from your current authenticator app first. Lost it? Ask the farm owner to reset it, or use a recovery code.');
+  }
+  const startTotpEnrollment = onCall({ region: 'us-central1', mfaExempt: true }, async (request) => {
     const auth = requireAuth(request);
     if (!canUseAuthApp(auth)) throw new HttpsError('permission-denied', 'Only the administrator and Financial Staff use an authenticator app here.');
+    await refuseSwapWhileUnverified(auth);
     const secret = randomBase32Secret();
     await SECURITY_REF(auth.uid).set({ totpPendingSecret: secret }, { merge: true });
     return {
@@ -75,9 +88,10 @@ module.exports = function (admin, db, guard) {
     };
   });
 
-  const confirmTotpEnrollment = onCall({ region: 'us-central1' }, async (request) => {
+  const confirmTotpEnrollment = onCall({ region: 'us-central1', mfaExempt: true }, async (request) => {
     const auth = requireAuth(request);
     if (!canUseAuthApp(auth)) throw new HttpsError('permission-denied', 'Only the administrator and Financial Staff use an authenticator app here.');
+    await refuseSwapWhileUnverified(auth);
     const code = String((request.data && request.data.code) || '');
     const snap = await SECURITY_REF(auth.uid).get();
     const pending = snap.exists ? snap.data().totpPendingSecret : null;
@@ -93,6 +107,12 @@ module.exports = function (admin, db, guard) {
       { merge: true }
     );
     await USERS_REF(auth.uid).set({ totpEnrolled: true }, { merge: true });
+    // Setting up the app just proved they hold it: this sign-in counts as
+    // verified for 2-step sign-in.
+    if (auth.token.mfaReq === true && auth.token.auth_time != null && mfaHooks.afterEnroll) {
+      await mfaHooks.afterEnroll(auth.uid, auth.token.auth_time);
+      return { ok: true, refresh: true };
+    }
     return { ok: true };
   });
 
@@ -108,6 +128,7 @@ module.exports = function (admin, db, guard) {
         totpSecret: admin.firestore.FieldValue.delete(),
         totpPendingSecret: admin.firestore.FieldValue.delete(),
         totpLastUsedStep: admin.firestore.FieldValue.delete(),
+        mfaRecovery: admin.firestore.FieldValue.delete(),
       },
       { merge: true }
     );

@@ -91,9 +91,21 @@ The findings below describe the code as it was on 17 December. Since then, two c
 | M4: `voiceCallback` refuses callers without the webhook secret | Deployed (PR #4). If voice calls are used, the Africa's Talking URL needs `?key=`. |
 | L3: security headers | Live with PR #4 (`netlify.toml`). Content policy is report-only for now. |
 | H5: App Check | Built in, **off** until the owner sets a reCAPTCHA site key. |
-| H4: staging and automatic tests | Tests run on GitHub for every change (384 checks). The test-copy switch is built in; the staging project isn't created yet. |
+| H4: staging and automatic tests | Tests run on GitHub for every change (498 checks after Phase 2B). The test-copy switch is built in; the staging project isn't created yet. |
 | Point-in-time recovery, web API key restriction (L4) | Owner's console steps; not yet confirmed. |
 | Still open | Daily export and restore drill (14), multi-factor sign-in (M5), team-list contact details (L1), dependency upgrades (L5), function region (L6), per-record collections (P2). |
+
+**Phase 2B (19 December 2026, on the branch, not merged or deployed).** Full report: [PHASE-2B-REPORT.md](PHASE-2B-REPORT.md).
+
+| Item | Status |
+| --- | --- |
+| Restore of every backed-up collection (was: farm record only), with preview, safety backup and read-back check | Done in code; emulator drill verified 95/95 records. Not deployed. |
+| Backup verification after every save; daily managed export; morning health check with email alerts | Done in code. Export needs the owner's bucket ([RECOVERY.md](RECOVERY.md)). |
+| M5: 2-step sign-in for owner / admins / money handlers, enforced in rules, storage and functions, with recovery codes and an emergency tool | Done in code, off by default ([MFA.md](MFA.md)). |
+| H5: App Check switch for functions (off), monitoring and enforcement plan | Done in code ([APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md)). |
+| L4: API key restriction list and checklist | Written; owner applies it. |
+| H4: staging seed tool, environment switching, separation checks | Done; the staging project is still to be created by the owner. |
+| L1, L3, L5, L6, P2 | Planned in [PLAN-NEXT.md](PLAN-NEXT.md). |
 
 --- | --- |
 | H2: webhooks refuse callers when the secret is missing; payment requests don't start without it | Done in code, with 20 unit checks. **Not live until functions are deployed**: check the secrets are set first (OPERATIONS.md). |

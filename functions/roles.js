@@ -16,6 +16,7 @@
 // its own role.
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { roleClaimsFor } = require('./mfa');
 const logger = require('firebase-functions/logger');
 const { describeDevice } = require('./deviceInfo');
 const { sendUrgentPush } = require('./push');
@@ -147,7 +148,7 @@ module.exports = function (admin, db) {
     if (metaSnap.exists && metaSnap.data().adminCreated) {
       throw new HttpsError('already-exists', 'An administrator already exists for this farm.');
     }
-    await admin.auth().setCustomUserClaims(auth.uid, { role: 'administrator', jobTitle: null });
+    await admin.auth().setCustomUserClaims(auth.uid, await roleClaimsFor(db, 'administrator', null));
     await db.collection('users').doc(auth.uid).set({
       email: auth.token.email || null,
       name: null,
@@ -198,7 +199,7 @@ module.exports = function (admin, db) {
       logger.error('createStaffAccount failed', err);
       throw new HttpsError('internal', 'Could not create the account.');
     }
-    await admin.auth().setCustomUserClaims(userRecord.uid, { role, jobTitle });
+    await admin.auth().setCustomUserClaims(userRecord.uid, await roleClaimsFor(db, role, jobTitle));
     const newUserDoc = {
       email,
       name,
@@ -304,12 +305,12 @@ module.exports = function (admin, db) {
       }
       patch.role = roleInput;
       patch.jobTitle = nextJobTitle;
-      await admin.auth().setCustomUserClaims(uid, { role: roleInput, jobTitle: nextJobTitle });
+      await admin.auth().setCustomUserClaims(uid, await roleClaimsFor(db, roleInput, nextJobTitle));
     } else if (request.data && request.data.jobTitle !== undefined) {
       // Job-title-only change for an existing employee — role unchanged.
       if (!JOB_TITLES.includes(request.data.jobTitle)) throw new HttpsError('invalid-argument', 'Choose a valid role.');
       patch.jobTitle = request.data.jobTitle;
-      await admin.auth().setCustomUserClaims(uid, { role: 'employee', jobTitle: request.data.jobTitle });
+      await admin.auth().setCustomUserClaims(uid, await roleClaimsFor(db, 'employee', request.data.jobTitle));
     }
     if (request.data && typeof request.data.disabled === 'boolean') {
       patch.disabled = request.data.disabled;

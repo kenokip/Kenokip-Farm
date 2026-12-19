@@ -38,7 +38,7 @@ window.FARM_CONFIG = {
   // SITE key here (Firebase Console → App Check → Apps → register the web
   // app). It is not a secret. Leave null and App Check stays off. Turning
   // it on only REPORTS at first; nothing is blocked until "Enforce" is
-  // pressed in the console — see docs/OPERATIONS.md, "App Check".
+  // pressed in the console — see docs/APP-CHECK-AND-API-KEY.md.
   appCheckSiteKey: null,
 
   // Test copy (staging). A second Firebase project with made-up data, so
@@ -49,6 +49,7 @@ window.FARM_CONFIG = {
   // docs/setup/SETUP-STAGING.md. Never put the real project's config here.
   staging: {
     hosts: [],          // e.g. ['staging--kenokip-farm.netlify.app']
-    firebase: null      // the test project's web config: { apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId }
+    firebase: null,     // the test project's web config: { apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId }
+    appCheckSiteKey: null  // the test project's own reCAPTCHA Enterprise site key (optional)
   }
 };

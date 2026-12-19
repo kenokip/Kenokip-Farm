@@ -84,7 +84,21 @@ module.exports = function (admin, db) {
     return nameCache[uid];
   }
 
+  // While a full restore runs (restore.js), the server re-creates
+  // thousands of money and HR records; the restore writes one summary
+  // entry instead of one per record. Only server-made writes are skipped,
+  // and only while meta/restoreStatus says a restore is running.
+  async function restoreRunning(event) {
+    if (event.authType === 'app_user') return false;
+    try {
+      const s = await db.collection('meta').doc('restoreStatus').get();
+      const d = s.exists ? s.data() : {};
+      return !!(d.inProgress && d.untilMs > Date.now());
+    } catch (e) { return false; }
+  }
+
   async function record(event, action, label) {
+    if (action !== 'record-change' && await restoreRunning(event)) return null;
     const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
     const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
     let detail, extra = {};
