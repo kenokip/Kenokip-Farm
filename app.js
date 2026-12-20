@@ -15316,50 +15316,38 @@
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Show</button></div>'+
     '</form>';
   }
-  // Loads a script from the network at most once (reused if already
-  // present/loading), resolving when it's ready and rejecting on failure —
-  // used below to fetch a small QR-code-drawing library on demand, only
-  // when someone actually opens authenticator setup, never as part of the
-  // app's normal load. If it fails (offline, blocked), setup still works
-  // fine via the manual key entry shown either way.
+  // Loads one of the app's own script files (js/…) at most once, only when
+  // a feature needs it (Excel export, PDF). Never used for outside
+  // addresses: every library the app runs is a reviewed copy in js/.
   function loadScriptOnce(src){
     return new Promise(function(resolve, reject){
       var existing = document.querySelector('script[data-src="'+src+'"]');
       if(existing){
-        if(window.QRCode) { resolve(); return; }
+        if(existing.getAttribute('data-loaded')){ resolve(); return; }
         existing.addEventListener('load', function(){ resolve(); });
         existing.addEventListener('error', function(){ reject(new Error('load failed')); });
         return;
       }
       var s = document.createElement('script');
       s.src = src; s.async = true; s.setAttribute('data-src', src);
-      s.onload = function(){ resolve(); };
+      s.onload = function(){ s.setAttribute('data-loaded', '1'); resolve(); };
       s.onerror = function(){ reject(new Error('load failed')); };
       document.head.appendChild(s);
     });
   }
-  function ensureQRCodeLib(){
-    if(window.QRCode) return Promise.resolve();
-    var urls = [
-      'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
-      'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js'
-    ];
-    return urls.reduce(function(chain, url){
-      return chain.catch(function(){ return loadScriptOnce(url); });
-    }, Promise.reject());
-  }
+  // The authenticator QR is drawn by the app's own QR library
+  // (js/qrcode-lib.js, loaded with the page) — never by a script fetched
+  // from another site, because the QR holds the 2-step sign-in secret.
   function renderAuthAppQR(otpauthUri){
     var el = document.getElementById('authapp-qr');
     if(!el) return;
-    ensureQRCodeLib().then(function(){
-      if(!window.QRCode || !document.getElementById('authapp-qr')) return;
-      el.innerHTML = '';
-      new QRCode(el, { text: otpauthUri, width:176, height:176, correctLevel: QRCode.CorrectLevel.M });
-    }).catch(function(){
-      // No network / blocked — leave the placeholder empty, the manual key
-      // below still works fine on its own.
-      if(el) el.style.display = 'none';
-    });
+    try{
+      var qr = qrcode(0, 'M'); qr.addData(otpauthUri); qr.make();
+      el.innerHTML = '<img alt="QR code for your authenticator app" width="176" height="176" style="image-rendering:pixelated" src="'+qr.createDataURL(4, 4)+'">';
+    }catch(e){
+      // Too long or the library is missing: the manual key below still works.
+      el.style.display = 'none';
+    }
   }
   function authAppSetupFormHtml(data){
     return '<div class="modal-head"><h3>Set up authenticator app</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+

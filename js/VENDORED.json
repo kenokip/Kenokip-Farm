@@ -1,0 +1,10 @@
+{
+  "_about": "Every script in js/ and where it came from. tools/check-vendored.js checks the files still match (CI: .github/workflows/dependencies.yml). To update a library: get the file from its npm package, check its advisories and changelog, test (tests/e2e/pdf.test.js covers PDF, Excel and the QR), then update the version and sha256 here. See docs/DEPENDENCY-REPORT.md.",
+  "files": {
+    "js/jspdf.umd.min.js": { "package": "jspdf", "version": "4.2.1", "from": "npm jspdf@4.2.1, dist/jspdf.umd.min.js", "sha256": "e6551fcdc32f09d6853b2c5126d18d01d9447e0da618a41a11ebeee0f6c20d54", "use": "PDF payslips and reports (loaded on demand)" },
+    "js/xlsx.mini.min.js": { "package": "xlsx", "version": "0.18.5", "from": "npm xlsx@0.18.5, dist/xlsx.mini.min.js", "sha256": "3120abba1fd0ea031f25ab22ac93e726f6f63467da1a6349b82e82f3df5d775c", "use": "Excel export only (writes workbooks; never reads uploaded files)" },
+    "js/qrcode-lib.js": { "package": null, "version": "first-party", "from": "this repository (adapted from the public-domain qrcode-generator)", "sha256": "d32527a818d588e19975471199dc0bfe482def5347bdd41621824d6e7965d7a1", "use": "QR codes: document verification and the authenticator-app setup" },
+    "js/welcome-intro.js": { "package": null, "version": "first-party", "from": "this repository", "sha256": null, "use": "Sector intro films" }
+  },
+  "cdnAllowed": ["https://www.gstatic.com/firebasejs/10.14.1/"]
+}

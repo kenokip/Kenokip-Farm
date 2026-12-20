@@ -1,0 +1,78 @@
+# Dependency checks (docs/DEPENDENCY-REPORT.md, "Maintenance").
+# - On every pull request: GitHub's dependency review blocks a change that
+#   adds a package with a known high or critical vulnerability.
+# - On every push and pull request, and weekly: npm audit of the server
+#   packages that are deployed (fails on high or critical), the lockfiles
+#   are checked to match package.json, and the test tools are audited for
+#   critical issues.
+# Nothing here deploys anything.
+name: Dependencies
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'functions/package.json'
+      - 'functions/package-lock.json'
+      - 'tests/package.json'
+      - 'tests/package-lock.json'
+      - 'js/**'
+      - '.github/workflows/**'
+      - '.github/dependabot.yml'
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'   # Mondays 07:17 Nairobi time: catches new advisories
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # npm ci fails if package-lock.json doesn't match package.json, so a
+      # change can't slip in an unreviewed version. --ignore-scripts: no
+      # package install script runs here.
+      - name: Server packages install cleanly from the lockfile
+        working-directory: functions
+        run: npm ci --ignore-scripts --no-fund
+
+      - name: Server packages have no high or critical vulnerabilities
+        working-directory: functions
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Server packages still load
+        working-directory: functions
+        run: node -e "require('./index.js'); console.log('functions/index.js loads')"
+
+      - name: Test tools install cleanly from the lockfile
+        working-directory: tests
+        run: npm ci --ignore-scripts --no-fund
+
+      - name: Test tools have no critical vulnerabilities
+        working-directory: tests
+        run: npm audit --audit-level=critical
+
+      - name: Browser libraries are the reviewed versions
+        run: node tools/check-vendored.js
