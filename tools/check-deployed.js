@@ -87,6 +87,7 @@ function main() {
   if (c.region.length) console.log('IN A DIFFERENT REGION: ' + c.region.join(', '));
   if (c.extra.length) console.log('Deployed but no longer in the repository (' + c.extra.length + '): ' + c.extra.join(', '));
   console.log(c.ok ? 'MATCH (by name and region).' : 'DOES NOT MATCH — deploy the functions from the current main branch.');
+  if (c.ok) console.log('This does not show WHICH version of the code is live. Check "Last deployed" in the Firebase console (Build -> Functions) after a deploy.');
   process.exit(c.ok ? 0 : 1);
 }
 
