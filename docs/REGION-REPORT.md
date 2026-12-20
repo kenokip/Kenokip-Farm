@@ -1,7 +1,7 @@
 # Cloud Functions regions (L6): assessment and migration plan
 
 December 2026. Status: **the code assessment and the live layout check
-are complete; the latency measurements from Kenya are still to run.
+are complete; latency run 1 of 3 from Kenya is in (section 3).
 No function has been moved.** Nothing in production has changed.
 
 Live check (owner action 1, 20 December 2026) on both projects:
@@ -106,6 +106,22 @@ Candidates: **europe-west1** (Belgium, next to eur3), **africa-south1**
 Notes:
 - **Distance to users:** measure with `tools/region-latency.js`; the rows above are geography, not measurements.
 - **Compliance:** Kenya's Data Protection Act 2019 allows transfers abroad with appropriate safeguards. None of the three regions is in Kenya, so this doesn't favour one of them.
+
+### Measured from Kenya (staging, `probe-eur3` database)
+
+| Run | Time (UTC) | Region | Cold call | Round trip median (min) | Firestore read in function | Est. callable (round trip + 3 reads) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2026-12-20 14:18 | us-central1 | 2937 ms | 820 ms (725) | 145 ms | 1255 ms |
+| 1 | 2026-12-20 14:18 | **europe-west1** | 1664 ms | **291 ms (256)** | **19 ms** | **348 ms** |
+| 1 | 2026-12-20 14:18 | africa-south1 | 3883 ms | 914 ms (879) | 189 ms | 1481 ms |
+| 2 | | | | | | |
+| 3 | | | | | | |
+
+15 warm requests per region, from the owner's computer in Kenya. What run 1 shows:
+- **europe-west1 is faster on both parts:** about 0.5 s shorter round trip from Kenya, and Firestore reads about 7× faster than from us-central1.
+- **africa-south1 is the slowest from this connection.** Its round trip (914 ms) is longer than Europe's, which fits Kenyan traffic reaching South Africa through Europe. Its Firestore reads (189 ms) are the slowest because they go back to Europe.
+- **Cold calls** here are for the tiny probe, not the app. They show the network and platform part only; the app's own loading time (section 5) comes on top.
+- One run from one connection. Runs 2 and 3 check that the pattern holds at other times of day; mobile networks may differ.
 
 How the choice works out per call. A call from a phone in Kenya takes
 about
@@ -253,7 +269,7 @@ in this section when available.
 | 1 | Function runs in the proposed region | Stage 1 on staging; check the region in the console | pending |
 | 2 | Firestore triggers | Edit a farm record; one `auditLog` entry; leave request gives notifications | pending |
 | 3 | Storage triggers | None exist | n/a |
-| 4 | HTTP endpoints | `regionProbe` in each region (action 2) | pending |
+| 4 | HTTP endpoints | `regionProbe` in each region (action 2) | **passed:** deployed and answered in all three regions, including africa-south1 (20 Dec) |
 | 5 | Callables | Sign in to staging after Stage 3; use the Directory, Finance and payslips | pending |
 | 6 | Webhook processing | Not moved. Sandbox STK push still lands (`mpesaStkCallback`) | pending |
 | 7 | Payment requests | Sandbox STK push and B2C from staging after Stage 3 | pending |
@@ -261,7 +277,7 @@ in this section when available.
 | 9 | Audit logging | Same as test 2 | pending |
 | 10 | Duplicate events | Both trigger copies deployed: one audit entry and one notification per change; two `eventClaims` attempts in the logs ("skipped: already handled") | pending. Code verified in unit tests and the emulator |
 | 11 | Retry behaviour | Force a failing weeklyBackup (staging): it retries twice and the alert email arrives | pending |
-| 12 | Performance and latency | `tools/region-latency.js` (action 2), run at 3 different times of day | pending |
+| 12 | Performance and latency | `tools/region-latency.js` (action 2), run at 3 different times of day | run 1 of 3 done (section 3) |
 
 Automated tests in this repository: **all pass**. That covers every
 check, including 330 emulator checks, 28 region checks and 2 new emulator
@@ -288,13 +304,13 @@ checks for duplicate events.
 
 1. **Done:** live layout read on both projects with `node tools/region-audit.js` (20 December 2026). Still to note: the Storage bucket location (Firebase console → Storage).
 
-2. **Measure from Kenya** (staging only). First create an empty eur3 database on staging to stand in for production's:
+2. **Measure from Kenya** (staging only; database and probe created 20 Dec, run 1 done). First create an empty eur3 database on staging to stand in for production's:
    ```
    firebase firestore:databases:create probe-eur3 --location eur3 --project kenokip-farm-staging-5c97d
    firebase deploy --config tools/region-probe/firebase.json --only functions --project kenokip-farm-staging-5c97d
    node tools/region-latency.js --project kenokip-farm-staging-5c97d
    ```
-   - Run the second command three times: morning, afternoon and evening. Send the outputs.
+   - Run the third command three times: morning, afternoon and evening. Send the outputs.
    - If africa-south1 fails to deploy, note the error; that is a finding too.
    - Afterwards delete the database with `firebase firestore:databases:delete probe-eur3 --project kenokip-farm-staging-5c97d`.
    - Remove the probe with `firebase functions:delete regionProbe --region us-central1 --project kenokip-farm-staging-5c97d`, then the same for `europe-west1` and `africa-south1`.
