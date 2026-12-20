@@ -2,6 +2,9 @@ import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebas
 import { readFileSync } from 'fs';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, addDoc } from 'firebase/firestore';
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip', firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 } });
+// Test tokens are signed in "now" (the library's default sign-in time is
+// 1970, which the 12-hour session limit in the rules treats as expired).
+{ const _ac = env.authenticatedContext.bind(env); env.authenticatedContext = (uid, t) => _ac(uid, Object.assign({ iat: Math.floor(Date.now() / 1000) }, t || {})); }
 let fails = 0;
 async function t(name, p){ try{ await p; console.log('PASS '+name); }catch(e){ fails++; console.log('FAIL '+name+' — '+String(e.message).slice(0,140)); } }
 await env.withSecurityRulesDisabled(async c => {

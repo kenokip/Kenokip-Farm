@@ -32,9 +32,10 @@ allOk = run('Webhook secret checks (unit)', process.execPath, ['unit/webhooks.te
 allOk = run('Server change log (unit)', process.execPath, ['unit/audit.test.js'], __dirname) && allOk;
 allOk = run('Test copy (staging) safety (unit)', process.execPath, ['unit/staging.test.js'], __dirname) && allOk;
 allOk = run('2-step sign-in (unit)', process.execPath, ['unit/mfa.test.js'], __dirname) && allOk;
+allOk = run('Account security (unit)', process.execPath, ['unit/accountsec.test.js'], __dirname) && allOk;
 allOk = run('App Check switch (unit)', process.execPath, ['unit/appcheck.test.js'], __dirname) && allOk;
 allOk = run('Backup scope (unit)', process.execPath, ['unit/backupscope.test.js'], __dirname) && allOk;
-['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments','staff-settings','recovery','mfa'].forEach(function(n){
+['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments','staff-settings','recovery','mfa','stepup'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });
 server.kill();

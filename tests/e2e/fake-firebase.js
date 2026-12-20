@@ -51,13 +51,16 @@
   var fs = { collection: function(p){ return colRef(p); }, doc: docRef, enablePersistence: function(){ return Promise.resolve(); }, batch: function(){ var ops=[]; return {set:function(r,v){ ops.push(function(){ r.set(v); }); },update:function(r,v){ ops.push(function(){ r.update(v); }); },delete:function(r){ ops.push(function(){ r.delete(); }); },commit:function(){ ops.forEach(function(f){ f(); }); window.__batches=(window.__batches||0)+1; return Promise.resolve();}}; }, runTransaction:function(fn){ if(window.__txFail) return Promise.reject(window.__txFail); var pend=[]; return Promise.resolve(fn({get:function(r){return r.get();}, set:function(r,v){ pend.push([r,v]); }, update:function(r,v){ pend.push([r,v,1]); }})).then(function(res){ pend.forEach(function(p){ p[2] ? p[0].update(p[1]) : p[0].set(p[1]); }); return res; }); } };
   var user = { uid:(window.__UID||'testadmin'), email:'admin@test.local', displayName:'Test Admin',
     getIdTokenResult: function(){ return Promise.resolve({claims: window.__CLAIMS || {role:'administrator', jobTitle:null, name:'Enock'}}); },
-    getIdToken: function(){ return Promise.resolve('tok'); } };
+    getIdToken: function(){ return Promise.resolve('tok'); },
+    // Password re-entry for confirming sensitive actions: right password is
+    // window.__PASSWORD (default "right-password").
+    reauthenticateWithCredential: function(c){ window.__reauths = (window.__reauths||0)+1; return (c && c.password===(window.__PASSWORD||'right-password')) ? Promise.resolve({user:user}) : Promise.reject({code:'auth/invalid-credential', message:'INVALID_LOGIN_CREDENTIALS'}); } };
   var authListeners = [];
   var auth = { currentUser: user,
     setPersistence: function(){ return Promise.resolve(); },
     onAuthStateChanged: function(cb){ authListeners.push(cb); setTimeout(function(){ cb(window.__SIGNED_OUT ? null : user); }, 0); return function(){}; },
     signOut: function(){ auth.currentUser=null; authListeners.forEach(function(cb){cb(null);}); return Promise.resolve(); },
-    signInWithEmailAndPassword: function(){ return Promise.resolve({user:user}); },
+    signInWithEmailAndPassword: function(){ return window.__signInError ? Promise.reject({code:window.__signInError, message:'raw firebase text for '+window.__signInError}) : Promise.resolve({user:user}); },
     sendPasswordResetEmail: function(){ return Promise.resolve(); } };
   function callable(name){ return function(arg){
     window.__calls = (window.__calls||[]).concat([name]);
@@ -79,7 +82,7 @@
     apps: [],
     initializeApp: function(cfg, name){ var a = Object.assign({}, app, {name:name||'[DEFAULT]'}); window.firebase.apps.push(a); return a; },
     firestore: Object.assign(function(){ return fs; }, { FieldValue:{ serverTimestamp:function(){ return new Date(); }, delete:function(){ return null; }, arrayUnion:function(){ return []; }, increment:function(n){ return n; } }, Timestamp:{ now:function(){ return {toMillis:function(){return Date.now();}, toDate:function(){return new Date();}}; }, fromDate:function(d){ return {toDate:function(){return d;}, toMillis:function(){return d.getTime();}}; } } }),
-    auth: Object.assign(function(){ return auth; }, { Auth:{ Persistence:{ LOCAL:'local', SESSION:'session', NONE:'none' } }, EmailAuthProvider:{ credential:function(){ return {}; } } }),
+    auth: Object.assign(function(){ return auth; }, { Auth:{ Persistence:{ LOCAL:'local', SESSION:'session', NONE:'none' } }, EmailAuthProvider:{ credential:function(email, password){ return {email:email, password:password}; } } }),
     functions: function(){ return { httpsCallable: callable }; },
     storage: function(){ return { ref: function(){ return { child:function(){ return this; }, put:function(){ return Promise.resolve({ref:{getDownloadURL:function(){return Promise.resolve('');}}}); }, getDownloadURL:function(){ return Promise.resolve(''); }, delete:function(){ return Promise.resolve(); } }; } }; },
     messaging: Object.assign(function(){ return { getToken:function(){ return Promise.resolve(null); }, onMessage:function(){} }; }, { isSupported:function(){ return false; } })

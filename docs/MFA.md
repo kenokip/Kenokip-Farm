@@ -5,8 +5,14 @@ authenticator app (Google Authenticator, Microsoft Authenticator, 1Password…).
 A stolen or guessed password alone then opens nothing: not the screens, not
 the database, not the stored files, not the backend.
 
-**Status:** built and tested, **not deployed**, and **off** by default. Nothing
-changes for anyone until the owner deploys it *and* chooses who it covers.
+**Status (20 Dec 2026):** the 2-step sign-in code (Phase 2B) is **deployed to
+the live project with the level on *Nobody***, so it is **not active for
+anyone yet**. The account security additions below (confirming sensitive
+actions, the 12-hour sign-in limit, security events, Lock account) are built
+and tested on this branch and **not deployed**. 2-step sign-in must not be
+described as active until the staging drill (docs/drills/AUTH-DRILL.md) and
+then the owner's own live sign-in with a code have both worked. Full report:
+docs/ACCOUNT-SECURITY-REPORT.md.
 
 ---
 
@@ -51,6 +57,57 @@ Other protections:
 - During an unverified sign-in, nobody can replace an already-set-up
   authenticator (so a password thief can't enrol their own phone).
 
+## 1b. Account security around it
+
+**Confirming sensitive actions ("step-up").** The server asks for fresh proof
+before: changing someone's role, job, password or on/off state; adding or
+deleting an account; permissions; the team security, backup, payroll and card
+payment settings; adding a person to payroll or changing their pay or payout
+details; setting a Payout or Finance PIN; replacing or removing an
+authenticator; resetting someone's authenticator or Finance portal code; the
+Finance portal password; adding or removing a sensor box; locking an account;
+making new recovery codes. This is checked in the functions, so it holds even
+if the app is bypassed.
+
+- With an authenticator app: the current 6-digit code (recovery codes are
+  not accepted here). Wrong codes count toward the same 5-tries lock and are
+  recorded as *Wrong confirmation code*.
+- Without one: a password sign-in in the last 15 minutes; otherwise the app
+  asks for the password again.
+- After a success, the same sign-in needs no new proof for 5 minutes. Another
+  sign-in (for example a stolen session on another device) needs its own.
+
+The app shows a "Confirm it's you" box whenever the server asks, then sends the
+same request again; *Cancel* changes nothing.
+
+**12-hour sign-in limit.** Owner, co-administrators and Financial Staff sign
+in again after 12 hours, however active they are: in the functions
+(`mfaGate.js`), in the database and file rules (`sessionFresh()`), and in the
+app. Farmhands, supervisors and vets are not affected (only the inactivity
+sign-out the owner sets in Team security), so nobody working on the farm is
+cut off by it. The app checks it only while online.
+
+**Security events** (`accountEvents`, written only by the functions, readable
+only by the owner and co-administrators; Settings → Team security): wrong
+passwords (5, 10, 25, 50 a day per account, as reported by the app), wrong
+sign-in codes, code locks, new devices, authenticator set-up / reset,
+recovery codes used, 2-step setting changes, Payout PIN changes, password
+reset requests, locked accounts. The important ones also email the account
+holder and/or the owner (wrong passwords ×10, code lock, recovery code used,
+authenticator reset, new device for a money account, 2-step setting changed,
+Payout PIN set, account locked).
+
+**Wrong passwords never lock an account.** They are recorded and, at 10 a
+day, emailed. Firebase itself slows down many tries from one device. Sign-in
+messages are the same for "no such account" and "wrong password".
+
+**Lock account** (owner; Settings → Team security → the person's row): for an
+account that may be in someone else's hands. Sign-in switched off, every
+session ended, its authenticator, recovery codes and Finance PINs cleared,
+the person emailed. To give it back: switch the account on (Team page), send a
+reset link, and they set up the authenticator again. The owner's own account
+can't be locked this way; see section 2, step 3, and docs/RECOVERY.md.
+
 ## 2. Recovery (never lose access)
 
 Three ways back in, from easiest to last resort:
@@ -84,11 +141,12 @@ from that set-up counts as their verification.
 
 | Step | What | Who | Check before the next step |
 | --- | --- | --- | --- |
-| 0 | Deploy rules + functions + app (Phase 2B deploy) with the level on *Nobody*. | Owner | App works as before. Team security card shows the 2-step section. |
+| 0 | Deploy rules + functions + app with the level on *Nobody* (done for Phase 2B on 20 Dec; the account security additions still to deploy, **staging first**, docs/drills/AUTH-DRILL.md). | Owner | App works as before. Team security card shows the 2-step section and the security overview. |
 | 1 | Owner sets up the authenticator (Settings → Your account), then makes recovery codes and stores them offline. | Owner | Recovery codes printed. |
 | 2 | Owner chooses **Owner only** (needs the current code). Signs out and back in once to try it, on phone and computer. | Owner | Code screen appears, then the app works normally. Test one recovery code. |
 | 3 | Co-administrators and Financial Staff set up the authenticator. The card lists anyone not set up yet. | Each person | The *Not set up yet* list is empty. |
-| 4 | Owner chooses **Everyone who handles money**. | Owner | Ask each covered person to sign in once. Watch the change log for *locked* entries for a week. |
+| 3b | Owner chooses **Owner and co-administrators** (the agreed target). | Owner | Each co-administrator signs in once with a code. Watch *Account security events* for a week. |
+| 4 | Optional, later: **Everyone who handles money** (adds Financial Staff). | Owner | Ask each covered person to sign in once. Watch the security events for *locked* entries for a week. |
 | Undo | Choose *Nobody* (needs the code), or run the emergency tool. | Owner | — |
 
 Things to tell staff before step 4: "After your password the app will ask for
@@ -113,3 +171,10 @@ owner to reset it; don't create a new account."
 - `tests/e2e/mfa.test.js`: the code screen, set-up, recovery codes, policy
   card, connection check, the owner resetting a lost phone.
 - `tests/rules/resetmfa.test.cjs`: the emergency tool, against the Auth emulator.
+- `tests/unit/accountsec.test.js`: confirming actions, the 12-hour limit,
+  wrong-password reports (no enumeration, no lockout), new devices, Lock
+  account, and that every sensitive function asks for confirmation.
+- `tests/e2e/stepup.test.js`: the "Confirm it's you" box (code and password),
+  cancel, the 12-hour sign-out, sign-in error wording, the security overview.
+- `tests/rules/mfa.test.mjs` also covers the 12-hour limit in the rules and who
+  can read security events; `tests/rules/tools.test.cjs` the drill tool.

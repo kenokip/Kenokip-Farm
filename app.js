@@ -10234,6 +10234,13 @@
   }
   function sessionExpiryCheck(){
     if(!idleTimeoutApplies()) return;
+    // Owner, co-administrators and Financial Staff sign in again after 12
+    // hours (the server refuses older sign-ins too). Only checked online,
+    // so offline work on the farm is never cut off by it.
+    if(maxSessionApplies() && sessionAuthTimeS && !(typeof navigator!=='undefined' && navigator.onLine===false) && Date.now()/1000 - sessionAuthTimeS >= MAX_SESSION_S - 60){
+      endTimedSession('For safety, accounts that handle money and the team sign in again every 12 hours. Please sign in again — your work is saved.');
+      return;
+    }
     var limitMs = sessionLimitMs();
     var actKey = lastActivityKey(sessionKeyId());
     var last = Number(localStorage.getItem(actKey) || 0);
@@ -10373,9 +10380,39 @@
       })
       .catch(function(){ if(timer) clearTimeout(timer); return null; });
   }
+  // Sign-in error text. Never says whether the email has an account
+  // (no "user not found" vs "wrong password"): the same words for both.
+  function signInWrongPassword(code){
+    return code==='auth/invalid-credential' || code==='auth/wrong-password' || code==='auth/user-not-found' || code==='auth/invalid-login-credentials' || code==='auth/invalid-email';
+  }
+  function signInErrorText(code){
+    if(signInWrongPassword(code)) return 'Sign-in failed — the email or password is not right. Check both and try again, or use "Forgot password".';
+    if(code==='auth/user-disabled') return 'Sign-in failed — this account is switched off. Ask the farm owner.';
+    if(code==='auth/too-many-requests') return 'Too many tries from this device. Wait a few minutes and try again, or use "Forgot password".';
+    return 'Sign-in failed — please try again.';
+  }
+  function reportSignInFailure(email){
+    try{
+      if(!(window.firebase && firebase.functions) || !email) return;
+      firebase.functions().httpsCallable('reportSignInFailure')({ email: String(email).slice(0,120) }).catch(function(){});
+    }catch(e){}
+  }
+  function deviceId(){
+    try{
+      var id = localStorage.getItem('kf-device-id');
+      if(!id){
+        id = (window.crypto && crypto.getRandomValues) ? Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)), function(b){ return ('0'+b.toString(16)).slice(-2); }).join('') : String(Math.random()).slice(2)+String(Date.now());
+        localStorage.setItem('kf-device-id', id);
+      }
+      return id;
+    }catch(e){ return null; }
+  }
   function captureAccessLog(){
     if(!(window.firebase && firebase.functions)) return;
-    var send = function(loc){ firebase.functions().httpsCallable('logAccess')(loc).catch(function(){}); };
+    var send = function(loc){
+      loc = loc || {}; loc.deviceId = deviceId();
+      firebase.functions().httpsCallable('logAccess')(loc).catch(function(){});
+    };
     if(navigator.geolocation){
       navigator.geolocation.getCurrentPosition(function(pos){
         var lat = pos.coords.latitude, lng = pos.coords.longitude;
@@ -10421,7 +10458,7 @@
     initDirectorySync();
     initMessagesSync();
     initOwnProfileSync();
-    if(isAdminLevel()){ initAdminLogsSync(); initSecurityEventsSync(); initPendingSignoffsAdminSync(); initC2BLogSync(); }
+    if(isAdminLevel()){ initAdminLogsSync(); initSecurityEventsSync(); initAccountEventsSync(); initPendingSignoffsAdminSync(); initC2BLogSync(); }
     if(isAdminLevel() && mpesaEnabled) initMpesaQueriesSync();
     if(canProposeFinance()) initPaymentsSync();
     initFarmPermsSync();
@@ -10496,6 +10533,16 @@
       securityEvents = [];
       snap.forEach(function(doc){ securityEvents.push(Object.assign({id:doc.id}, doc.data())); });
       if(ui.section==='team') render();
+    }, function(){});
+  }
+  /* ---- Account security events (owner/co-admin only; written by functions/accountsec.js) ---- */
+  function initAccountEventsSync(){
+    if(accountEventsSyncStarted || !db || !isAdminLevel()) return;
+    accountEventsSyncStarted = true;
+    db.collection('accountEvents').orderBy('atMs','desc').limit(200).onSnapshot(function(snap){
+      accountEvents = [];
+      snap.forEach(function(doc){ accountEvents.push(Object.assign({id:doc.id}, doc.data())); });
+      if(ui.section==='settings') render();
     }, function(){});
   }
   /* ---- Account Balance / Transaction Status results (administrator/co-admin only) ---- */
@@ -10576,7 +10623,7 @@
     '<form data-form="add-staff">'+
       '<div class="field-row"><label>Name</label><input class="field" type="text" name="name" maxlength="60" placeholder="e.g. John" required autofocus></div>'+
       '<div class="field-row" style="margin-top:12px"><label>Email</label><input class="field" type="email" name="email" required></div>'+
-      '<div class="field-row" style="margin-top:12px"><label>Temporary password</label><input class="field" type="text" name="password" minlength="6" placeholder="At least 6 characters" required></div>'+
+      '<div class="field-row" style="margin-top:12px"><label>Temporary password</label><input class="field" type="text" name="password" minlength="8" placeholder="At least 8 characters" required></div>'+
       '<div class="field-row" style="margin-top:12px"><label>Role</label><select class="field" name="roleChoice">'+
         '<option value="supervisor">Supervisor</option>'+
         '<option value="vet">Vet / Doctor</option>'+
@@ -10624,8 +10671,8 @@
     return '<div class="modal-head"><h3>Change password</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
     '<form data-form="change-password">'+
       '<div class="field-row"><label>Current password</label><input class="field" type="password" name="current" autocomplete="current-password" required autofocus></div>'+
-      '<div class="field-row" style="margin-top:12px"><label>New password</label><input class="field" type="password" name="new1" minlength="6" placeholder="At least 6 characters" autocomplete="new-password" required></div>'+
-      '<div class="field-row" style="margin-top:12px"><label>Confirm new password</label><input class="field" type="password" name="new2" minlength="6" autocomplete="new-password" required></div>'+
+      '<div class="field-row" style="margin-top:12px"><label>New password</label><input class="field" type="password" name="new1" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required></div>'+
+      '<div class="field-row" style="margin-top:12px"><label>Confirm new password</label><input class="field" type="password" name="new2" minlength="8" autocomplete="new-password" required></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
     '</form>';
   }
@@ -10672,7 +10719,7 @@
     '<p class="hint">There\'s no way to see '+esc(email||'this account')+'\'s existing password — Firebase never stores it in a readable form, not even for the administrator. This sets a new one instead, which you then share with them the same way as before.</p>'+
     '<form data-form="reset-staff-password">'+
       '<input type="hidden" name="uid" value="'+esc(uid)+'">'+
-      '<div class="field-row"><label>New password</label><input class="field" type="text" name="password" minlength="6" placeholder="At least 6 characters" required autofocus></div>'+
+      '<div class="field-row"><label>New password</label><input class="field" type="text" name="password" minlength="8" placeholder="At least 8 characters" required autofocus></div>'+
       '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Set password</button></div>'+
     '</form>';
   }
@@ -12845,15 +12892,66 @@
       (readOnly ? '' : '<div class="modal-foot" style="justify-content:space-between; flex-wrap:wrap"><div class="contact-actions"><button type="button" class="btn sm" data-action="vax-add">'+ICONS.plus+'Add step</button>'+(custom?'<button type="button" class="btn sm ghost" data-action="vax-reset">Use standard schedule</button>':'')+'</div><button class="btn primary" type="submit">Save schedule</button></div>')+
       '</form></div>';
   }
+  // ---- Account security overview (Settings → Team security) ----------------
+  // Built only from records the server writes (users, accessLogs,
+  // accountEvents): no passwords, codes, PINs or IP addresses are shown.
+  var ACCOUNT_EVENT_LABEL = {
+    'signin-failures':'Wrong passwords', 'new-device':'New device', 'mfa-enrolled':'Authenticator set up',
+    'mfa-reset':'Authenticator reset', 'mfa-locked':'Code entry locked', 'recovery-code-used':'Recovery code used',
+    'mfa-policy':'2-step setting changed', 'step-up-failed':'Wrong confirmation code', 'account-locked':'Account locked',
+    'payout-pin-set':'Payout PIN set', 'portal-code-reset':'Finance portal code reset', 'mfa-wrong-code':'Wrong sign-in code', 'password-reset':'Password reset requested'
+  };
+  function mfaStatusPill(ss, u){
+    var lvl = (ss && ss.mfaFor) || 'off', covered = mfaCoveredUser(lvl, u);
+    if(u.totpEnrolled) return cattlePill('green', covered ? 'On' : 'Set up');
+    if(covered) return cattlePill('orange', 'Required — not set up');
+    return '<span class="hint">Not used</span>';
+  }
+  function accountSecurityOverviewHtml(ss){
+    var weekAgo = Date.now() - 7*24*3600*1000;
+    var recent = accountEvents.filter(function(e){ return (e.atMs||0) >= weekAgo; });
+    var count = function(k){ return recent.filter(function(e){ return e.kind===k; }).length; };
+    var warn = recent.filter(function(e){ return e.severity==='warn' || e.severity==='bad'; }).length;
+    var lvl = (ss && ss.mfaFor) || 'off';
+    var active = teamUsers.filter(function(u){ return !u.disabled && u.role; });
+    var needSetup = active.filter(function(u){ return mfaCoveredUser(lvl, u) && !u.totpEnrolled; }).length;
+    var tile = function(n, label, bad){ return '<div class="stat-tile"><div class="stat-num"'+(bad&&n?' style="color:var(--bad)"':'')+'>'+n+'</div><div class="hint">'+label+'</div></div>'; };
+    return '<h4 class="fp-sub">Account security — last 7 days</h4>'+
+      '<div class="acct-sec-tiles">'+
+        tile(active.length, 'active accounts')+
+        tile(active.filter(function(u){ return u.totpEnrolled; }).length, 'with authenticator app')+
+        tile(needSetup, 'required but not set up', true)+
+        tile(count('signin-failures'), 'wrong-password alerts', true)+
+        tile(count('mfa-wrong-code') + count('step-up-failed') + count('mfa-locked'), 'wrong 2-step codes', true)+
+        tile(count('new-device'), 'new devices')+
+        tile(count('recovery-code-used') + count('mfa-reset') + count('account-locked'), 'recovery actions')+
+        tile(warn, 'need a look', true)+
+      '</div>'+
+      '<p class="hint">2-step sign-in is <strong>'+esc(MFA_LEVEL_LABEL[lvl]||lvl)+'</strong>. Wrong passwords are counted as reported by the app; Firebase also slows down repeated tries on its own.</p>';
+  }
+  function accountEventsTableHtml(){
+    var list = accountEventsShowAll ? accountEvents : accountEvents.slice(0, 15);
+    var who = function(e){ var u = teamUsers.find(function(x){ return x.uid===e.uid; }); return (u && (u.name||u.email)) || e.email || '—'; };
+    var tone = function(sev){ return sev==='bad' ? 'red' : (sev==='warn' ? 'orange' : 'blue'); };
+    var rows = list.map(function(e){
+      return '<tr><td>'+(e.atMs ? relTime(e.atMs) : '—')+'</td><td>'+cattlePill(tone(e.severity), ACCOUNT_EVENT_LABEL[e.kind]||e.kind||'')+'</td><td>'+esc(who(e))+'</td><td>'+esc(e.detail||'')+(e.device?'<div class="hint">'+esc(e.device)+'</div>':'')+'</td></tr>';
+    }).join('');
+    return '<h4 class="fp-sub">Account security events</h4>'+
+      (accountEvents.length
+        ? '<div class="table-wrap"><table><thead><tr><th>When</th><th>Event</th><th>Account</th><th>Details</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+          (accountEvents.length>15 ? '<p><button class="btn sm" type="button" data-action="account-events-toggle">'+(accountEventsShowAll?'Show fewer':'Show all '+accountEvents.length)+'</button></p>' : '')
+        : '<p class="hint">No account security events recorded yet. Wrong passwords, new devices, authenticator changes, recovery codes and locked accounts appear here.</p>');
+  }
   function teamSecurityCardHtml(){
     var ss = securitySettings || {}, own = isAdmin() && !readOnly, dis = own ? '' : ' disabled';
     var last = {}; (accessLogs||[]).forEach(function(l){ if(l.uid && !last[l.uid]) last[l.uid] = l; });
     var devRows = teamUsers.slice().sort(function(a,b){ return (a.name||a.email||'').localeCompare(b.name||b.email||''); }).map(function(u){
       var l = last[u.uid], when = l && l.at && l.at.toDate ? l.at.toDate() : null;
       return '<tr><td><strong>'+esc(u.name||u.email||'')+'</strong><div class="hint">'+esc(roleLabel(u))+(u.disabled?' · disabled':'')+'</div></td>'+
+        '<td>'+mfaStatusPill(ss, u)+'</td>'+
         '<td>'+(l ? esc(l.device||'Unknown device')+(l.place?'<div class="hint">📍 '+esc(l.place)+'</div>':'') : '<span class="hint">No sign-ins recorded</span>')+'</td>'+
         '<td>'+(when ? relTime(when.getTime()) : '—')+'</td>'+
-        '<td>'+(own && u.uid!==currentUser.uid ? '<button class="btn sm" data-action="force-signout:'+u.uid+'">Sign out everywhere</button>'+(u.totpEnrolled ? ' <button class="btn sm" data-action="reset-user-totp:'+u.uid+'">Reset authenticator</button>' : '') : (u.uid===currentUser.uid?'<span class="hint">You</span>':''))+'</td></tr>';
+        '<td>'+(own && u.uid!==currentUser.uid ? '<button class="btn sm" data-action="force-signout:'+u.uid+'">Sign out everywhere</button>'+(u.totpEnrolled ? ' <button class="btn sm" data-action="reset-user-totp:'+u.uid+'">Reset authenticator</button>' : '')+(u.role!=='administrator' && !u.disabled ? ' <button class="btn sm danger" data-action="lock-account:'+u.uid+'">Lock account</button>' : '') : (u.uid===currentUser.uid?'<span class="hint">You</span>':''))+'</td></tr>';
     }).join('');
     return '<div class="card"><div class="card-title"><h3>Team security</h3>'+(own?'':'<span class="hint">Only the farm owner can change these</span>')+'</div>'+
       '<form data-form="security-settings"><div class="field-grid">'+
@@ -12863,8 +12961,10 @@
           '<div class="hint">Eggs, feed, flock, health, animals, sales, expenses… Deleted records go to Trash for 30 days either way.</div></div>'+
       '</div>'+(own ? '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save security</button></div>' : '')+'</form>'+
       mfaPolicyHtml(ss)+
+      accountSecurityOverviewHtml(ss)+
       '<h4 class="fp-sub">Devices &amp; sign-ins</h4>'+
-      '<div class="table-wrap"><table><thead><tr><th>Team member</th><th>Last device</th><th>Last sign-in</th><th></th></tr></thead><tbody>'+devRows+'</tbody></table></div>'+
+      '<div class="table-wrap"><table><thead><tr><th>Team member</th><th>2-step</th><th>Last device</th><th>Last sign-in</th><th></th></tr></thead><tbody>'+devRows+'</tbody></table></div>'+
+      accountEventsTableHtml()+
       '<p class="hint" style="margin-top:8px">"Sign out everywhere" signs that person out on every phone and computer straight away — use it for a lost phone or someone who has left. To stop them signing back in, also disable their account on the Team page. The Finance portal keeps its own PIN and lock (Team → Finance security).</p></div>';
   }
   function farmRecordBytes(){ try{ return new Blob([JSON.stringify(state)]).size; }catch(e){ return JSON.stringify(state).length; } }
@@ -16106,6 +16206,7 @@
       db = firebase.firestore();
       storage = firebase.storage ? firebase.storage() : null;
       mpesaEnabled = !!firebase.functions;
+      if(firebase.functions) installStepUpPrompt();
       try{ db.enablePersistence({synchronizeTabs:true}).catch(function(){}); }catch(e){}
       cloudMode = true;
       setSyncStatus('connecting');
@@ -16222,11 +16323,94 @@
   }
   function continueSignIn(user, claims){
     closeMfaGate();
+    sessionAuthTimeS = (claims && typeof claims.auth_time==='number') ? claims.auth_time : null;
     cacheClaimsForOffline(user.uid, claims || {});
     offlineSessionActive = false;
     handleSignedInUser(user, claims || {});
     subscribeFarm((claims||{}).role ? 'private' : 'public');
   }
+  // ---- Confirming sensitive actions ("step-up", functions/accountsec.js) ----
+  // Changing roles, PINs, payroll pay, security, backup or payment settings
+  // needs fresh proof on the server. When a function answers "step-up", ask
+  // for the authenticator code (or the password, for someone without an
+  // app) and send the same request again. Every httpsCallable goes through
+  // here, so no screen has to handle it itself. Cancelling rejects the call
+  // with a clear message; the server is what refuses, not this prompt.
+  var sessionAuthTimeS = null;
+  var MAX_SESSION_S = 12*3600;
+  function patchFunctionsInstance(fns){
+    if(!fns || fns.__kfStepUp || typeof fns.httpsCallable!=='function') return fns;
+    var orig = fns.httpsCallable.bind(fns);
+    fns.httpsCallable = function(name, opts){
+      var call = orig(name, opts);
+      return function(data){ return call(data).catch(function(err){ return afterCallError(err, call, data, 0); }); };
+    };
+    fns.__kfStepUp = true;
+    return fns;
+  }
+  function installStepUpPrompt(){
+    try{
+      var ns = firebase.functions;
+      if(!ns || ns.__kfStepUp) return;
+      var wrapped = function(){ return patchFunctionsInstance(ns.apply(this, arguments)); };
+      Object.keys(ns).forEach(function(k){ wrapped[k] = ns[k]; });
+      wrapped.__kfStepUp = true;
+      firebase.functions = wrapped;
+    }catch(e){ console.warn('step-up prompt not installed', e); }
+  }
+  function callErrorDetails(err){ return (err && err.details && typeof err.details==='object') ? err.details : {}; }
+  function afterCallError(err, call, data, tries){
+    var d = callErrorDetails(err);
+    if(d.reason==='session-expired'){ endTimedSession('For safety, accounts that handle money and the team sign in again every 12 hours. Please sign in again.'); throw err; }
+    if(d.reason!=='step-up' || tries>=5) throw err;
+    return askStepUp(d, err.message).then(function(given){
+      if(given.kind==='code') return call(Object.assign({}, data||{}, {stepUp: given.value}));
+      return call(data);
+    }).catch(function(e2){ return afterCallError(e2, call, data, tries+1); });
+  }
+  function closeStepUp(){ var el = document.getElementById('stepup-gate'); if(el) el.parentNode.removeChild(el); }
+  function askStepUp(d, message){
+    return new Promise(function(resolve, reject){
+      closeStepUp();
+      var isCode = d.kind==='code';
+      var el = document.createElement('div'); el.id = 'stepup-gate'; el.className = 'stepup-gate';
+      el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-labelledby','stepup-title');
+      el.innerHTML = '<form class="mfa-box" id="stepup-form"><h3 id="stepup-title">Confirm it\'s you</h3>'+
+        '<p>'+esc(d.wrong ? message : ('To '+(d.what||'do this')+', '+(isCode ? 'enter the 6-digit code from your authenticator app.' : 'enter your password again.')))+'</p>'+
+        (isCode
+          ? '<input class="field" name="v" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required style="font-size:22px;letter-spacing:4px;max-width:200px">'
+          : '<input class="field" name="v" type="password" autocomplete="current-password" required>')+
+        '<p class="stepup-error" style="color:var(--bad)"></p>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">Confirm</button><button class="btn" type="button" id="stepup-cancel">Cancel</button></div>'+
+        (isCode ? '<p class="hint">Recovery codes are only for signing in. Lost your phone? Ask the farm owner to reset your authenticator.</p>' : '')+
+        '</form>';
+      document.body.appendChild(el);
+      var input = el.querySelector('input'), errEl = el.querySelector('.stepup-error'), btn = el.querySelector('button[type="submit"]');
+      try{ input.focus(); }catch(e){}
+      function cancel(){ closeStepUp(); var e = new Error('Not confirmed — nothing was changed.'); e.code = 'client/step-up-cancelled'; reject(e); }
+      el.querySelector('#stepup-cancel').onclick = cancel;
+      el.addEventListener('keydown', function(ev){ if(ev.key==='Escape') cancel(); });
+      el.querySelector('#stepup-form').onsubmit = function(ev){
+        ev.preventDefault();
+        var v = input.value.trim(); if(!v) return;
+        if(isCode){ closeStepUp(); resolve({kind:'code', value:v}); return; }
+        var u = firebase.auth().currentUser;
+        if(!u || !u.email){ cancel(); return; }
+        btn.disabled = true; errEl.textContent = '';
+        u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, input.value)).then(function(){
+          return u.getIdToken(true);
+        }).then(function(){
+          return u.getIdTokenResult().then(function(r){ if(r && r.claims && typeof r.claims.auth_time==='number') sessionAuthTimeS = r.claims.auth_time; });
+        }).then(function(){ closeStepUp(); resolve({kind:'password'}); }).catch(function(e){
+          btn.disabled = false;
+          var c = e && e.code;
+          errEl.textContent = signInWrongPassword(c) ? 'That password is not right.' : (c==='auth/too-many-requests' ? 'Too many tries. Wait a few minutes.' : 'Could not check — try again.');
+          if(signInWrongPassword(c)) reportSignInFailure(u.email);
+        });
+      };
+    });
+  }
+  function maxSessionApplies(){ return !!currentUser && (isAdminLevel() || isFinancialStaffUser()); }
   // ---- 2-step sign-in (functions/mfa.js, mfaGate.js) -------------------------
   // When the owner has turned it on for someone, their sign-in token says
   // so (mfaReq). Their powers only work in a sign-in where they also typed
@@ -16414,6 +16598,8 @@
         if(verb==='vax-reset') toast('Standard schedule restored.');
       })(); break;
       case 'reset-user-totp': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Reset the authenticator app for '+((fu&&(fu.name||fu.email))||'this person')+'? Their old app codes and recovery codes stop working. They set up the app again at their next sign-in. Use this when they lost their phone.', function(){ fsCall('resetTotp', {uid:a1}, 'Authenticator reset. They will set it up again at their next sign-in.'); }, {danger:true, confirmLabel:'Reset authenticator', title:'Reset authenticator'}); })(); break;
+      case 'account-events-toggle': accountEventsShowAll = !accountEventsShowAll; render(); break;
+      case 'lock-account': (function(){ var lu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Lock '+((lu&&(lu.name||lu.email))||'this account')+'? Use this if the account may be in someone else\'s hands. Sign-in is switched off, every session ends, and its authenticator app, recovery codes and Finance PINs are cleared. To give it back: switch the account on again on the Team page, send a reset link, and they set up the authenticator again.', function(){ fsCall('lockAccount', {uid:a1}, 'Account locked.'); }, {danger:true, confirmLabel:'Lock account', title:'Lock account'}); })(); break;
       case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
       case 'backup-now': fsCall('backupNow', {}, function(d){ return (d.errors && d.errors.length) ? '⚠️ Backup saved ('+d.kb+' KB) but incomplete — could not copy: '+d.errors.join(', ')+'. Try again in a few minutes.' : '💾 Backup saved ('+(d.docs!=null ? d.docs.toLocaleString()+' records, ' : '')+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
       case 'money-move':
@@ -19365,7 +19551,10 @@
         var isNetworkErr = !navigator.onLine || (err && err.code==='auth/network-request-failed');
         authGateError = isNetworkErr
           ? 'Couldn\'t sign in — no internet connection. Signing in for the first time on this device needs one; after that, this device can stay signed in offline.'
-          : 'Sign-in failed — ' + (err && err.code==='auth/invalid-credential' ? 'check your email and password.' : (err && err.code==='auth/user-disabled' ? 'this account has been disabled.' : (err && err.message) || 'please try again.'));
+          : signInErrorText(err && err.code);
+        // A wrong email/password is reported (never which of the two) so the
+        // owner sees repeated failures on a team account. Fire-and-forget.
+        if(!isNetworkErr && signInWrongPassword(err && err.code)) reportSignInFailure(sgEmail);
         authGateMode = 'signin';
         updateAuthGate();
       });
@@ -19550,7 +19739,7 @@
     if(name==='change-password'){
       if(!currentUser || !(window.firebase && firebase.auth && firebase.auth().currentUser)){ toast('Sign in first.'); return; }
       var curPass = val('current')||'', newPass1 = val('new1')||'', newPass2 = val('new2')||'';
-      if(newPass1.length<6){ toast('New password needs at least 6 characters.'); return; }
+      if(newPass1.length<8){ toast('New password needs at least 8 characters.'); return; }
       if(newPass1!==newPass2){ toast('New passwords don\'t match.'); return; }
       var pwUser = firebase.auth().currentUser;
       var pwCred = firebase.auth.EmailAuthProvider.credential(pwUser.email, curPass);
@@ -19571,7 +19760,7 @@
     if(name==='reset-staff-password'){
       if(!isAdminLevel()){ toast('Only the administrator can do this.'); return; }
       var rUid = val('uid'), rPassword = val('password')||'';
-      if(rPassword.length<6){ toast('Password needs at least 6 characters.'); return; }
+      if(rPassword.length<8){ toast('Password needs at least 8 characters.'); return; }
       firebase.functions().httpsCallable('updateStaffAccount')({uid:rUid, password:rPassword}).then(function(){
         closeModal(); toast('Password reset — share the new one with them.');
       }).catch(function(err){ toast((err&&err.message)||'Could not reset that password.'); });
@@ -19895,6 +20084,9 @@
   var c2bLog = []; // Till (C2B) webhook calls, newest first — see initC2BLogSync
   var securityEvents = [];
   var securityEventPage = 0;
+  var accountEventsSyncStarted = false;
+  var accountEvents = [];
+  var accountEventsShowAll = false;
   var messages = [];
   var messagesViewAll = false;
   var idleTimer = null;

@@ -47,6 +47,26 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   ok((await db.collection('auditLog').where('action', '==', 'account-locked').get()).size === 1, 'lock: logged');
   await run({ project: 'demo-kenokip', email: 'stolen@test.local', unlock: true });
   ok(!(await auth.getUser(u.uid)).disabled, 'unlock: account enabled again');
+  // Sign-in security drill helper (tools/auth-drill.js)
+  const ad = require(path.join(root, 'tools', 'auth-drill.js'));
+  let adRefused = false; try { await ad.setup({ project: 'kenokip-farm' }); } catch (e) { adRefused = /Refusing/.test(e.message); }
+  ok(adRefused, 'auth drill refuses the real project');
+  const t0 = Date.now() - 1000;
+  const made = await ad.setup({ project: 'demo-kenokip' });
+  ok(made.length === 3 && made.every(m => m.password.length >= 12), 'auth drill: three test accounts with one-time passwords');
+  const fin = await auth.getUserByEmail('kf-drill-fin@example.test');
+  ok(fin.customClaims.role === 'employee' && fin.customClaims.jobTitle === 'financial', 'auth drill: roles set on the sign-in token');
+  await db.collection('accountEvents').add({ atMs: Date.now(), kind: 'mfa-enrolled', uid: fin.uid, email: fin.email, detail: 'Authenticator app set up.', severity: 'info' });
+  const out = path.join(tmp, 'auth.md');
+  const rep = await ad.report({ project: 'demo-kenokip', since: new Date(t0).toISOString(), out });
+  const amd = fs.readFileSync(out, 'utf8');
+  ok(/## 1\. Owner sets up/.test(amd) && /## 10\. Roles are enforced/.test(amd) && /- \[ \] Result as expected/.test(amd), 'auth drill report lists the 10 checks for the tester to tick');
+  ok(!/PASSED/.test(amd) && /does not decide pass or fail/.test(amd), 'auth drill report never claims a pass on its own');
+  ok(rep.unexpected === 0 && /None: no account was switched off/.test(amd), 'auth drill report: no unexpected lockouts');
+  ok(!made.some(m => amd.indexOf(m.password) >= 0), 'auth drill report contains no passwords');
+  const gone = await ad.cleanup({ project: 'demo-kenokip' });
+  let still = true; try { await auth.getUserByEmail('kf-drill-fin@example.test'); } catch (e) { still = false; }
+  ok(gone.length === 3 && !still, 'auth drill cleanup deletes the test accounts');
   console.log(fails ? fails + ' failed' : 'All tool checks passed.');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

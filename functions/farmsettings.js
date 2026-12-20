@@ -14,6 +14,7 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const logger = require('firebase-functions/logger');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const accountsec = require('./accountsec');
 
 const DELETE_WHO = ['owner', 'admins', 'supervisors', 'everyone'];
 function str(v, max) { return String(v == null ? '' : v).replace(/\u0000/g, '').trim().slice(0, max || 120); }
@@ -52,6 +53,7 @@ module.exports = function (admin, db, platform) {
   // ---- Team security ---------------------------------------------------------------
   const saveSecuritySettings = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
+    await accountsec.requireStepUp(request, 'change the team security settings');
     const d = request.data || {};
     const rec = {
       sessionMinutesAdmin: clampInt(d.sessionMinutesAdmin, 5, 120, 10),
@@ -68,6 +70,7 @@ module.exports = function (admin, db, platform) {
   // sign out straight away.
   const forceSignOut = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
+    await accountsec.requireStepUp(request, 'sign a team member out everywhere');
     const uid = str(request.data && request.data.uid, 128);
     if (!uid || uid === auth.uid) throw new HttpsError('invalid-argument', 'Choose another team member.');
     const u = await db.collection('users').doc(uid).get();
@@ -95,6 +98,7 @@ module.exports = function (admin, db, platform) {
     farmsPublic: 'rebuilt automatically from the farm record',
     appUpdateFor: 'temporary "please refresh" signals',
     backupIndex: 'the list of backup files and their fingerprints — it describes the backups, so it is kept beside them, not inside them',
+    signInFailures: 'temporary counters of wrong passwords reported by the app',
   };
   // Server-only record per backup file: its SHA-256 fingerprint and counts.
   // Restore compares the file against this before using it, so a file that
@@ -245,6 +249,7 @@ module.exports = function (admin, db, platform) {
   }
   const saveBackupSettings = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
+    await accountsec.requireStepUp(request, 'change the backup settings');
     const d = request.data || {};
     const exportBucket = d.exportBucket ? str(d.exportBucket, 100).replace(/^gs:\/\//, '') : null;
     if (exportBucket && !/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/.test(exportBucket)) throw new HttpsError('invalid-argument', 'That is not a valid bucket name.');

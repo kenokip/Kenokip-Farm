@@ -22,6 +22,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
 const { hashPassword, verifyPassword } = require('./cryptoHelpers');
 const { describeDevice } = require('./deviceInfo');
+const accountsec = require('./accountsec');
 const { sendUrgentPush } = require('./push');
 const { clientIp, lookupIpGeo } = require('./geo');
 const {
@@ -246,6 +247,8 @@ module.exports = function (admin, db, opts) {
     if (!canUseAuthApp(auth)) throw new HttpsError('permission-denied', 'Not available for your account.');
     const pin = String((request.data && request.data.pin) || '');
     if (!/^\d{4,8}$/.test(pin)) throw new HttpsError('invalid-argument', 'Use a 4 to 8 digit PIN.');
+    // An open session alone must not be enough to choose a new PIN.
+    await accountsec.requireStepUp(request, 'set your Finance PIN');
     // financePinLength is stored alongside the hash (never the PIN itself) so
     // the client can know how many digits to collect before auto-submitting
     // the quick-unlock/payout PIN pad, without ever seeing the real PIN.
@@ -269,7 +272,15 @@ module.exports = function (admin, db, opts) {
     }
     const pin = String((request.data && request.data.pin) || '');
     if (!/^\d{4,8}$/.test(pin)) throw new HttpsError('invalid-argument', 'Use a 4 to 8 digit PIN.');
+    // The Payout PIN confirms money leaving the farm: choosing a new one
+    // needs fresh proof, and the owner is told.
+    await accountsec.requireStepUp(request, 'set your Payout PIN');
     await SECURITY_REF(auth.uid).set({ payoutPinHash: hashPassword(pin), payoutPinLength: pin.length }, { merge: true });
+    await accountsec.accountEvent('payout-pin-set', { uid: auth.uid, email: auth.token.email || null }, 'Payout PIN set or changed.', {
+      severity: 'warn', request, notify: auth.token.email ? [auth.token.email] : null,
+      subject: 'Payout PIN changed – Kenokip Farm',
+      body: 'The Payout PIN (used to send money from the farm by M-Pesa) was just set or changed on the Kenokip Farm account ' + auth.token.email + '. If this was not you, lock the account and change your password now.',
+    });
     return { ok: true };
   });
 

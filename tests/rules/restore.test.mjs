@@ -64,7 +64,7 @@ ok(!(await db.collection('incomes').doc('drill_in0').get()).exists, 'preview cha
 
 // ---- 4. Confirmation is required ------------------------------------------
 let refused = false;
-try { await restore.triggers.restoreBackup.run({ auth: { uid: 'owner', token: { role: 'administrator' } }, data: { name: B.name, mode: 'restore' } }); } catch (e) { refused = /RESTORE/.test(e.message); }
+try { await restore.triggers.restoreBackup.run({ auth: { uid: 'owner', token: { role: 'administrator', auth_time: Math.floor(Date.now() / 1000) - 60 } }, data: { name: B.name, mode: 'restore' } }); } catch (e) { refused = /RESTORE/.test(e.message); }
 ok(refused, 'restore refused without typing RESTORE');
 
 // ---- 5. Top-up restore: only missing records come back ---------------------

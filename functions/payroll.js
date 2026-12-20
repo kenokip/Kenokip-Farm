@@ -23,6 +23,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
 const { sendUrgentPush } = require('./push');
+const accountsec = require('./accountsec');
 
 const FREQS = ['monthly', 'weekly', 'daily', 'hourly', 'contract'];
 const METHODS = ['mpesa', 'bank', 'cash', 'other'];
@@ -205,9 +206,14 @@ module.exports = function (admin, db, platform) {
       const ex = await empCol.doc(id).get();
       if (!ex.exists) throw new HttpsError('not-found', 'That employee no longer exists.');
       prev = ex.data();
+      // Pay or payout details changing need fresh proof (step-up).
+      const payNow = JSON.stringify([rec.payFrequency, rec.rate, pick(rec.allowances, ALLOW_KEYS), pick(rec.deductions, DEDUCT_KEYS), !!rec.statutory, rec.overtimeRate || 0, rec.method, rec.payTo]);
+      const payBefore = JSON.stringify([prev.payFrequency, prev.rate, pick(prev.allowances, ALLOW_KEYS), pick(prev.deductions, DEDUCT_KEYS), !!prev.statutory, prev.overtimeRate || 0, prev.method, prev.payTo]);
+      if (payNow !== payBefore) await accountsec.requireStepUp(request, 'change the pay or payout details of ' + name);
       if (!prev.employeeNo) rec.employeeNo = await nextEmployeeNo();
       await empCol.doc(id).set(rec, { merge: true });
     } else {
+      await accountsec.requireStepUp(request, 'add ' + name + ' to payroll');
       rec.createdAtMs = Date.now();
       rec.employeeNo = await nextEmployeeNo();
       const ref = await empCol.add(rec);
@@ -452,6 +458,7 @@ module.exports = function (admin, db, platform) {
   const savePayrollSettings = onCall({ region: 'us-central1' }, async (request) => {
     const r = await roleOf(request);
     if (!r.owner) throw new HttpsError('permission-denied', 'Only the farm owner can change payroll settings.');
+    await accountsec.requireStepUp(request, 'change the payroll settings');
     const d = request.data || {};
     const s = d.statutory || {};
     const pct = function (v, def) { const n = Number(v); return isFinite(n) && n >= 0 && n <= 1 ? n : def; };

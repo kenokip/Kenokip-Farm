@@ -55,8 +55,18 @@ service cloud.firestore {
     // (`auth_time`) is then on the token's `mfa` list. Until then they are
     // treated like a visitor. Everyone else is unaffected.
     function mfaOk() {
-      return request.auth.token.get('mfaReq', false) != true ||
-        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]);
+      return sessionFresh() && (request.auth.token.get('mfaReq', false) != true ||
+        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]));
+    }
+    // Owner, co-administrators and Financial Staff sign in again after 12
+    // hours, however active (functions/mfaGate.js has the same limit). A
+    // stolen or forgotten-open session then stops working by itself.
+    function sessionFresh() {
+      // A sign-in less than 12 hours old passes on the first comparison,
+      // keeping the rules cheap; only an older one checks the role.
+      return request.time < timestamp.value(request.auth.token.get('auth_time', 0) * 1000) + duration.value(12, 'h') ||
+        !(request.auth.token.get('role', '') in ['administrator', 'coadmin'] ||
+          (request.auth.token.get('role', '') == 'employee' && request.auth.token.get('jobTitle', '') == 'financial'));
     }
     // A real team account (created by the administrator) — not just anyone
     // who manages to make a Firebase login.
@@ -98,7 +108,9 @@ service cloud.firestore {
         ? get(/databases/$(database)/documents/meta/securitySettings).data.get('deleteWho', 'everyone') : 'everyone';
     }
     function staffMayDelete() {
-      return deleteWho() == 'everyone' || (deleteWho() == 'supervisors' && request.auth.token.get('jobTitle', '') == 'supervisor');
+      // Read the setting once (Firestore stops a rule after 1000 expressions).
+      let who = deleteWho();
+      return who == 'everyone' || (who == 'supervisors' && request.auth.token.get('jobTitle', '') == 'supervisor');
     }
     // A list may shrink only if this person may delete, and by at most 5
     // records in one save — so one account (a lost phone, a former
@@ -360,6 +372,18 @@ service cloud.firestore {
     // and the administrator clearing a lock). Same shape as accessLogs —
     // administrator-only, and only financeGuard.js's Cloud Functions may
     // write here.
+    // Account security events (sign-in failures reported by the app, new
+    // devices, authenticator resets, recovery codes used, locked accounts,
+    // confirmations that failed). Owner and co-administrators read them in
+    // Settings → Team security; only functions/accountsec.js writes them.
+    match /accountEvents/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    // Wrong-password counters (server only).
+    match /signInFailures/{id} {
+      allow read, write: if false;
+    }
     match /securityEvents/{id} {
       allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');

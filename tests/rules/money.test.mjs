@@ -6,6 +6,9 @@ import { createRequire } from 'module';
 const require = createRequire(new URL('../../functions/package.json', import.meta.url)); // firebase-admin from functions/, the version the backend uses
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip',
   firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 } });
+// Test tokens are signed in "now" (the library's default sign-in time is
+// 1970, which the 12-hour session limit in the rules treats as expired).
+{ const _ac = env.authenticatedContext.bind(env); env.authenticatedContext = (uid, t) => _ac(uid, Object.assign({ iat: Math.floor(Date.now() / 1000) }, t || {})); }
 let fails = 0;
 async function t(name, p){ try{ await p; console.log('PASS '+name); }catch(e){ fails++; console.log('FAIL '+name+' — '+String(e.message).slice(0,160)); } }
 const ok = (c, name) => { if(c) console.log('PASS '+name); else { fails++; console.log('FAIL '+name); } };
@@ -22,7 +25,8 @@ await adb.collection('farms').doc('kenokip').set({ version:1, settings:{}, eggs:
 const money = require('./money.js')(admin, adb);
 let backups = 0;
 const trigger = money.migrateTrigger({ audit: async ()=>{} }, async ()=>{ backups++; return { name:'backups/test.json.gz' }; });
-const call = (auth) => trigger.run({ auth, data:{} });
+// Real sign-in tokens always carry auth_time; owner sign-ins over 12 hours old are refused.
+const call = (auth) => trigger.run({ auth: Object.assign({}, auth, { token: Object.assign({ auth_time: Math.floor(Date.now() / 1000) - 60 }, auth.token) }), data:{} });
 await t('farmhand cannot run the move', assertFails(call({ uid:'fh1', token:{ role:'employee', jobTitle:'farmhand' } })));
 const res = await call({ uid:'owner', token:{ role:'administrator' } });
 const farm = (await adb.collection('farms').doc('kenokip').get()).data();

@@ -2002,3 +2002,10 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .mfa-box{width:100%;max-width:440px;background:var(--surface, #fff);border-radius:16px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.12)}
 .mfa-codes{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0;list-style:none;font-size:16px}
 .conn-list{list-style:none;padding:0;margin:0 0 12px;line-height:2}
+
+/* Confirm-it's-you prompt for sensitive actions (app.js askStepUp) */
+.stepup-gate{position:fixed;inset:0;z-index:2100;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:60px 16px}
+.stepup-gate .mfa-box{box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:420px;width:100%}
+.acct-sec-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:6px 0 8px}
+.acct-sec-tiles .stat-tile{border:1px solid var(--border-soft);border-radius:10px;padding:10px}
+.acct-sec-tiles .stat-num{font-size:22px;font-weight:700}
