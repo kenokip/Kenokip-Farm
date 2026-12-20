@@ -98,7 +98,7 @@ the project folder:
 ```bash
 cd functions && npm ci && cd ..
 gcloud auth application-default login
-node tools/seed-staging.js --project kenokip-farm-staging
+node tools/seed-staging.js --project kenokip-farm-staging-5c97d
 ```
 
 The tool **refuses** to run against `kenokip-farm` or any project whose name
