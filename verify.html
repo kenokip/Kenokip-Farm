@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Verify a Kenokip Farm staff badge</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0B3D2E">
+<link rel="icon" href="brand/favicon.ico" sizes="any">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@900&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --deep:#0B3D2E; --fresh:#2D6A4F; --gold:#E9B949; --bg:#F6F4EE; --ink:#1d2a24; --muted:#4a5a52; --bad:#A63A2E; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; min-height:100vh; background:var(--bg); color:var(--ink); font-family:Inter, system-ui, sans-serif; display:flex; flex-direction:column; }
+  header{ background:var(--deep) url(brand/kenokip-pattern-tile.svg) 0 0/120px 120px; padding:28px 16px; display:flex; justify-content:center; }
+  header img{ width:min(280px, 70vw); height:auto; }
+  main{ flex:1; display:flex; justify-content:center; align-items:flex-start; padding:24px 16px 40px; }
+  .card{ width:100%; max-width:440px; background:#fff; border:1px solid #e3dfd3; border-radius:18px; padding:24px; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; box-shadow:0 10px 30px -18px rgba(11,61,46,.35); }
+  .status{ display:inline-flex; align-items:center; gap:8px; padding:8px 14px; border-radius:999px; font-weight:700; font-size:15px; }
+  .ok{ background:#DCEEDF; color:#1f6b3a; } .no{ background:#F5DEDA; color:var(--bad); } .wait{ background:#ECE9DF; color:var(--muted); }
+  .photo{ width:120px; height:120px; border-radius:50%; border:4px solid var(--gold); object-fit:cover; background:var(--fresh); display:flex; align-items:center; justify-content:center; color:#fff; font:900 40px/1 Merriweather, Georgia, serif; }
+  h1{ margin:4px 0 0; font:900 26px/1.2 Merriweather, Georgia, serif; color:var(--deep); }
+  .role{ font-size:13px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:var(--fresh); }
+  .no-chip{ background:var(--gold); color:var(--deep); font-weight:800; letter-spacing:.08em; padding:6px 12px; border-radius:8px; }
+  p{ margin:0; color:var(--muted); line-height:1.55; font-size:15px; }
+  a{ color:var(--fresh); }
+  footer{ text-align:center; padding:0 16px 28px; font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header><img src="brand/kenokip-mark-compact-dark.svg" alt="Kenokip Farm"></header>
+<main>
+  <div class="card" id="card" aria-live="polite">
+    <span class="status wait">Checking badge…</span>
+  </div>
+</main>
+<footer>Kenokip Farm · Marumbasi, Kericho County · <a href="about.html">About the farm</a> · Call 0706 801820</footer>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="farm.config.js"></script>
+<script>
+(function(){
+  // Which project: the real farm, or the test project on a staging address
+  // (same rule as the app). A badge printed on the test copy points here
+  // on the staging address, so it is checked against the test project.
+  var REAL = { apiKey: "AIzaSyAEsReYhd4No6-_-TxmzLaTZef9J8cTFe4", authDomain: "kenokip-farm.firebaseapp.com", projectId: "kenokip-farm",
+    storageBucket: "kenokip-farm.firebasestorage.app", messagingSenderId: "386891888391", appId: "1:386891888391:web:d038b1fde6e4f223ff37a2" };
+  var fc = window.FARM_CONFIG || {}, st = fc.staging || {};
+  var host = location.hostname || '';
+  var stagingHost = (st.hosts || []).indexOf(host) >= 0 || /--[a-z0-9-]+\.netlify\.app$/.test(host);
+  var useStaging = stagingHost && st.firebase && st.firebase.projectId && st.firebase.projectId !== REAL.projectId;
+  var CFG = useStaging ? st.firebase : REAL;
+  var SITE_KEY = useStaging ? (st.appCheckSiteKey || null) : (fc.appCheckSiteKey || null);
+  var FN = 'https://us-central1-' + CFG.projectId + '.cloudfunctions.net/verifyStaffBadge';
+  // App Check: proves the check comes from this page, not a script. Off
+  // while no site key is set; never a debug token here.
+  var appCheckToken = function(){ return Promise.resolve(null); };
+  try{ delete self.FIREBASE_APPCHECK_DEBUG_TOKEN; }catch(e){}
+  if(SITE_KEY && window.firebase && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider){
+    try{
+      var app = firebase.initializeApp(CFG);
+      app.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(SITE_KEY), true);
+      appCheckToken = function(){
+        var t = app.appCheck().getToken(false).then(function(r){ return r && r.token; }, function(){ return null; });
+        var wait = new Promise(function(r){ setTimeout(function(){ r(null); }, 5000); });
+        return Promise.race([t, wait]);
+      };
+    }catch(e){ console.warn('App Check could not start', e); }
+  }
+  var card = document.getElementById('card');
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function show(html){ card.innerHTML = html; }
+  var t = new URLSearchParams(location.search).get('t') || '';
+  if(!/^[A-Za-z0-9_-]{20,40}$/.test(t)){
+    show('<span class="status no">Not a valid badge code</span><p>This link is incomplete. Scan the QR code on the badge again.</p>');
+    return;
+  }
+  appCheckToken().then(function(ac){
+    return fetch(FN + '?t=' + encodeURIComponent(t), { cache:'no-store', headers: ac ? { 'X-Firebase-AppCheck': ac } : {} });
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if(d.valid){
+      var initials = String(d.name||'').split(/\s+/).map(function(w){ return w[0]||''; }).slice(0,2).join('').toUpperCase();
+      var photo = d.photoURL ? '<img class="photo" src="'+esc(d.photoURL)+'" alt="Photo of '+esc(d.name)+'">' : '<div class="photo" aria-hidden="true">'+esc(initials)+'</div>';
+      show('<span class="status ok">✓ Current Kenokip Farm staff</span>'+photo+'<h1>'+esc(d.name)+'</h1><div class="role">'+esc(d.role)+'</div><div class="no-chip">'+esc(d.staffNo)+'</div>'+
+        '<p>Check that the face matches the person in front of you. This badge stops working the moment they leave the farm.</p>');
+    } else if(d.reason === 'inactive' || d.reason === 'left'){
+      show('<span class="status no">✕ Badge no longer valid</span>'+(d.name ? '<h1>'+esc(d.name)+'</h1>' : '')+(d.staffNo ? '<div class="no-chip">'+esc(d.staffNo)+'</div>' : '')+
+        '<p>This person is not currently working at Kenokip Farm, or this badge was replaced. Please call the farm on 0706 801820.</p>');
+    } else if(d.reason === 'app-check'){
+      show('<span class="status wait">Could not check right now</span><p>This page could not confirm it is the real Kenokip Farm checker. Reload the page, or call the farm on 0706 801820.</p>');
+    } else {
+      show('<span class="status no">✕ Badge not recognised</span><p>This QR code is not a Kenokip Farm staff badge. Please call the farm on 0706 801820.</p>');
+    }
+  }).catch(function(){
+    show('<span class="status wait">Could not check right now</span><p>Check your internet connection and try again, or call the farm on 0706 801820.</p>');
+  });
+})();
+</script>
+</body>
+</html>

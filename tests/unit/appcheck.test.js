@@ -56,6 +56,9 @@ const quiet = console.info; // the SDK logs each verification; keep test output 
   const allSrc = fs.readdirSync(F('.')).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(F(f), 'utf8')).join('\n');
   check('no HTTP endpoint (webhooks, sensors) is put behind App Check', !/onRequest\(\{[^}]*enforceAppCheck/.test(allSrc));
   check('no function turns enforcement on by itself', !/enforceAppCheck:\s*true/.test(allSrc));
+  const usesHttpCheck = fs.readdirSync(F('.')).filter(f => f.endsWith('.js') && f !== 'appcheckHttp.js' && /checkAppCheck\(/.test(fs.readFileSync(F(f), 'utf8')));
+  check('only the badge check (a page) checks App Check among HTTP functions, never webhooks or sensors', usesHttpCheck.join() === 'badges.js');
+  check('the badge check follows the pages switch', /ac !== 'VALID' && enforcePages\(\)/.test(fs.readFileSync(F('badges.js'), 'utf8')));
 
   // Browser side.
   const ROOT = p => path.join(__dirname, '..', '..', p);

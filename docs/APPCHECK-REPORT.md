@@ -17,7 +17,7 @@ actions in the Google consoles (section 9). Setup and procedures:
 | Netlify | Static site, no build step, so no environment variables are involved. The Content-Security-Policy (report-only) already allows reCAPTCHA and the App Check token service. |
 | Firebase app registration | Not visible from the code: whether the web apps are registered under App Check → Apps can only be checked in the console (section 9). |
 | Callable functions | `ENFORCE_APP_CHECK` switch in `functions/mfaGate.js`, off. 11 functions were permanently exempt. |
-| HTTP functions | 15 webhooks (M-Pesa, IntaSend, Africa's Talking) and `sensorIngest`. All called by outside servers or devices, each with its own secret. No browser page calls an HTTP function. |
+| HTTP functions | 15 webhooks (M-Pesa, IntaSend, Africa's Talking) and `sensorIngest`, all called by outside servers or devices, each with its own secret. Since the staff badges: `verifyStaffBadge`, called by the public page `verify.html`; it now verifies App Check itself (section 4). |
 | Debug provider | **None.** Automated or headless testing against an enforced test project was impossible. |
 | Order pages | **Gap:** `order.html` and `order-admin.html` didn't load App Check, so their 9 functions, including `payOrderFee`, which starts an M-Pesa payment prompt, could never be protected. |
 | Metrics and enforcement | Not visible from here. With no key deployed there can be no App Check traffic yet. Enforcement: off in code; console state to be confirmed by the owner. |
@@ -61,6 +61,7 @@ month) covers a farm team with 1-hour tokens.
 | Order pages' callables (9) and `verifyReceipt` | Yes, since this change | Yes, as a separate step | `ENFORCE_APP_CHECK_PAGES` |
 | `checkLicense` | No: called from other farms' sites | **Never** (by design) | — |
 | Authentication | Depends on SDK support | Not planned | see Part 2.5 |
+| `verifyStaffBadge` (badge QR check, HTTP) | Yes (`verify.html`), once a key is set | Yes, with the pages switch | explicit check in `functions/appcheckHttp.js` |
 | HTTP webhooks, `sensorIngest` | No: not browsers | **No.** They keep their own secrets | — |
 | Scheduled jobs, Firestore triggers | Not client requests | Not applicable | — |
 
@@ -92,7 +93,8 @@ verify. No production result is claimed.
 | App callables | Off (`ENFORCE_APP_CHECK` unset) | Off |
 | Order pages' callables | Off (`ENFORCE_APP_CHECK_PAGES` unset) | Off |
 | Authentication | Not enforced | Not enforced |
-| HTTP endpoints | Not applicable | Not applicable |
+| `verifyStaffBadge` | Off (logged only) | Off (logged only) |
+| Webhooks, sensors | Not applicable | Not applicable |
 
 ## 8. Rejected requests and error metrics
 

@@ -27,6 +27,7 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | [drills/AUTH-DRILL.md](drills/AUTH-DRILL.md) | Sign-in security drill on the test copy (the 10 checks) |
 | [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md) | Restricting the web API key; App Check monitoring and enforcement plan |
 | [APPCHECK-REPORT.md](APPCHECK-REPORT.md) | App Check (H5): assessment, services covered, status per service, owner actions |
+| [STAFF-BADGES.md](STAFF-BADGES.md) | Staff ID badges: printing, QR verification, security, staging check |
 | [PLAN-NEXT.md](PLAN-NEXT.md) | Plan for the remaining findings: dependencies, contact privacy, CSP, per-record collections, functions region |
 
 ## Getting set up

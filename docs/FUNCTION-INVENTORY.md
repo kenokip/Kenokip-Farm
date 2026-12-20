@@ -1,6 +1,6 @@
 # Cloud Functions inventory (from the code)
 
-Generated with `node tools/region-audit.js --md` on 2026-12-20 from main (9f54161). It shows what the code declares. What is actually deployed comes from `node tools/region-audit.js --project <id>`; see [REGION-REPORT.md](REGION-REPORT.md).
+Generated with `node tools/region-audit.js --md` on 2026-12-20 on the development branch, including staff ID badges (161 functions). It shows what the code declares. What is actually deployed comes from `node tools/region-audit.js --project <id>`; see [REGION-REPORT.md](REGION-REPORT.md).
 
 "default" means the code leaves the setting to the platform: 256 MB memory, 60 s timeout. Secrets is the number of Secret Manager secrets the function can read (names are in the code, never values).
 
@@ -66,6 +66,7 @@ Generated with `node tools/region-audit.js --md` on 2026-12-20 from main (9f5416
 | initiateWithdrawal | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 16 |
 | intasendCollectionWebhook | 2nd | us-central1 | https |  | default | default | 0 | default | no | 1 |
 | intasendSendMoneyWebhook | 2nd | us-central1 | https |  | default | default | 0 | default | no | 1 |
+| issueStaffBadges | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
 | listBackups | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
 | lockAccount | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
 | logAccess | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
@@ -160,6 +161,7 @@ Generated with `node tools/region-audit.js --md` on 2026-12-20 from main (9f5416
 | verifyFinancePinReveal | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
 | verifyReceipt | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 1 |
 | verifySignInMfa | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
+| verifyStaffBadge | 2nd | us-central1 | https |  | default | default | 0 | 5 | no | 0 |
 | verifyTotpCode | 2nd | us-central1 | callable |  | default | default | 0 | default | no | 0 |
 | voiceCallback | 2nd | us-central1 | https |  | default | default | 0 | default | no | 1 |
 | weeklyBackup | 2nd | us-central1 | schedule | 40 2 * * 0 | 1024 | 540 | 0 | default | 2 | 2 |

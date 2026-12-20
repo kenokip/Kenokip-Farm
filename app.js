@@ -13091,6 +13091,142 @@
     if(form.elements.saleCurrency && form.elements.saleCurrency.value!=='KES') return;
     amt.value = Math.round(count*piece); amt.dataset.auto = '1';
   }
+  // ---- Staff ID badges --------------------------------------------------
+  // Team → "Print ID badges": the administrator/co-administrator picks team
+  // members, issueStaffBadges (functions/badges.js) gives each a staff
+  // number and a verification token, and the app lays out a credit-card
+  // size badge (85.6 × 54 mm) front and back for each, side by side on A4,
+  // to cut out and slip back-to-back into a card holder. The QR code opens
+  // verify.html, which shows whether the person is current staff.
+  var BADGE_EMERGENCY_DEFAULT = '0706 801820';
+  // The QR code opens verify.html on the site that printed the badge, so a
+  // badge printed on the test copy is checked against the test project and
+  // a real one against the real farm. Only the real site's badges are meant
+  // to be handed out.
+  function badgeVerifyBase(){
+    var origin = (location && /^https?:$/.test(location.protocol)) ? location.origin : 'https://kenokipfarm.netlify.app';
+    return origin + '/verify.html?t=';
+  }
+  var badgeIndex = null; // uid -> staffBadges doc (admin read)
+  var lastBadgeSheet = null;
+  function loadBadgeIndex(){
+    if(!db) return Promise.resolve();
+    return db.collection('staffBadges').get().then(function(snap){
+      badgeIndex = {}; snap.forEach(function(d){ badgeIndex[d.id] = d.data(); });
+    }).catch(function(){ badgeIndex = badgeIndex || {}; });
+  }
+  // Badges show the employee ID (same as the directory and payroll).
+  function badgeStaffNo(b, u){ return (b && b.staffNo) || (u && u.employeeNo) || (b && b.no ? 'KF-' + String(b.no).padStart(3, '0') : ''); }
+  function badgeFormHtml(){
+    var people = teamUsers.filter(function(u){ return !u.disabled; }).sort(function(a, b){ return String(a.name||a.email||'').localeCompare(String(b.name||b.email||'')); });
+    var em = (state.settings && state.settings.badgeEmergency) || BADGE_EMERGENCY_DEFAULT;
+    var rows = people.map(function(u){
+      var b = badgeIndex && badgeIndex[u.uid];
+      return '<label class="badge-pick"><input type="checkbox" name="u" value="'+esc(u.uid)+'" checked>'+avatarHTML(u, 32)+
+        '<span style="flex:1; min-width:0"><strong>'+esc(u.name || (u.email||'').split('@')[0] || 'Team member')+'</strong><span class="hint" style="display:block">'+esc(roleLabel(u))+'</span></span>'+
+        '<span class="hint">'+esc(badgeStaffNo(b, u) || 'New ID')+'</span></label>';
+    }).join('');
+    return '<div class="modal-head"><h3>Print staff ID badges</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">Credit-card size (85.6 × 54 mm), front and back side by side on A4. Print in colour, cut out, and put front and back together in a card holder. The QR code lets anyone check that the person is current staff.</p>'+
+      '<form data-form="badges" style="display:flex; flex-direction:column; gap:12px">'+
+        (people.length ? '<div class="badge-pick-list">'+rows+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No active team members yet.</div></div>')+
+        '<div class="field-row"><label>Emergency number on the badge</label><input class="field" name="emergency" inputmode="tel" maxlength="40" value="'+esc(em)+'"></div>'+
+        '<label class="perm-check"><input type="checkbox" name="reissue" value="1"> Replace lost or old badges — their old QR codes stop working</label>'+
+        '<p class="hint" style="margin:0">Photos come from each person\'s profile. Anyone without a photo gets their initials — ask them to add a photo first for the best badge.</p>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit" id="badges-submit">Create badges</button></div>'+
+      '</form>';
+  }
+  function badgeQrSvg(text){
+    try{
+      var q = qrcode(0, 'M'); q.addData(text); q.make();
+      var n = q.getModuleCount(), d = '';
+      for(var r = 0; r < n; r++) for(var c = 0; c < n; c++) if(q.isDark(r, c)) d += 'M'+c+' '+r+'h1v1h-1z';
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 '+(n+4)+' '+(n+4)+'" shape-rendering="crispEdges" role="img" aria-label="Verification QR code"><rect x="-2" y="-2" width="'+(n+4)+'" height="'+(n+4)+'" fill="#fff"/><path d="'+d+'" fill="#0B3D2E"/></svg>';
+    }catch(e){ return ''; }
+  }
+  var BADGE_CSS = '<style>'+
+    '@media print{html,body{background:#fff !important}#modal-root,.modal-backdrop{display:none !important}@page{size:A4;margin:10mm}}'+
+    '.kb-sheet{font-family:Inter,"Plus Jakarta Sans",Arial,sans-serif;color:#1d2a24}'+
+    '.kb-pair{display:flex;gap:4mm;margin:0 0 4mm;break-inside:avoid;page-break-inside:avoid}'+
+    '.kb{position:relative;width:85.6mm;height:54mm;border-radius:3mm;overflow:hidden;box-sizing:border-box;flex:none;outline:0.2mm dashed #b9b4a6;outline-offset:0.6mm;-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#FBFAF6}'+
+    '.kb *{box-sizing:border-box}'+
+    '.kb-pat{background:#0B3D2E url(brand/kenokip-pattern-tile.svg) 0 0/14mm 14mm}'+
+    '.kb-left{position:absolute;left:0;top:0;bottom:0;width:28mm;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2mm}'+
+    '.kb-photo{width:21mm;height:21mm;border-radius:50%;border:0.9mm solid #E9B949;overflow:hidden;background:#2D6A4F;display:flex;align-items:center;justify-content:center;color:#fff;font:700 7mm/1 Merriweather,Georgia,serif}'+
+    '.kb-photo img{width:100%;height:100%;object-fit:cover;display:block}'+
+    '.kb-no{background:#E9B949;color:#0B3D2E;font-weight:800;font-size:3.1mm;letter-spacing:0.08em;padding:0.9mm 2.4mm;border-radius:1.6mm;white-space:nowrap}'+
+    '.kb-no-long{font-size:2.35mm;letter-spacing:0.03em;padding:0.9mm 1.6mm}'+
+    '.kb-cap{font-size:1.6mm;letter-spacing:0.22em;color:#cfe3d7;font-weight:600}'+
+    '.kb-crest{position:absolute;left:31mm;top:2.6mm;width:30mm;height:auto}'+
+    '.kb-qr{position:absolute;right:2.6mm;top:2.6mm;width:18.5mm;text-align:center}'+
+    '.kb-qr svg{width:18.5mm;height:18.5mm;display:block}'+
+    '.kb-qr span{display:block;font-size:1.5mm;letter-spacing:0.12em;font-weight:700;color:#2D6A4F;margin-top:0.4mm}'+
+    '.kb-body{position:absolute;left:31mm;right:3mm;top:24mm;display:flex;flex-direction:column;gap:0.9mm}'+
+    '.kb-name{font:900 4.6mm/1.12 Merriweather,Georgia,serif;color:#0B3D2E;max-height:10.4mm;overflow:hidden}'+
+    '.kb-role{font-size:2.3mm;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#2D6A4F}'+
+    '.kb-small{font-size:1.75mm;color:#4a5a52;line-height:1.35}'+
+    '.kb-foot{position:absolute;left:28mm;right:0;bottom:0;height:6.4mm;background:#0B3D2E;border-top:0.6mm solid #E9B949;display:flex;align-items:center;justify-content:space-between;gap:2mm;padding:0 2.6mm;color:#fff;font-size:1.8mm;font-weight:700;letter-spacing:0.05em;white-space:nowrap}'+
+    '.kb-foot b{color:#E9B949;font-weight:700}'+
+    '.kb-back{color:#fff;display:flex;flex-direction:column;align-items:center;padding:3mm 5mm 2.4mm;gap:1mm;text-align:center}'+
+    '.kb-back .kb-mark{width:40mm;height:auto;margin-bottom:0.6mm}'+
+    '.kb-back h4{margin:0.8mm 0 0;font-size:1.9mm;letter-spacing:0.24em;color:#E9B949;font-weight:700}'+
+    '.kb-back p{margin:0;line-height:1.32;color:#f1f6f3}'+
+    '.kb-back .kb-icons{width:30mm;height:auto;margin-top:auto}'+
+    '.kb-back .kb-ret{font-size:1.6mm;color:#cfe3d7;letter-spacing:0.04em}'+
+    '</style>';
+  function badgeFrontHtml(u, b, emergency, issuer){
+    var name = u.name || (u.email||'').split('@')[0] || 'Team member';
+    var initials = name.split(/\s+/).map(function(w){ return w[0]; }).slice(0, 2).join('').toUpperCase();
+    var issued = fmtDate(new Date(b.issuedAtMs || Date.now()), {month:'short', year:'numeric'});
+    return '<div class="kb kb-front">'+
+      '<div class="kb-left kb-pat"><div class="kb-photo">'+(u.photoURL ? '<img src="'+esc(u.photoURL)+'" alt="">' : esc(initials))+'</div>'+
+        '<div class="kb-cap">EMPLOYEE ID</div><div class="kb-no'+(String(badgeStaffNo(b, u)).length > 7 ? ' kb-no-long' : '')+'">'+esc(badgeStaffNo(b, u))+'</div></div>'+
+      '<img class="kb-crest" src="brand/kenokip-crest-flat.svg" alt="Kenokip Farm">'+
+      '<div class="kb-qr">'+badgeQrSvg(badgeVerifyBase() + b.token)+'<span>SCAN TO VERIFY</span></div>'+
+      '<div class="kb-body"><div class="kb-name">'+esc(name)+'</div><div class="kb-role">'+esc(roleLabel(u))+'</div>'+
+        '<div class="kb-small">Issued '+esc(issued)+' · valid while employed'+(issuer ? '<br>Authorised by '+esc(issuer) : '')+'</div></div>'+
+      '<div class="kb-foot"><span><b>EMERGENCY</b> '+esc(emergency)+'</span><span>EST. 2026</span></div>'+
+    '</div>';
+  }
+  function badgeBackHtml(emergency){
+    var a = (state.settings && state.settings.about) || {};
+    var mission = String(a.mission || '').trim(), vision = String(a.vision || '').trim();
+    var len = mission.length + vision.length;
+    var fs = len <= 320 ? 2.15 : len <= 440 ? 1.95 : len <= 560 ? 1.75 : 1.55;
+    return '<div class="kb kb-back kb-pat">'+
+      '<img class="kb-mark" src="brand/kenokip-mark-compact-dark.svg" alt="Kenokip Farm">'+
+      (mission ? '<h4>OUR MISSION</h4><p style="font-size:'+fs+'mm">'+esc(mission)+'</p>' : '')+
+      (vision ? '<h4>OUR VISION</h4><p style="font-size:'+fs+'mm">'+esc(vision)+'</p>' : '')+
+      '<img class="kb-icons" src="brand/kenokip-icons-white.svg" alt="">'+
+      '<div class="kb-ret">If found, please return to Kenokip Farm · '+esc(emergency)+'</div>'+
+    '</div>';
+  }
+  function badgeSheetHtml(list, emergency){
+    var adminU = teamUsers.find(function(u){ return u.role==='administrator'; });
+    var issuer = adminU && adminU.name ? adminU.name : '';
+    var back = badgeBackHtml(emergency);
+    return BADGE_CSS + '<div class="kb-sheet">' + list.map(function(b){
+      var u = teamUsers.find(function(x){ return x.uid===b.uid; }) || {};
+      return '<div class="kb-pair">'+badgeFrontHtml(u, b, emergency, issuer)+back+'</div>';
+    }).join('') + '</div>';
+  }
+  function badgeReadyHtml(n){
+    return '<div class="modal-head"><h3>'+n+' badge'+(n===1?'':'s')+' ready</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="badge-preview">'+lastBadgeSheet+'</div>'+
+      '<p class="hint" style="margin:0">Print in colour at 100% scale (no "fit to page"), on thick paper or card. Cut along the dashed lines; front and back go back-to-back in the holder. Choose "Save as PDF" to send them to a print shop.</p>'+
+      '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn primary" data-action="print-badges">'+ICONS.download+' Print</button></div>';
+  }
+
+  function ensureBadgeFonts(){
+    if(!document.getElementById('badge-fonts')){
+      var l = document.createElement('link'); l.id = 'badge-fonts'; l.rel = 'stylesheet';
+      l.href = 'https://fonts.googleapis.com/css2?family=Merriweather:wght@900&family=Inter:wght@400;600;700;800&display=swap';
+      document.head.appendChild(l);
+    }
+    var p = (document.fonts && document.fonts.load) ? Promise.all([document.fonts.load('900 16px Merriweather'), document.fonts.load('700 12px Inter')]).catch(function(){}) : Promise.resolve();
+    return p.then(function(){ return new Promise(function(r){ setTimeout(r, 250); }); });
+  }
+
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
     maybeMigrateStaff();
@@ -13187,6 +13323,7 @@
         pagerHtml('team-list', teamPage.pageCount, teamPage.page)+
         '<div style="margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center">'+
           '<button class="btn primary" data-action="open-add-staff">'+ICONS.plus+'Add team member</button>'+
+          '<button class="btn" data-action="open-badges">'+ICONS.verify+'Print ID badges</button>'+
           (missingAboutUsers.length ? '<button class="btn" data-action="bulk-seed-about">Fill in starter Abouts ('+missingAboutUsers.length+' missing)</button>' : '')+
         '</div>'+
       '</div>'+
@@ -17823,6 +17960,15 @@
         teamBirthdays = null;
         render();
         break;
+      case 'open-badges':
+        if(!isAdminLevel()) break;
+        ensureBadgeFonts();
+        loadBadgeIndex().then(function(){ openModal(badgeFormHtml()); });
+        break;
+      case 'print-badges':
+        if(!lastBadgeSheet) break;
+        ensureBadgeFonts().then(function(){ printReceiptNow(lastBadgeSheet); });
+        break;
       case 'open-add-staff':
         if(!isAdminLevel()){ toast('Only the administrator can do this.'); break; }
         openModal(staffFormHtml());
@@ -18235,6 +18381,25 @@
     var fd = new FormData(form);
     markFormActivity(name, form);
     function val(k){ return fd.get(k); }
+
+    if(name==='badges'){
+      var buids = fd.getAll('u').map(String);
+      var bem = String(val('emergency')||'').trim().slice(0, 40) || BADGE_EMERGENCY_DEFAULT;
+      if(!buids.length){ toast('Tick at least one team member.'); return; }
+      if(bem !== ((state.settings && state.settings.badgeEmergency) || BADGE_EMERGENCY_DEFAULT)) mutate(function(st){ st.settings.badgeEmergency = bem; });
+      var bbtn = document.getElementById('badges-submit'); if(bbtn){ bbtn.disabled = true; bbtn.textContent = 'Creating…'; }
+      firebase.functions().httpsCallable('issueStaffBadges')({ uids: buids, reissue: !!val('reissue') }).then(function(res){
+        var list = (res.data && res.data.badges) || [];
+        if(!list.length){ toast('No badges made — the people chosen may be disabled.'); if(bbtn){ bbtn.disabled = false; bbtn.textContent = 'Create badges'; } return; }
+        lastBadgeSheet = badgeSheetHtml(list, bem);
+        loadBadgeIndex();
+        ensureBadgeFonts().then(function(){ openModal(badgeReadyHtml(list.length)); });
+      }).catch(function(err){
+        if(bbtn){ bbtn.disabled = false; bbtn.textContent = 'Create badges'; }
+        toast((err && err.message) || 'Could not create the badges.');
+      });
+      return;
+    }
 
     if(name==='b2b-bank'){
       var bsel = String(val('bank')||''), bbanks = bankPaybills();

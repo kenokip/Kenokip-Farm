@@ -97,6 +97,9 @@ Object.assign(exports, mfa.triggers);
 // accountsec.js.
 Object.assign(exports, require('./accountsec')(admin, db, platform.helpers, security, mfa).triggers);
 
+// Staff ID badges: staff numbers, printed QR codes and the public check — see badges.js.
+Object.assign(exports, require('./badges')(admin, db).triggers);
+
 const MPESA_CONSUMER_KEY = defineSecret('MPESA_CONSUMER_KEY');
 const MPESA_CONSUMER_SECRET = defineSecret('MPESA_CONSUMER_SECRET');
 const MPESA_SHORTCODE = defineSecret('MPESA_SHORTCODE');

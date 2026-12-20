@@ -20,6 +20,7 @@ await env.withSecurityRulesDisabled(async c => {
   await setDoc(doc(db,'staffHistory/h3'), {uid:'fh2', kind:'status', label:'Employment status', confidential:false, atMs:3});
   await setDoc(doc(db,'meta/departments'), {list:[{id:'poultry-operations', name:'Poultry Operations', active:true}]});
   await setDoc(doc(db,'payrollEmployees/p1'), {uid:'fh1', name:'Drill Hand', rate:20000});
+  await setDoc(doc(db,'staffBadges/fh1'), {uid:'fh1', staffNo:'KF-EMP-010', token:'made-up-token-not-real-000', active:true, issuedAtMs:1});
 });
 const owner = env.authenticatedContext('owner', {role:'administrator'}).firestore();
 const co = env.authenticatedContext('co', {role:'coadmin'}).firestore();
@@ -73,6 +74,16 @@ await t('nobody writes history directly', assertFails(setDoc(doc(owner,'staffHis
 // Payroll stays separate.
 await t('supervisor cannot read the pay of someone they supervise', assertFails(getDoc(doc(sup,'payrollEmployees/p1'))));
 await t('employee cannot list payroll', assertFails(getDocs(collection(fh2,'payrollEmployees'))));
+
+// Staff ID badges: verification tokens are readable only by the
+// administrator and co-administrator, and only the server writes them.
+await t('owner reads staff badges', assertSucceeds(getDocs(collection(owner,'staffBadges'))));
+await t('co-administrator reads staff badges', assertSucceeds(getDoc(doc(co,'staffBadges/fh1'))));
+await t('employee cannot read even their own badge token', assertFails(getDoc(doc(fh,'staffBadges/fh1'))));
+await t('supervisor cannot list badges', assertFails(getDocs(collection(sup,'staffBadges'))));
+await t('visitor cannot read badges', assertFails(getDoc(doc(visitor,'staffBadges/fh1'))));
+await t('nobody writes badges directly (not even the owner)', assertFails(setDoc(doc(owner,'staffBadges/fh2'), {uid:'fh2', token:'x', active:true})));
+await t('nobody revives a badge directly', assertFails(updateDoc(doc(co,'staffBadges/fh1'), {active:true, token:'y'})));
 
 await env.cleanup();
 console.log(fails ? fails+' FAILED' : 'All staff directory rules passed.');

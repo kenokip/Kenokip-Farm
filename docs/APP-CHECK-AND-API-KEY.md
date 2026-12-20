@@ -115,7 +115,8 @@ in the browser console.
 | Order pages | Since H5 they also start App Check with the real farm's key before calling functions. | `order.html`, `order-admin.html` |
 | Firestore, Storage | Enforced from the Firebase console, one button per service. | console |
 | Callable functions | Two switches in the code, both off: `ENFORCE_APP_CHECK` (the app's callables) and `ENFORCE_APP_CHECK_PAGES` (the order pages' 9 functions and `verifyReceipt`). `checkLicense` is never enforced: it is called from other farms' own websites, which can't get this project's tokens. | `functions/mfaGate.js` |
-| HTTP endpoints | Not covered by App Check, on purpose: the M-Pesa, IntaSend and Africa's Talking webhooks are called by those companies' servers and `sensorIngest` by the sensor boxes, never by a browser. They keep their own secrets and checks. No browser page calls an HTTP function, so there is nowhere App Check verification would apply. | `functions/index.js`, `functions/sensors.js` |
+| HTTP endpoints called by a page | `verifyStaffBadge` (the staff badge QR check, `verify.html`) verifies the App Check token itself (`functions/appcheckHttp.js`): every request is logged as VALID / MISSING / INVALID, and refused only when `ENFORCE_APP_CHECK_PAGES=true`. `verify.html` sends a token once a site key is set. | `functions/badges.js`, `verify.html` |
+| Other HTTP endpoints | Not covered by App Check, on purpose: the M-Pesa, IntaSend and Africa's Talking webhooks are called by those companies' servers and `sensorIngest` by the sensor boxes, never by a browser. They keep their own secrets and checks. | `functions/index.js`, `functions/sensors.js` |
 | Scheduled jobs, Firestore triggers | Not requests from a client; App Check doesn't apply. | — |
 
 **Where the settings live.** The site is static (Netlify serves the files as
@@ -182,6 +183,13 @@ Group by `resource.labels.service_name`. `MISSING` = no token; `INVALID` = a
 token that failed (wrong project, expired, forged). `checkLicense` is expected
 to show `MISSING`.
 
+**Badge check (`verifyStaffBadge`, an HTTP function):**
+
+```
+labels."firebase-log-type"="app-check-http"
+jsonPayload.appCheck!="VALID"
+```
+
 Write what you see in the table in [APPCHECK-REPORT.md](APPCHECK-REPORT.md),
 section 8.
 
@@ -232,7 +240,7 @@ every role:
 | 1 | Cloud Storage → **Enforce** (fewest users affected: photos only) | **Unenforce** (minutes) |
 | 2 | Cloud Firestore → **Enforce** | **Unenforce** |
 | 3 | `functions/.env.kenokip-farm`: `ENFORCE_APP_CHECK=true`, deploy functions | set `false`, deploy functions |
-| 4 | after the order pages show `VALID` calls: `ENFORCE_APP_CHECK_PAGES=true`, deploy functions | set `false`, deploy functions |
+| 4 | after the order pages and the badge check show `VALID` calls: `ENFORCE_APP_CHECK_PAGES=true`, deploy functions | set `false`, deploy functions |
 | — | Authentication: not planned. Only consider it if App Check → APIs lists Authentication *and* its metrics show the app's sign-ins as verified; password-reset and sign-in links must be re-tested first. | — |
 
 After each step: *Check connections*, one employee session, one photo upload,
