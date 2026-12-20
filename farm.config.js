@@ -59,6 +59,6 @@ window.FARM_CONFIG = {
       messagingSenderId: '887210769024',
       appId: '1:887210769024:web:fe7b094a47bd5478624465'
     },
-    appCheckSiteKey: null  // the test project's own reCAPTCHA Enterprise site key (optional)
+    appCheckSiteKey: '6LfrfkwuAAAAAK82TNX_JSFDGQWzcnYG3GVQaDO5'  // the test project's own reCAPTCHA Enterprise site key (public; staging only)
   }
 };

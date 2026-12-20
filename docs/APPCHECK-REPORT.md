@@ -74,7 +74,7 @@ are unchanged, and the rules still decide every read and write.
 | Automated tests (`node tests/run-all.js --rules`): 39 groups, including 28 App Check checks and 330 emulator checks | **Passed** (in this environment) |
 | Switch logic on the real firebase-functions handler: off answers; on refuses a call without a token; the two switches are independent; `checkLicense` never refused; no webhook enforced | **Passed** (unit) |
 | Browser start-up order and debug guard (code checks) | **Passed** (unit) |
-| Staging key, *Check connections*, employee and admin sessions, uploads | **Pending**: needs the staging key (owner action 1) |
+| Staging key, *Check connections*, employee and admin sessions, uploads | Key created 20 Dec 2026 and added to `farm.config.js` (`staging.appCheckSiteKey`); **checks pending** |
 | Probe: missing, invalid, valid and expired tokens against staging | **Pending**: needs a key, a debug token and trial enforcement on staging |
 | Scheduled jobs and webhooks unchanged on staging | **Pending** (expected unaffected: not wrapped) |
 
