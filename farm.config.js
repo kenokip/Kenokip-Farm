@@ -48,8 +48,17 @@ window.FARM_CONFIG = {
   // `firebase` null until the test project exists — see
   // docs/setup/SETUP-STAGING.md. Never put the real project's config here.
   staging: {
-    hosts: [],          // e.g. ['staging--kenokip-farm.netlify.app']
-    firebase: null,     // the test project's web config: { apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId }
+    hosts: ['staging--kenokipfarm.netlify.app'],
+    // The test project's web config. Not secret: like the real one, it only
+    // names the project; sign-in and the security rules protect the data.
+    firebase: {
+      apiKey: 'AIzaSyCYowtxwQxfV2_i6x9fRXH29ZHw6EK0t-Q',
+      authDomain: 'kenokip-farm-staging-5c97d.firebaseapp.com',
+      projectId: 'kenokip-farm-staging-5c97d',
+      storageBucket: 'kenokip-farm-staging-5c97d.firebasestorage.app',
+      messagingSenderId: '887210769024',
+      appId: '1:887210769024:web:fe7b094a47bd5478624465'
+    },
     appCheckSiteKey: null  // the test project's own reCAPTCHA Enterprise site key (optional)
   }
 };

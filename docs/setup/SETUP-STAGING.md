@@ -34,8 +34,8 @@ In `farm.config.js`, fill in `staging`:
 ```js
 staging: {
   hosts: ['staging--kenokipfarm.netlify.app'],
-  firebase: { apiKey: '…', authDomain: 'kenokip-farm-staging.firebaseapp.com',
-              projectId: 'kenokip-farm-staging', storageBucket: '…',
+  firebase: { apiKey: '…', authDomain: 'kenokip-farm-staging-5c97d.firebaseapp.com',
+              projectId: 'kenokip-farm-staging-5c97d', storageBucket: '…',
               messagingSenderId: '…', appId: '…' }
 }
 ```
