@@ -152,6 +152,17 @@ module.exports = function (admin, db, platform) {
       return 'KF-EMP-' + String(n).padStart(3, '0');
     });
   }
+  // A payroll record for someone with an account uses that account's
+  // employee ID (the directory's), so one person has one ID.
+  async function idFor(uid) {
+    if (uid) {
+      try { const u = await db.collection('users').doc(uid).get(); if (u.exists && u.data().employeeNo) return u.data().employeeNo; } catch (e) { logger.warn('employee ID lookup', e); }
+      const no = await nextEmployeeNo();
+      try { const u = await db.collection('users').doc(uid).get(); if (u.exists && !u.data().employeeNo) await db.collection('users').doc(uid).set({ employeeNo: no }, { merge: true }); } catch (e) { logger.warn('employee ID save', e); }
+      return no;
+    }
+    return nextEmployeeNo();
+  }
   function payslipRef(p) { return 'PS-' + String(p.periodKey || '').replace(/[^A-Za-z0-9]/g, '') + '-' + String(p.employeeNo || p.employeeId || '').replace(/[^A-Za-z0-9]/g, '').slice(-6); }
   function slipApproved(p) { return !p.approval || p.approval.state === 'approved'; }
 
@@ -210,12 +221,12 @@ module.exports = function (admin, db, platform) {
       const payNow = JSON.stringify([rec.payFrequency, rec.rate, pick(rec.allowances, ALLOW_KEYS), pick(rec.deductions, DEDUCT_KEYS), !!rec.statutory, rec.overtimeRate || 0, rec.method, rec.payTo]);
       const payBefore = JSON.stringify([prev.payFrequency, prev.rate, pick(prev.allowances, ALLOW_KEYS), pick(prev.deductions, DEDUCT_KEYS), !!prev.statutory, prev.overtimeRate || 0, prev.method, prev.payTo]);
       if (payNow !== payBefore) await accountsec.requireStepUp(request, 'change the pay or payout details of ' + name);
-      if (!prev.employeeNo) rec.employeeNo = await nextEmployeeNo();
+      if (!prev.employeeNo) rec.employeeNo = await idFor(rec.uid);
       await empCol.doc(id).set(rec, { merge: true });
     } else {
       await accountsec.requireStepUp(request, 'add ' + name + ' to payroll');
       rec.createdAtMs = Date.now();
-      rec.employeeNo = await nextEmployeeNo();
+      rec.employeeNo = await idFor(rec.uid);
       const ref = await empCol.add(rec);
       id = ref.id;
     }

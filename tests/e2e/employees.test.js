@@ -32,9 +32,18 @@ async function boot(browser, who, cloud){
   ok(['Attendance','Duties','Leave','Performance'].every(x=>navText.includes(x)), 'Team menu has Attendance, Duties, Leave, Performance');
   ok((await panel()).includes('Team today'), 'dashboard shows "Team today"');
   // HR details
-  await act('open-staff-hr:fh1'); await page.waitForTimeout(200);
-  await page.fill('.modal [name="department"]', 'Poultry'); await page.fill('.modal [name="leaveDays"]', '18'); await submit();
-  ok((await coll('staffProfiles')).some(p=>p._id==='fh1' && p.department==='Poultry' && p.leaveDays===18), 'HR details saved (department, 18 leave days)');
+  // (The server function saveEmployeeProfile is stood in for here; its own
+  // checks are in unit/staffdir.test.js.)
+  await page.evaluate(() => {
+    window.__fakeDocs['meta/departments'] = { list:[{id:'poultry-operations', name:'Poultry Operations', active:true}] }; window.__notifyDoc('meta/departments');
+    window.__fnResults = Object.assign(window.__fnResults||{}, { saveEmployeeProfile: function(d){ window.__fakeDocs['staffProfiles/'+d.uid] = Object.assign({}, window.__fakeDocs['staffProfiles/'+d.uid]||{}, {department:'Poultry Operations', leaveDays:d.leaveDays}); window.__notifyCol('staffProfiles/'+d.uid); return {ok:true, changed:2}; } });
+  });
+  await page.waitForTimeout(150);
+  await act('open-staff-hr:fh1'); await page.waitForTimeout(300);
+  await page.selectOption('.modal [name="department"]', 'poultry-operations'); await page.fill('.modal [name="leaveDays"]', '18'); await submit();
+  const hrArgs = await page.evaluate(() => (window.__callArgs||[]).filter(c => c.name==='saveEmployeeProfile').pop());
+  ok(hrArgs && hrArgs.data.uid==='fh1' && hrArgs.data.department==='poultry-operations' && hrArgs.data.leaveDays===18, 'HR details sent to the server (department, 18 leave days)');
+  ok((await coll('staffProfiles')).some(p=>p._id==='fh1' && p.department==='Poultry Operations' && p.leaveDays===18), 'HR details saved (department, 18 leave days)');
   // Attendance
   await act('nav:attendance'); await page.waitForTimeout(400);
   ok((await panel()).includes('Daily register') && (await panel()).includes('Kip'), 'attendance register lists the team');

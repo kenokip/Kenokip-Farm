@@ -83,6 +83,8 @@ Object.assign(exports, payrollMod.triggers);
 Object.assign(exports, require('./kudos')(admin, db).triggers);
 // Employee features: leave and duty notifications — see hr.js.
 Object.assign(exports, require('./hr')(admin, db).triggers);
+// Employee directory: profiles, departments, private contacts, history — see staffdir.js.
+Object.assign(exports, require('./staffdir')(admin, db, platform.helpers).triggers);
 // Server-side change log: who changed the farm record, money and HR
 // records, and a copy of anything removed — see audit.js.
 Object.assign(exports, require('./audit')(admin, db).triggers);

@@ -27,7 +27,8 @@ const outsider = env.authenticatedContext('x', {}).firestore();
 await t('employee reads own HR details', assertSucceeds(getDoc(doc(fh,'staffProfiles/fh1'))));
 await t('employee cannot read a colleague\'s HR details', assertFails(getDoc(doc(fh,'staffProfiles/fh2'))));
 await t('employee cannot change own HR details (leave allowance)', assertFails(updateDoc(doc(fh,'staffProfiles/fh1'), {leaveDays:60})));
-await t('administrator edits HR details', assertSucceeds(updateDoc(doc(owner,'staffProfiles/fh1'), {department:'Dairy'})));
+await t('HR details are changed only through the directory functions (history kept), not directly — even by the owner', assertFails(updateDoc(doc(owner,'staffProfiles/fh1'), {department:'Dairy'})));
+await t('owner reads HR details', assertSucceeds(getDoc(doc(owner,'staffProfiles/fh1'))));
 // Attendance
 await t('employee checks in for today', assertSucceeds(setDoc(doc(fh,'attendance/2026-12-03_fh1'), {uid:'fh1', date:'2026-12-03', status:'present', markedBy:'fh1', checkIn:'07:02'})));
 await t('employee cannot overwrite a supervisor\'s "absent"', assertFails(setDoc(doc(fh,'attendance/2026-12-02_fh1'), {uid:'fh1', date:'2026-12-02', status:'present', markedBy:'fh1'})));

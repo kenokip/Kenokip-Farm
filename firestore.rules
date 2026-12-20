@@ -209,9 +209,41 @@ service cloud.firestore {
     function hrManager() { return isAdminLevel(); }
     function teamLead() { return isAdminLevel() || (isTeam() && request.auth.token.get('jobTitle', '') == 'supervisor'); }
     function shortText(d, k, n) { return !(k in d) || (d[k] is string && d[k].size() <= n); }
+    // Employment record (status, dates, contract, leave days): HR, the
+    // person, and the people who lead them (their supervisor and department
+    // head, kept in leadUids by functions/staffdir.js). Written only by the
+    // staff directory functions, so every change is in the profile history.
     match /staffProfiles/{uid} {
+      allow read: if hrManager() || (isTeam() && (request.auth.uid == uid || request.auth.uid in resource.data.get('leadUids', [])));
+      allow write: if false;
+    }
+    // Personal phone / email and emergency contact: HR and the person only —
+    // never other employees, supervisors included.
+    match /staffPrivate/{uid} {
       allow read: if hrManager() || (isTeam() && request.auth.uid == uid);
-      allow write: if hrManager();
+      allow write: if false;
+    }
+    // HR notes: HR only, not even the person.
+    match /staffConfidential/{uid} {
+      allow read: if hrManager();
+      allow write: if false;
+    }
+    // Profile history (who changed department, job title, supervisor,
+    // status…, and when). HR reads all; a person reads their own lines that
+    // aren't marked confidential.
+    match /staffHistory/{id} {
+      allow read: if hrManager() || (isTeam() && resource.data.uid == request.auth.uid && resource.data.confidential == false);
+      allow write: if false;
+    }
+    // Departments (names, heads, parent). The team reads them for the
+    // directory; only saveDepartments writes.
+    match /meta/departments {
+      allow read: if isTeam();
+      allow write: if false;
+    }
+    match /meta/staffDirectory {
+      allow read: if hrManager();
+      allow write: if false;
     }
     function validAttendance(d, id) {
       return d.uid is string && d.date is string && d.date.size() == 10 && id == d.date + '_' + d.uid &&
