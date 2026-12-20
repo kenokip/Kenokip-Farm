@@ -50,6 +50,19 @@ function compare(repo, deployed) {
   return { inRepo: Object.keys(repo).length, deployed: Object.keys(deployed).length, missing, extra, region, oldestDeploy: times[0] || null, newestDeploy: times[times.length - 1] || null, ok: !missing.length && !region.length };
 }
 
+// Runs the Firebase CLI: the installed `firebase` command if there is one,
+// otherwise through npx. On Windows these are .cmd files, which Node only
+// starts through the shell (the project id is checked above, so it is safe).
+function listDeployed(project) {
+  const args = ['functions:list', '--json', '--project', project];
+  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: process.platform === 'win32' };
+  let r = spawnSync('firebase', args, opts);
+  if (r.error && r.error.code === 'ENOENT' || (process.platform === 'win32' && r.status !== 0 && /not recognized/i.test(r.stderr || ''))) {
+    r = spawnSync('npx', ['firebase'].concat(args), opts);
+  }
+  return r;
+}
+
 function main() {
   const a = {}; const all = process.argv.slice(2);
   all.forEach(function (x, i) { if (x.indexOf('--') === 0) a[x.slice(2)] = all[i + 1]; });
@@ -57,8 +70,14 @@ function main() {
   if (a['from-file']) json = fs.readFileSync(a['from-file'], 'utf8');
   else {
     if (!a.project) { console.error('Usage: node tools/check-deployed.js --project <firebase-project-id>'); process.exit(2); }
-    const r = spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['firebase', 'functions:list', '--json', '--project', a.project], { encoding: 'utf8' });
-    if (r.status !== 0) { console.error('Could not list deployed functions: ' + (r.stderr || r.stdout).slice(0, 500)); process.exit(2); }
+    if (!/^[a-z0-9-]+$/.test(a.project)) { console.error('That is not a Firebase project id: ' + a.project); process.exit(2); }
+    const r = listDeployed(a.project);
+    if (r.error || r.status !== 0) {
+      console.error('Could not list deployed functions: ' + String((r.error && r.error.message) || r.stderr || r.stdout || 'no output').slice(0, 500));
+      console.error('Instead, run:  firebase functions:list --json --project ' + a.project + ' > deployed.json');
+      console.error('then:          node tools/check-deployed.js --from-file deployed.json');
+      process.exit(2);
+    }
     json = r.stdout;
   }
   const c = compare(repoFunctions(), deployedFrom(json));
@@ -68,6 +87,7 @@ function main() {
   if (c.region.length) console.log('IN A DIFFERENT REGION: ' + c.region.join(', '));
   if (c.extra.length) console.log('Deployed but no longer in the repository (' + c.extra.length + '): ' + c.extra.join(', '));
   console.log(c.ok ? 'MATCH (by name and region).' : 'DOES NOT MATCH — deploy the functions from the current main branch.');
+  if (c.ok) console.log('This does not show WHICH version of the code is live. Check "Last deployed" in the Firebase console (Build -> Functions) after a deploy.');
   process.exit(c.ok ? 0 : 1);
 }
 

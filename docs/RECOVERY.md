@@ -432,7 +432,18 @@ cd functions && npm ci && cd ..
 node tools/check-deployed.js --project kenokip-farm
 ```
 
-It lists functions in the code that are **not deployed**, deployed functions
-that are no longer in the code, and the oldest and newest deploy times. It
-changes nothing. It compares names and regions; the deploy times show whether
-the last deploy came after the last merge.
+It lists functions in the code that are **not deployed** and deployed functions
+that are no longer in the code. It changes nothing. It compares **names and
+regions only**: when a change edits existing functions (no new names), MATCH
+appears before and after the deploy alike. The Firebase CLI's listing has no
+deploy times, so to see that the new code is live, check **Last deployed** in
+the Firebase console (**Build → Functions**) and try the changed feature in
+the app.
+
+If the tool can't start the Firebase CLI (for example on Windows), save the
+listing yourself and compare from the file:
+
+```bash
+firebase functions:list --json --project kenokip-farm > deployed.json
+node tools/check-deployed.js --from-file deployed.json
+```
