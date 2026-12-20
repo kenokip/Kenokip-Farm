@@ -13,6 +13,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const logger = require('firebase-functions/logger');
 const zlib = require('zlib');
+const crypto = require('crypto');
 
 const DELETE_WHO = ['owner', 'admins', 'supervisors', 'everyone'];
 function str(v, max) { return String(v == null ? '' : v).replace(/\u0000/g, '').trim().slice(0, max || 120); }
@@ -93,7 +94,24 @@ module.exports = function (admin, db, platform) {
     rateLimits: 'temporary anti-spam counters',
     farmsPublic: 'rebuilt automatically from the farm record',
     appUpdateFor: 'temporary "please refresh" signals',
+    backupIndex: 'the list of backup files and their fingerprints — it describes the backups, so it is kept beside them, not inside them',
   };
+  // Server-only record per backup file: its SHA-256 fingerprint and counts.
+  // Restore compares the file against this before using it, so a file that
+  // was changed or damaged in storage is refused (see restore.js).
+  const INDEX = db.collection('backupIndex');
+  function indexId(name) { return String(name).replace(/^backups\//, ''); }
+  const STATUS_REF = db.collection('meta').doc('backupStatus');
+  const KEEP_DEFAULT = 26, KEEP_MIN = 8, KEEP_MAX = 200, KEEP_VERIFIED_ALWAYS = 3;
+  async function notifyAdmins(subject, title, body, kind) {
+    try {
+      const owners = await db.collection('users').where('role', '==', 'administrator').get();
+      for (const o of owners.docs) {
+        const to = o.data().email; if (!to) continue;
+        await mailer.send(mailCreds(), to, mailer.templates.notification({ subject, title, body }), kind).catch(function (e) { logger.error('backup email failed', e); });
+      }
+    } catch (e) { logger.error('backup: could not email administrators', e); }
+  }
   // Sub-collections worth keeping, by parent collection.
   const BACKUP_SUBS = { payrollEmployees: ['salaryHistory'] };
   const PAGE = 500;
@@ -110,10 +128,20 @@ module.exports = function (admin, db, platform) {
     }
   }
   async function makeBackup(reason, byUid) {
+    const startedAtMs = Date.now();
+    // Marks the attempt, so one that is cut off (timeout, crash) shows up in
+    // the morning health check instead of disappearing without a trace.
+    await STATUS_REF.set({ appBackupAttempt: { reason, startedAtMs, finishedAtMs: null } }, { merge: true }).catch(function (e) { logger.error('backup: could not mark attempt', e); });
     const out = { kind: 'kenokip-backup', version: 3, createdAtMs: Date.now(), createdAt: new Date().toISOString(), reason,
-      farm: null, finance: null, meta: {}, collections: {}, counts: {}, skipped: BACKUP_SKIP, errors: [] };
+      projectId: projectId(), farm: null, finance: null, meta: {}, collections: {}, counts: {}, skipped: BACKUP_SKIP, errors: [] };
     const farm = await db.collection('farms').doc('kenokip').get(); // must succeed: a backup without the farm record is useless
     out.farm = farm.exists ? farm.data() : null;
+    // Any other document in "farms" (none today) is kept too, so nothing in
+    // that collection can be left out without notice.
+    try {
+      const others = (await readAll(db.collection('farms'))).filter(function (x) { return x.id !== 'kenokip'; });
+      if (others.length) { out.collections.farms = others.map(function (x) { return Object.assign({ _id: x.id }, x.data()); }); out.counts.farms = others.length; }
+    } catch (e) { out.errors.push({ where: 'farms (other records)', error: String(e && e.message || e).slice(0, 200) }); }
     let cols = [];
     try { cols = (await db.listCollections()).map(function (c) { return c.id; }); }
     catch (e) { out.errors.push({ where: 'list collections', error: String(e && e.message || e).slice(0, 200) }); }
@@ -141,36 +169,62 @@ module.exports = function (admin, db, platform) {
     }
     const json = JSON.stringify(out, function (k, v) { return v && typeof v.toMillis === 'function' ? { _ts: v.toMillis() } : v; });
     const gz = zlib.gzipSync(Buffer.from(json));
+    const sha256 = crypto.createHash('sha256').update(gz).digest('hex');
     const name = 'backups/' + nairobiISO() + '_' + Date.now() + '_' + reason + '.json.gz';
     const docsTotal = Object.keys(out.counts).reduce(function (n, k) { return n + out.counts[k]; }, 0);
     await bucket().file(name).save(gz, { contentType: 'application/gzip', resumable: false, metadata: { metadata: {
-      reason, byUid: byUid || 'schedule', rawBytes: String(json.length), version: '3',
+      reason, byUid: byUid || 'schedule', rawBytes: String(json.length), version: '3', sha256,
       docs: String(docsTotal), collections: String(Object.keys(out.counts).length), errors: String(out.errors.length),
       errorList: out.errors.map(function (e) { return e.where; }).join(', ').slice(0, 500) } } });
     // Read the stored file back and check it: it must unpack, hold the farm
     // record and have exactly the counts written above. A backup is only
     // called "verified" after this passes.
-    const check = await verifyStoredBackup(name, out.counts);
+    const check = await verifyStoredBackup(name, out.counts, sha256);
     await bucket().file(name).setMetadata({ metadata: { verified: check.ok ? 'yes' : 'no', verifyProblem: (check.problem || '').slice(0, 300) } }).catch(function (e) { logger.error('backup: could not mark verified', e); });
-    await db.collection('meta').doc('backupStatus').set({ lastAppBackup: { name, atMs: Date.now(), reason, docs: docsTotal,
-      errors: out.errors.map(function (e) { return e.where; }), verified: check.ok, verifyProblem: check.problem || null } }, { merge: true })
+    await INDEX.doc(indexId(name)).set({ name, sha256, bytes: gz.length, counts: out.counts, docs: docsTotal, reason, byUid: byUid || 'schedule',
+      createdAtMs: out.createdAtMs, errors: out.errors.map(function (e) { return e.where; }), verified: check.ok, verifyProblem: check.problem || null })
+      .catch(function (e) { logger.error('backup: could not write index', e); });
+    await STATUS_REF.set({ lastAppBackup: { name, atMs: Date.now(), reason, docs: docsTotal, sha256,
+      errors: out.errors.map(function (e) { return e.where; }), verified: check.ok, verifyProblem: check.problem || null },
+      appBackupAttempt: { reason, startedAtMs, finishedAtMs: Date.now() } }, { merge: true })
       .catch(function (e) { logger.error('backup: could not write status', e); });
     if (!check.ok) await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-unverified', name + ' — ' + check.problem);
     if (out.errors.length) {
       await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-incomplete',
         name + ' — could not copy: ' + out.errors.map(function (e) { return e.where; }).join(', '));
     }
-    // Keep the newest 26 backups (about 6 months of weekly ones).
-    try {
-      const [files] = await bucket().getFiles({ prefix: 'backups/' });
-      files.sort(function (a, b) { return a.name < b.name ? 1 : -1; });
-      for (const f of files.slice(26)) await f.delete().catch(function () {});
-    } catch (e) { logger.error('backup prune failed', e); }
+    // Retention: keep the newest N backups (Settings, default 26 — about 6
+    // months of weekly ones). Old files are only removed after a complete,
+    // verified backup, so a run of failed backups can never delete the
+    // good ones; the newest 3 verified backups are always kept.
+    if (check.ok && !out.errors.length) {
+      try { await pruneBackups((await backupSettings()).keepCount); } catch (e) { logger.error('backup prune failed', e); }
+    }
     return { name, bytes: gz.length, rawBytes: json.length, gz, json, counts: out.counts, errors: out.errors, docs: docsTotal, verified: check.ok, verifyProblem: check.problem || null };
   }
-  async function verifyStoredBackup(name, counts) {
+  async function pruneBackups(keep) {
+    const [files] = await bucket().getFiles({ prefix: 'backups/' });
+    files.sort(function (a, b) { return a.name < b.name ? 1 : -1; }); // newest first (names start with the date and time)
+    let verifiedSeen = 0;
+    const removed = [];
+    files.forEach(function (f, i) {
+      const v = ((f.metadata || {}).metadata || {}).verified === 'yes';
+      if (v) verifiedSeen++;
+      if (i < keep) return;
+      if (v && verifiedSeen <= KEEP_VERIFIED_ALWAYS) return;
+      removed.push(f);
+    });
+    for (const f of removed) {
+      await f.delete().catch(function (e) { logger.error('backup: could not delete ' + f.name, e); });
+      await INDEX.doc(indexId(f.name)).delete().catch(function () {});
+    }
+    if (removed.length) logger.info('backup retention: removed ' + removed.length + ' old backup(s), keeping ' + keep);
+    return removed.length;
+  }
+  async function verifyStoredBackup(name, counts, sha256) {
     try {
       const [buf] = await bucket().file(name).download();
+      if (sha256 && crypto.createHash('sha256').update(buf).digest('hex') !== sha256) return { ok: false, problem: 'stored file differs from what was written' };
       const b = JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
       if (b.kind !== 'kenokip-backup') return { ok: false, problem: 'not a farm backup' };
       if (!b.farm) return { ok: false, problem: 'farm record missing' };
@@ -186,28 +240,48 @@ module.exports = function (admin, db, platform) {
   async function backupSettings() {
     const s = await db.collection('meta').doc('backupSettings').get();
     const d = s.exists ? s.data() : {};
-    return { weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket: d.exportBucket || null };
+    return { weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket: d.exportBucket || null,
+      keepCount: clampInt(d.keepCount, KEEP_MIN, KEEP_MAX, KEEP_DEFAULT) };
   }
   const saveBackupSettings = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
     const d = request.data || {};
     const exportBucket = d.exportBucket ? str(d.exportBucket, 100).replace(/^gs:\/\//, '') : null;
     if (exportBucket && !/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/.test(exportBucket)) throw new HttpsError('invalid-argument', 'That is not a valid bucket name.');
-    await db.collection('meta').doc('backupSettings').set({ weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket, updatedAtMs: Date.now(), updatedBy: auth.uid });
-    await audit(auth, 'backup-settings', 'Weekly backup ' + (d.weekly !== false ? 'on' : 'off') + ' · email copy ' + (d.email === true ? 'on' : 'off') + ' · daily export ' + (d.dailyExport === true ? 'on' : 'off'));
+    const keepCount = clampInt(d.keepCount, KEEP_MIN, KEEP_MAX, KEEP_DEFAULT);
+    await db.collection('meta').doc('backupSettings').set({ weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket, keepCount, updatedAtMs: Date.now(), updatedBy: auth.uid });
+    await audit(auth, 'backup-settings', 'Weekly backup ' + (d.weekly !== false ? 'on' : 'off') + ' · email copy ' + (d.email === true ? 'on' : 'off') + ' · daily export ' + (d.dailyExport === true ? 'on' : 'off') + ' · keep ' + keepCount + ' backups');
     return { ok: true };
   });
-  const backupNow = onCall({ region: 'us-central1', memory: '512MiB', timeoutSeconds: 120 }, async (request) => {
+  async function recordFailure(reason, e, byUid) {
+    const problem = String(e && e.message || e).slice(0, 300);
+    logger.error('backup failed (' + reason + ')', e);
+    await STATUS_REF.set({ lastAppBackupFailure: { reason, atMs: Date.now(), problem } }, { merge: true }).catch(function () {});
+    await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-failed', 'Backup (' + reason + ') failed: ' + problem.slice(0, 200));
+    return problem;
+  }
+  const backupNow = onCall({ region: 'us-central1', memory: '1GiB', timeoutSeconds: 300 }, async (request) => {
     const auth = requireOwner(request);
-    const r = await makeBackup('manual', auth.uid);
+    let r;
+    try { r = await makeBackup('manual', auth.uid); }
+    catch (e) { const problem = await recordFailure('manual', e, auth.uid); throw new HttpsError('internal', 'The backup failed: ' + problem); }
     await audit(auth, 'backup-made', r.name + ' (' + Math.round(r.bytes / 1024) + ' KB, ' + r.docs + ' records)');
     return { ok: true, name: r.name, kb: Math.round(r.bytes / 1024), docs: r.docs, errors: r.errors.map(function (e) { return e.where; }) };
   });
-  const weeklyBackup = onSchedule({ schedule: '40 2 * * 0', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, memory: '512MiB', timeoutSeconds: 300 }, async () => {
+  // retryCount: if a run fails or is cut off, Cloud Scheduler runs it again
+  // (up to twice); each failure is recorded and emailed straight away.
+  const weeklyBackup = onSchedule({ schedule: '40 2 * * 0', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, memory: '1GiB', timeoutSeconds: 540, retryCount: 2 }, async () => {
+    const st = await backupSettings();
+    if (!st.weekly) return;
+    let r;
+    try { r = await makeBackup('weekly'); }
+    catch (e) {
+      const problem = await recordFailure('weekly', e);
+      await notifyAdmins('Backup FAILED – Kenokip Farm – ' + nairobiISO(), 'This week\'s farm backup failed',
+        'The weekly backup could not be made: ' + problem + '. It will be tried again automatically. If you get this email again, open the app → Settings → Backup & data and press "Back up now".', 'backup-alert');
+      throw e; // let the scheduler retry
+    }
     try {
-      const st = await backupSettings();
-      if (!st.weekly) return;
-      const r = await makeBackup('weekly');
       if (!st.email) return;
       const owners = await db.collection('users').where('role', '==', 'administrator').get();
       for (const o of owners.docs) {
@@ -217,8 +291,8 @@ module.exports = function (admin, db, platform) {
         await mailer.send(mailCreds(), to, tpl, 'backup-email');
       }
     } catch (e) {
-      logger.error('weeklyBackup failed', e);
-      await audit(null, 'backup-failed', 'Weekly backup failed: ' + String(e && e.message || e).slice(0, 200));
+      logger.error('weekly backup email failed', e); // the backup itself is saved; only the email copy failed
+      await audit(null, 'backup-email-failed', 'Weekly backup saved, but the email copy failed: ' + String(e && e.message || e).slice(0, 200));
     }
   });
   // ---- Daily managed export ------------------------------------------------------
@@ -228,7 +302,7 @@ module.exports = function (admin, db, platform) {
   // read. Off until the owner has made the bucket and turned it on (see
   // docs/RECOVERY.md). Restoring one is done with `gcloud firestore import`
   // into the staging project first, never straight into the live farm.
-  function projectId() { return process.env.GCLOUD_PROJECT || (admin.app().options && admin.app().options.projectId) || ''; }
+  function projectId() { try { return process.env.GCLOUD_PROJECT || (admin.options && admin.options.projectId) || (admin.app && admin.app().options.projectId) || ''; } catch (e) { return ''; } }
   function exportBucketName(st) { return st.exportBucket || (projectId() + '-firestore-backups'); }
   function adminClient() {
     const { v1 } = require('@google-cloud/firestore');
@@ -261,7 +335,7 @@ module.exports = function (admin, db, platform) {
     if (!hasMeta) return { state: 'failed', problem: 'export finished but its files are not in the bucket' };
     return { state: 'ok', docs, files: files.length, verifiedAtMs: Date.now() };
   }
-  const dailyExport = onSchedule({ schedule: '15 3 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', timeoutSeconds: 120 }, async () => {
+  const dailyExport = onSchedule({ schedule: '15 3 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', timeoutSeconds: 120, retryCount: 2 }, async () => {
     const st = await backupSettings();
     if (!st.dailyExport) return;
     try { await startExport(st); }
@@ -269,6 +343,7 @@ module.exports = function (admin, db, platform) {
       logger.error('dailyExport failed to start', e);
       await db.collection('meta').doc('backupStatus').set({ lastExport: { state: 'failed', startedAtMs: Date.now(), problem: String(e && e.message || e).slice(0, 300) } }, { merge: true });
       await audit(null, 'backup-failed', 'Daily export could not start: ' + String(e && e.message || e).slice(0, 200));
+      throw e; // let the scheduler retry; the morning check emails if it still failed
     }
   });
   // Every morning: check the last export and the last app backup; if
@@ -280,6 +355,17 @@ module.exports = function (admin, db, platform) {
       if (ex.state === 'failed') problems.push('The last daily export failed: ' + (ex.problem || 'unknown error') + '.');
       else if (!ex.startedAtMs || now - ex.startedAtMs > 30 * 3600 * 1000) problems.push('No daily export has started in the last 30 hours.');
       else if (ex.state === 'running') problems.push('The last daily export has not finished.');
+    }
+    const fail = status.lastAppBackupFailure;
+    if (fail && fail.atMs && (!status.lastAppBackup || !status.lastAppBackup.atMs || fail.atMs > status.lastAppBackup.atMs)) {
+      problems.push('The last backup attempt (' + (fail.reason || 'backup') + ') failed: ' + (fail.problem || 'unknown error') + '.');
+    }
+    const rs = status.restore;
+    if (rs && rs.inProgress && rs.untilMs && now > rs.untilMs) problems.push('A restore (' + (rs.name || '') + ') was cut off before it finished. Open Settings → Backup & data and run the restore again ("add back missing records" is safe to repeat).');
+    else if (rs && rs.result && rs.result.status === 'incomplete' && rs.finishedAtMs && now - rs.finishedAtMs < 48 * 3600 * 1000) problems.push('The last restore did not finish completely (' + ((rs.result.failedParts || []).concat(rs.result.backupGaps || []).join(', ') || 'see the change log') + ').');
+    const at = status.appBackupAttempt;
+    if (at && at.startedAtMs && !at.finishedAtMs && now - at.startedAtMs > 2 * 3600 * 1000 && !(fail && fail.atMs >= at.startedAtMs)) {
+      problems.push('A backup (' + (at.reason || 'backup') + ') started but never finished — it was probably cut off.');
     }
     if (st.weekly) {
       const ab = status.lastAppBackup || {};
@@ -306,17 +392,13 @@ module.exports = function (admin, db, platform) {
         await ref.set({ lastExport: status.lastExport }, { merge: true });
       }
     }
+    try { const rs = await db.collection('meta').doc('restoreStatus').get(); if (rs.exists) status.restore = rs.data(); } catch (e) { logger.error('health check: could not read restore status', e); }
     const problems = await healthProblems(st, status, Date.now());
     await ref.set({ lastCheck: { atMs: Date.now(), ok: !problems.length, problems } }, { merge: true });
     if (!problems.length) return;
     await audit(null, 'backup-alert', problems.join(' ').slice(0, 280));
-    const owners = await db.collection('users').where('role', '==', 'administrator').get();
-    for (const o of owners.docs) {
-      const to = o.data().email; if (!to) continue;
-      const tpl = mailer.templates.notification({ subject: 'Backup problem – Kenokip Farm – ' + nairobiISO(), title: 'Your farm backups need attention',
-        body: problems.join(' ') + ' Open the app → Settings → Backup & data to see the details, and press "Back up now" if the app backup is missing.' });
-      await mailer.send(mailCreds(), to, tpl, 'backup-alert').catch(function (e) { logger.error('backup alert email failed', e); });
-    }
+    await notifyAdmins('Backup problem – Kenokip Farm – ' + nairobiISO(), 'Your farm backups need attention',
+      problems.join(' ') + ' Open the app → Settings → Backup & data to see the details, and press "Back up now" if the app backup is missing.', 'backup-alert');
   });
 
   const listBackups = onCall({ region: 'us-central1' }, async (request) => {
@@ -326,7 +408,7 @@ module.exports = function (admin, db, platform) {
       const m = f.metadata || {}, cm = m.metadata || {};
       return { name: f.name, kb: Math.round(Number(m.size || 0) / 1024), reason: cm.reason || '', createdMs: m.timeCreated ? Date.parse(m.timeCreated) : 0,
         version: Number(cm.version || 2), docs: cm.docs != null ? Number(cm.docs) : null, errors: Number(cm.errors || 0), errorList: cm.errorList || '',
-        verified: cm.verified === 'yes' ? true : cm.verified === 'no' ? false : null };
+        verified: cm.verified === 'yes' ? true : cm.verified === 'no' ? false : null, fingerprint: cm.sha256 ? cm.sha256.slice(0, 12) : null };
     }).sort(function (a, b) { return b.createdMs - a.createdMs; });
     return { backups: list.slice(0, 40) };
   });
@@ -371,5 +453,5 @@ module.exports = function (admin, db, platform) {
 
   const migrateMoneyRecords = require('./money')(admin, db).migrateTrigger(platform, makeBackup);
 
-  return { makeBackup, BACKUP_SKIP, healthProblems, checkExport, triggers: { dailyExport, backupHealthCheck, migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
+  return { makeBackup, BACKUP_SKIP, INDEX, indexId, healthProblems, checkExport, pruneBackups, backupSettings, triggers: { dailyExport, backupHealthCheck, migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
 };

@@ -2,7 +2,7 @@
 // co-admin's to change; photo attachments follow record roles.
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'fs';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getBytes, deleteObject, listAll } from 'firebase/storage';
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip-p1',
   firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 },
@@ -90,6 +90,16 @@ await t('with "supervisors" set: farmhand can still add records', assertSucceeds
 await resetDel('owner');
 await t('with "owner" set: supervisor cannot delete', assertFails(updateDoc(farm(sup), {eggs: many(19)})));
 await t('with "owner" set: co-admin can delete', assertSucceeds(updateDoc(farm(co), {eggs: many(19)})));
+// Backup files and the backup list are server-only: no browser, not even the owner's, can read, replace or delete them.
+await env.withSecurityRulesDisabled(async c => { await uploadBytes(ref(c.storage(), 'backups/2026-12-20_1_manual.json.gz'), img); await setDoc(doc(c.firestore(), 'backupIndex/x'), { sha256: 'a' }); });
+await t('backup file: owner cannot read it directly', assertFails(getBytes(ref(owner.storage(), 'backups/2026-12-20_1_manual.json.gz'))));
+await t('backup file: owner cannot replace it', assertFails(uploadBytes(ref(owner.storage(), 'backups/2026-12-20_1_manual.json.gz'), img)));
+await t('backup file: owner cannot delete it', assertFails(deleteObject(ref(owner.storage(), 'backups/2026-12-20_1_manual.json.gz'))));
+await t('backup folder: nobody can list it', assertFails(listAll(ref(co.storage(), 'backups'))));
+await t('backup list (fingerprints): owner cannot change it', assertFails(setDoc(doc(owner.firestore(), 'backupIndex/x'), { sha256: 'b' })));
+await t('restore status: owner and co-admin can read it', assertSucceeds(getDoc(doc(co.firestore(), 'meta/restoreStatus'))));
+await t('restore status: staff cannot read it', assertFails(getDoc(doc(fin.firestore(), 'meta/restoreStatus'))));
+await t('restore status: nobody can write it', assertFails(setDoc(doc(owner.firestore(), 'meta/restoreStatus'), { inProgress: false })));
 
 await env.cleanup();
 console.log(fails ? fails + ' failed' : 'All P1 rule checks passed.');

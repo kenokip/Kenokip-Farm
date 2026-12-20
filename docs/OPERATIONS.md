@@ -174,7 +174,7 @@ enforce it.
 
 ## 6. Checking changes before they go live
 
-The `tests/` folder holds about 500 automated checks: saving and offline
+The `tests/` folder holds about 580 automated checks: saving and offline
 behaviour, every main feature, all pages on phone/tablet/laptop, and the
 security rules in the official Firebase emulator. See
 [tests/README.md](../tests/README.md):

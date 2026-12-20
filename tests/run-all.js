@@ -33,6 +33,7 @@ allOk = run('Server change log (unit)', process.execPath, ['unit/audit.test.js']
 allOk = run('Test copy (staging) safety (unit)', process.execPath, ['unit/staging.test.js'], __dirname) && allOk;
 allOk = run('2-step sign-in (unit)', process.execPath, ['unit/mfa.test.js'], __dirname) && allOk;
 allOk = run('App Check switch (unit)', process.execPath, ['unit/appcheck.test.js'], __dirname) && allOk;
+allOk = run('Backup scope (unit)', process.execPath, ['unit/backupscope.test.js'], __dirname) && allOk;
 ['saving','saving-reopen','features','animals','money-move','business','employees','shifts','sectors','reports','devices','payments','staff-settings','recovery','mfa'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });
@@ -42,7 +43,7 @@ if(process.argv.indexOf('--rules')!==-1){
   ['firestore.rules','storage.rules'].forEach(function(f){ fs.copyFileSync(path.join(__dirname,'..',f), path.join(__dirname,'rules',f)); });
   const npx = process.platform==='win32' ? 'npx.cmd' : 'npx';
   allOk = run('Security rules + backend (emulator)', npx, ['firebase','emulators:exec','--only','firestore,storage,auth','--project','demo-kenokip',
-    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node hrtrig.test.mjs && node backup.test.mjs && node restore.test.mjs && node p1.test.mjs && node mfa.test.mjs && node resetmfa.test.cjs'], path.join(__dirname,'rules')) && allOk;
+    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node hrtrig.test.mjs && node backup.test.mjs && node restore.test.mjs && node dr.test.mjs && node p1.test.mjs && node mfa.test.mjs && node resetmfa.test.cjs && node tools.test.cjs'], path.join(__dirname,'rules')) && allOk;
 }
 console.log(allOk ? '\nAll checks passed.' : '\nSome checks failed — see above.');
 process.exit(allOk ? 0 : 1);

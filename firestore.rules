@@ -604,6 +604,11 @@ service cloud.firestore {
       allow read: if isAdminLevel();
       allow write: if false;
     }
+    // Restore progress and result (functions/restore.js). Server-only.
+    match /meta/restoreStatus {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
     // Farm Settings (functions/farmsettings.js). Profile is public (name,
     // logo, contacts used on public pages); KRA PIN etc. team-only; backup
     // settings and archive index owner / co-admin. Functions write all.

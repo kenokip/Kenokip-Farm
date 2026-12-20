@@ -16,7 +16,8 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | [AUDIT.md](AUDIT.md) | The December 2026 platform review: problems found, what was changed in each phase, how it was tested, what is still open |
 | [../tests/README.md](../tests/README.md) | Running the automated checks before a change goes live |
 | [PHASE-2B-REPORT.md](PHASE-2B-REPORT.md) | Phase 2B: staging, backups and restore, API key, App Check, 2-step sign-in; owner actions, deploy and rollback |
-| [RECOVERY.md](RECOVERY.md) | Point-in-time recovery, daily export, *Restore everything*, backup health alerts, restore drills |
+| [BACKUP-DR-REPORT.md](BACKUP-DR-REPORT.md) | Backup and disaster recovery: audit, what was built and tested, owner steps, remaining risks |
+| [RECOVERY.md](RECOVERY.md) | Point-in-time recovery, daily export, *Restore everything* and its checks, alerts, staging drill, protecting backups, compromised accounts |
 | [MFA.md](MFA.md) | 2-step sign-in: who it covers, rollout plan, recovery after a lost phone |
 | [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md) | Restricting the web API key; App Check monitoring and enforcement plan |
 | [PLAN-NEXT.md](PLAN-NEXT.md) | Plan for the remaining findings: dependencies, contact privacy, CSP, per-record collections, functions region |
