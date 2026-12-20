@@ -1,0 +1,11 @@
+{
+  "name": "kenokip-region-probe",
+  "private": true,
+  "description": "Staging-only latency probe for choosing a Cloud Functions region. Not part of the app. See docs/REGION-REPORT.md.",
+  "main": "index.js",
+  "engines": { "node": "22" },
+  "dependencies": {
+    "firebase-admin": "^13.10.0",
+    "firebase-functions": "^6.6.0"
+  }
+}

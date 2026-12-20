@@ -11,6 +11,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const logger = require('firebase-functions/logger');
 const { sendUrgentPush } = require('./push');
+const { claimOnce, scheduleKey, pruneClaims } = require('./once');
 
 const MONEY_ROLES = { administrator: 1, coadmin: 1 };
 function str(v, max) { return String(v == null ? '' : v).replace(/\u0000/g, '').trim().slice(0, max || 120); }
@@ -200,10 +201,12 @@ module.exports = function (admin, db, platform) {
     if (!r.sent) throw new HttpsError('unavailable', 'The email could not be sent — check Team → Email delivery.');
     return { ok: true };
   });
-  const dailySummary = onSchedule({ schedule: '30 19 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async () => {
+  const dailySummary = onSchedule({ schedule: '30 19 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async (event) => {
+    if (!(await claimOnce(db, scheduleKey('dailySummary', event)))) return;
     try { const st = await summarySettings(); if (st.daily) { const r = await sendSummary('daily'); logger.info('daily summary', r.sent, '/', r.total); } } catch (e) { logger.error('dailySummary failed', e); }
   });
-  const weeklySummary = onSchedule({ schedule: '20 7 * * 1', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async () => {
+  const weeklySummary = onSchedule({ schedule: '20 7 * * 1', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async (event) => {
+    if (!(await claimOnce(db, scheduleKey('weeklySummary', event)))) return;
     try { const st = await summarySettings(); if (st.weekly) { const r = await sendSummary('weekly'); logger.info('weekly summary', r.sent, '/', r.total); } } catch (e) { logger.error('weeklySummary failed', e); }
   });
 
@@ -217,6 +220,8 @@ module.exports = function (admin, db, platform) {
         const batch = db.batch(); old.docs.forEach(function (d) { batch.delete(d.ref); }); await batch.commit();
       }
     } catch (e) { logger.error('pruneNotifications failed', e); }
+    // "Already handled" markers (once.js) older than a week.
+    try { await pruneClaims(db); } catch (e) { logger.error('pruning eventClaims failed', e); }
   });
 
   return { triggers: { sendAnnouncement, saveSummarySettings, sendSummaryNow, dailySummary, weeklySummary, pruneNotifications }, buildSummary, summarySections };

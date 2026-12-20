@@ -1,0 +1,10 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "regionprobe",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", "*.log"]
+    }
+  ]
+}

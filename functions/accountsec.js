@@ -19,6 +19,7 @@
 'use strict';
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { claimOnce, eventKey } = require('./once');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const logger = require('firebase-functions/logger');
 const crypto = require('crypto');
@@ -211,6 +212,7 @@ module.exports = function (admin, db, platform, security, mfa) {
   const onAccountEvent = onDocumentCreated({ document: 'accountEvents/{id}', region: 'us-central1', secrets: MAIL_SECRETS }, async (event) => {
     const d = event.data && event.data.data();
     if (!d || !d.notify || !Array.isArray(d.notify.to)) return;
+    if (!(await claimOnce(db, eventKey(event)))) return;
     const results = [];
     for (const to of d.notify.to) {
       try {

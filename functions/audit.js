@@ -11,6 +11,7 @@
 
 const { onDocumentWrittenWithAuthContext } = require('firebase-functions/v2/firestore');
 const logger = require('firebase-functions/logger');
+const { claimOnce, eventKey, scheduleKey, pruneClaims } = require('./once');
 
 const KEEP_RECORDS = 25;          // removed/changed records copied per entry
 const RECORD_CHARS = 3000;        // size cap for each copied record
@@ -120,6 +121,8 @@ module.exports = function (admin, db) {
       action, detail: String(detail).slice(0, 300), source: 'server', authType: event.authType || null,
       docPath: event.document || null,
     }, extra);
+    // One entry per change, even if the event is delivered twice.
+    if (!(await claimOnce(db, eventKey(event)))) return null;
     try { await db.collection('auditLog').add(entry); }
     catch (e) { logger.error('audit write failed', { action, error: String(e && e.message || e) }); }
     return entry;

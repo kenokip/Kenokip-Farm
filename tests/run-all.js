@@ -36,6 +36,7 @@ allOk = run('Account security (unit)', process.execPath, ['unit/accountsec.test.
 allOk = run('App Check switch (unit)', process.execPath, ['unit/appcheck.test.js'], __dirname) && allOk;
 allOk = run('Backup scope (unit)', process.execPath, ['unit/backupscope.test.js'], __dirname) && allOk;
 allOk = run('Employee directory (unit)', process.execPath, ['unit/staffdir.test.js'], __dirname) && allOk;
+allOk = run('Function regions (unit)', process.execPath, ['unit/region.test.js'], __dirname) && allOk;
 ['saving','saving-reopen','features','animals','money-move','business','employees','directory','shifts','sectors','reports','pdf','devices','payments','staff-settings','recovery','mfa','stepup'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });

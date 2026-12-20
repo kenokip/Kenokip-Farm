@@ -22,6 +22,8 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | [ACCOUNT-SECURITY-REPORT.md](ACCOUNT-SECURITY-REPORT.md) | MFA and account security: assessment, what was built, tests, deployment status, owner steps, risks |
 | [EMPLOYEE-DIRECTORY-REPORT.md](EMPLOYEE-DIRECTORY-REPORT.md) | Employee directory: profiles, private and emergency contacts, departments, supervisors, who sees what, history, tests, owner steps |
 | [DEPENDENCY-REPORT.md](DEPENDENCY-REPORT.md) | Dependencies: inventory, vulnerabilities found and fixed, what was kept and why, Dependabot and CI checks, upgrade and rollback steps |
+| [REGION-REPORT.md](REGION-REPORT.md) | Cloud Functions regions: inventory, data locations, region comparison, duplicate protection, migration plan, staging tests, owner steps |
+| [FUNCTION-INVENTORY.md](FUNCTION-INVENTORY.md) | Every Cloud Function with its region, trigger, memory, timeout and retries (generated from the code) |
 | [drills/AUTH-DRILL.md](drills/AUTH-DRILL.md) | Sign-in security drill on the test copy (the 10 checks) |
 | [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md) | Restricting the web API key; App Check monitoring and enforcement plan |
 | [PLAN-NEXT.md](PLAN-NEXT.md) | Plan for the remaining findings: dependencies, contact privacy, CSP, per-record collections, functions region |
