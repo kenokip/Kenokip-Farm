@@ -26,7 +26,7 @@ by a small stand-in (`e2e/fake-firebase.js`) loaded with made-up sample data
 
 ```bash
 cd tests
-npm install
+npm ci                            # exactly the versions in package-lock.json
 npx playwright install chromium   # first time only
 
 npm test              # unit + end-to-end (about 5 minutes)
@@ -35,7 +35,7 @@ npm test              # unit + end-to-end (about 5 minutes)
 To also run the security-rule and backend tests (needs Java 11+):
 
 ```bash
-(cd ../functions && npm install)   # the backend tests load the real functions code
+(cd ../functions && npm ci)     # the backend tests load the real functions code
 npm run test:all
 ```
 

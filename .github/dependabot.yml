@@ -1,0 +1,62 @@
+# Dependabot: opens pull requests for package updates. It never merges or
+# deploys anything — each pull request runs the full test suite (tests.yml)
+# and waits for a person to review and merge it. Netlify and Firebase only
+# get a change after that merge and the usual deploy steps
+# (docs/DEPENDENCY-REPORT.md, "Maintenance").
+version: 2
+updates:
+  # Cloud Functions (the server). Minor and patch updates come grouped in
+  # one weekly pull request. Major versions come one per pull request so
+  # each can be reviewed on its own; the ones that need code changes first
+  # (see the report) are held back here.
+  - package-ecosystem: npm
+    directory: /functions
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Nairobi
+    open-pull-requests-limit: 5
+    labels: [dependencies, functions]
+    groups:
+      functions-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Needs the move to the modular Admin API first (admin.auth() and
+      # admin.firestore() were removed in 14). Planned separately.
+      - dependency-name: firebase-admin
+        update-types: [version-update:semver-major]
+      # Version 7 moves webhooks to Express 5; planned with firebase-admin 14.
+      - dependency-name: firebase-functions
+        update-types: [version-update:semver-major]
+      # Follows firebase-admin (it must match the copy inside it).
+      - dependency-name: "@google-cloud/firestore"
+        update-types: [version-update:semver-major]
+      # node-fetch 3 is ESM-only; the payment code would move to Node's own
+      # fetch instead (planned).
+      - dependency-name: node-fetch
+        update-types: [version-update:semver-major]
+
+  # Test tools (only run in CI and on a developer's computer, never shipped).
+  - package-ecosystem: npm
+    directory: /tests
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Nairobi
+    open-pull-requests-limit: 3
+    labels: [dependencies, tests]
+    groups:
+      test-tools-minor-and-patch:
+        update-types: [minor, patch]
+
+  # GitHub Actions used by the workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies, ci]
+    groups:
+      actions:
+        patterns: ["*"]

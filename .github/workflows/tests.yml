@@ -38,17 +38,19 @@ jobs:
         working-directory: functions
         run: npm ci
 
+      # npm ci: installs exactly what package-lock.json lists, and fails if
+      # the lockfile and package.json disagree.
       - name: Install test packages
         working-directory: tests
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
 
       - name: Cache emulator downloads
         uses: actions/cache@v4
         with:
           path: ~/.cache/firebase/emulators
-          key: firebase-emulators-${{ runner.os }}-${{ hashFiles('tests/package.json') }}
+          key: firebase-emulators-${{ runner.os }}-${{ hashFiles('tests/package-lock.json') }}
 
       - name: Run all checks
         working-directory: tests
