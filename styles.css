@@ -2009,3 +2009,34 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
 .acct-sec-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:6px 0 8px}
 .acct-sec-tiles .stat-tile{border:1px solid var(--border-soft);border-radius:10px;padding:10px}
 .acct-sec-tiles .stat-num{font-size:22px;font-weight:700}
+/* Employee directory */
+.dir-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.dir-toolbar .field{flex:1 1 170px;width:auto;min-width:0}
+.dir-toolbar input[type=search]{flex:2 1 220px}
+.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.dir-card{display:flex;gap:14px;align-items:flex-start;margin:0;min-width:0}
+.dir-card-off{opacity:.7}
+.dir-card-av{background:none;border:0;padding:0;cursor:pointer;border-radius:50%;flex:none}
+.dir-card-body{flex:1;min-width:0}
+.dir-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dir-name{font-weight:700;font-size:15px;text-align:left;overflow-wrap:anywhere}
+.dir-job{margin-top:4px}
+.dir-line{margin-top:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.dir-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.dir-actions a.btn{text-decoration:none}
+.dir-depts summary{cursor:pointer;list-style:none}
+.dir-depts summary::-webkit-details-marker{display:none}
+.emp-head{display:flex;gap:14px;align-items:center;margin:4px 0 6px}
+.emp-rows{display:grid;gap:2px}
+.emp-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border-soft);font-size:14px}
+.emp-row>span{color:var(--ink-2);flex:none}
+.emp-row>strong{font-weight:600;text-align:right;overflow-wrap:anywhere;min-width:0}
+.emp-history{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.emp-history li{border-left:3px solid var(--border-soft);padding:2px 0 2px 10px;font-size:13.5px}
+.dept-row{display:grid;grid-template-columns:1.3fr 1fr 1fr auto;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid var(--border-soft)}
+.dept-active{white-space:nowrap;margin-bottom:8px}
+@media (max-width:640px){
+  .dir-grid{grid-template-columns:1fr}
+  .dept-row{grid-template-columns:1fr 1fr}
+  .dir-toolbar .field{flex:1 1 100%}
+}

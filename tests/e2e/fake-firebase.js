@@ -17,7 +17,7 @@
     var depth = path.split('/').length + 1;
     return Object.keys(docs).filter(function(k){ return k.indexOf(path+'/')===0 && k.split('/').length===depth && docs[k]!==undefined; })
       .map(function(k){ var d = clone(docs[k]); return {id:k.split('/').pop(), exists:true, data:function(){ return clone(d); }, ref:docRef(k)}; })
-      .filter(function(d){ var v = d.data(); return (filters||[]).every(function(f){ return f[1]==='==' ? v[f[0]]===f[2] : (f[1]==='!=' ? v[f[0]]!==f[2] : true); }); });
+      .filter(function(d){ var v = d.data(); return (filters||[]).every(function(f){ return f[1]==='==' ? v[f[0]]===f[2] : (f[1]==='!=' ? v[f[0]]!==f[2] : (f[1]==='array-contains' ? (Array.isArray(v[f[0]]) && v[f[0]].indexOf(f[2])>=0) : true)); }); });
   }
   function qsnapOf(path, filters){ var ds = colDocs(path, filters); return { docs:ds, empty:!ds.length, size:ds.length, forEach:function(fn){ ds.forEach(fn); }, docChanges:function(){return [];}, metadata:{fromCache:false, hasPendingWrites:false} }; }
   function notifyCol(docPath){

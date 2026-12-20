@@ -20,6 +20,7 @@ const { roleClaimsFor } = require('./mfa');
 const logger = require('firebase-functions/logger');
 const { describeDevice } = require('./deviceInfo');
 const accountsec = require('./accountsec');
+const staffdir = require('./staffdir');
 const { sendUrgentPush } = require('./push');
 
 const JOB_TITLES = ['supervisor', 'vet', 'financial', 'farmhand', 'technician'];
@@ -31,7 +32,8 @@ const GENDERS = ['female', 'male', 'unspecified'];
 // Matches storageBucket in the app's Firebase config (index.html/sw.js) —
 // used only to check a submitted photoURL actually points at this app's own
 // bucket, under this exact caller's own folder (see updateOwnProfile).
-const STORAGE_BUCKET = 'kenokip-farm.firebasestorage.app';
+// The project's own bucket (so the test copy accepts its own photos too).
+const STORAGE_BUCKET = (function () { try { return JSON.parse(process.env.FIREBASE_CONFIG || '{}').storageBucket || 'kenokip-farm.firebasestorage.app'; } catch (e) { return 'kenokip-farm.firebasestorage.app'; } })();
 
 function genId(prefix) {
   return prefix + '_' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-5);
@@ -213,7 +215,20 @@ module.exports = function (admin, db) {
       createdBy: auth.uid,
     };
     if (about) newUserDoc.about = about;
+    // One employee ID for the person: a payroll record with the same email
+    // and no account yet is linked to this account and keeps its number
+    // (see staffdir.js), so the directory and payroll don't hold two people.
+    try {
+      const pay = await db.collection('payrollEmployees').where('email', '==', email).get();
+      const free = pay.docs.find(function (x) { return !x.data().uid; });
+      if (free) {
+        await free.ref.set({ uid: userRecord.uid }, { merge: true });
+        if (free.data().employeeNo) newUserDoc.employeeNo = free.data().employeeNo;
+      }
+      if (!newUserDoc.employeeNo) newUserDoc.employeeNo = await staffdir.employeeNoFor(db, userRecord.uid, null);
+    } catch (e) { logger.warn('employee ID for new account', e); }
     await db.collection('users').doc(userRecord.uid).set(newUserDoc);
+    await db.collection('staffProfiles').doc(userRecord.uid).set({ employmentStatus: 'active', updatedAtMs: Date.now(), updatedBy: auth.uid }, { merge: true });
     await auditTeam(auth, 'team-member-added', (name || email) + ' as ' + (role === 'coadmin' ? 'Co-Administrator' : jobTitle));
     return { ok: true, uid: userRecord.uid };
   });
@@ -387,10 +402,25 @@ module.exports = function (admin, db) {
       // through, the delete attempt below already tolerates a missing Auth
       // record.
     }
-    await accountsec.requireStepUp(request, "delete a team member's account");
-    try { await admin.auth().deleteUser(uid); } catch (err) { logger.error('deleteStaffAccount auth error', err); }
-    await db.collection('users').doc(uid).delete();
-    await auditTeam(auth, 'team-member-removed', uid);
+    await accountsec.requireStepUp(request, "remove a team member");
+    // Leaving the farm doesn't erase anyone: their sign-in is switched off
+    // and they are marked "Left", but the team record, payroll, payslips,
+    // attendance and history all stay (and the account can be reopened).
+    try {
+      await admin.auth().updateUser(uid, { disabled: true });
+      await admin.auth().revokeRefreshTokens(uid);
+    } catch (err) { logger.error('deleteStaffAccount auth error', err); }
+    const before = await db.collection('users').doc(uid).get();
+    const bd = before.exists ? before.data() : {};
+    const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+    await db.collection('users').doc(uid).set({ disabled: true, inactive: true, leftAtMs: Date.now() }, { merge: true });
+    const prof = await db.collection('staffProfiles').doc(uid).get();
+    const pd = prof.exists ? prof.data() : {};
+    await db.collection('staffProfiles').doc(uid).set({ employmentStatus: 'left', endDate: pd.endDate || today, updatedAtMs: Date.now(), updatedBy: auth.uid }, { merge: true });
+    const byName = (await db.collection('users').doc(auth.uid).get()).data();
+    await db.collection('staffHistory').add({ uid, atMs: Date.now(), byUid: auth.uid, byName: byName ? (byName.name || byName.email || null) : null, kind: 'status',
+      label: 'Employment status', from: pd.employmentStatus || (bd.disabled ? 'suspended' : 'active'), to: 'Left the farm', reason: null, confidential: false });
+    await auditTeam(auth, 'team-member-removed', (bd.name || bd.email || uid) + ' (sign-in closed, records kept)');
     return { ok: true };
   });
 

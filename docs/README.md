@@ -20,6 +20,7 @@ Step-by-step guides for setting up and running Kenokip Farm. Start with
 | [RECOVERY.md](RECOVERY.md) | Point-in-time recovery, daily export, *Restore everything* and its checks, alerts, staging drill, protecting backups, compromised accounts |
 | [MFA.md](MFA.md) | 2-step sign-in: who it covers, rollout plan, recovery after a lost phone |
 | [ACCOUNT-SECURITY-REPORT.md](ACCOUNT-SECURITY-REPORT.md) | MFA and account security: assessment, what was built, tests, deployment status, owner steps, risks |
+| [EMPLOYEE-DIRECTORY-REPORT.md](EMPLOYEE-DIRECTORY-REPORT.md) | Employee directory: profiles, private and emergency contacts, departments, supervisors, who sees what, history, tests, owner steps |
 | [drills/AUTH-DRILL.md](drills/AUTH-DRILL.md) | Sign-in security drill on the test copy (the 10 checks) |
 | [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md) | Restricting the web API key; App Check monitoring and enforcement plan |
 | [PLAN-NEXT.md](PLAN-NEXT.md) | Plan for the remaining findings: dependencies, contact privacy, CSP, per-record collections, functions region |

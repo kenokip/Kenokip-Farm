@@ -50,7 +50,7 @@ ok(!b.collections.security && !JSON.stringify(b).includes('SECRET-HASH'), 'passw
 ok(!b.collections.privateProfiles && !JSON.stringify(b).includes('1990-01-01'), 'dates of birth left out');
 const missing = ruleCols.concat(extra).filter(c => !(c in b.collections) && !(c in fs.BACKUP_SKIP) && !['farms', 'meta', 'finance'].includes(c));
 ok(missing.length === 0, 'every collection is either backed up or deliberately skipped' + (missing.length ? ' — missing: ' + missing.join(', ') : ''));
-for (const c of ['staffProfiles', 'attendance', 'leaveRequests', 'duties', 'performanceReviews', 'users', 'auditLog', 'messages'])
+for (const c of ['staffProfiles', 'staffPrivate', 'staffConfidential', 'staffHistory', 'attendance', 'leaveRequests', 'duties', 'performanceReviews', 'users', 'auditLog', 'messages'])
   ok(Array.isArray(b.collections[c]) && b.collections[c].length >= 1, c + ' included');
 ok(md.metadata && md.metadata.version === '3' && Number(md.metadata.docs) === r.docs && md.metadata.errors === '0', 'file details record version, record count and errors');
 ok(audits.length === 0, 'a complete backup writes no warning');

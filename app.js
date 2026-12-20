@@ -8830,7 +8830,7 @@
   //   performanceReviews/{id} written by a manager, optionally shared
   // Managers = administrator & co-administrator; team leads = managers and
   // supervisors. Everyone else sees only their own records.
-  var hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] };
+  var hr = { profiles:{}, priv:{}, attendance:[], leave:[], duties:[], reviews:[] };
   var hrSyncKey = null, hrUnsubs = [];
   var LEAVE_TYPES = [['annual','Annual leave'],['sick','Sick leave'],['compassionate','Compassionate leave'],['maternity','Maternity leave'],['paternity','Paternity leave'],['unpaid','Unpaid leave'],['other','Other']];
   var ATT_STATUSES = [['present','Present','good'],['late','Late','warn'],['half','Half day','warn'],['absent','Absent','bad'],['leave','On leave','info'],['off','Day off','info']];
@@ -8859,7 +8859,7 @@
   }
   function leaveAllowance(uid){ var p = staffProfile(uid); return p.leaveDays!=null && p.leaveDays!=='' ? Number(p.leaveDays) : DEFAULT_LEAVE_DAYS; }
 
-  function stopHrSync(){ hrUnsubs.forEach(function(u){ try{ u(); }catch(e){} }); hrUnsubs = []; hrSyncKey = null; hr = { profiles:{}, attendance:[], leave:[], duties:[], reviews:[] }; }
+  function stopHrSync(){ hrUnsubs.forEach(function(u){ try{ u(); }catch(e){} }); hrUnsubs = []; hrSyncKey = null; hr = { profiles:{}, priv:{}, attendance:[], leave:[], duties:[], reviews:[] }; }
   function startHrSync(){
     if(!db || !currentUser || !currentUser.role) return;
     var key = currentUser.uid+'|'+(isHrManagerUI()?'mgr':(isTeamLeadUI()?'lead':'self'));
@@ -8868,8 +8868,19 @@
     var uid = currentUser.uid;
     function listen(q, apply){ hrUnsubs.push(q.onSnapshot(function(snap){ apply(snap); render(); }, function(){ /* keep last known */ })); }
     function rows(snap){ var out = []; snap.forEach(function(d){ out.push(Object.assign({id:d.id}, d.data())); }); return out; }
-    if(isHrManagerUI()) listen(db.collection('staffProfiles'), function(snap){ hr.profiles = {}; snap.forEach(function(d){ hr.profiles[d.id] = d.data(); }); });
-    else hrUnsubs.push(db.collection('staffProfiles').doc(uid).onSnapshot(function(d){ hr.profiles = {}; if(d.exists) hr.profiles[uid] = d.data(); render(); }, function(){}));
+    if(isHrManagerUI()){
+      listen(db.collection('staffProfiles'), function(snap){ hr.profiles = {}; snap.forEach(function(d){ hr.profiles[d.id] = d.data(); }); });
+      listen(db.collection('staffPrivate'), function(snap){ hr.priv = {}; snap.forEach(function(d){ hr.priv[d.id] = d.data(); }); });
+    } else {
+      // Own employment record, plus those of the people this account
+      // leads (as their supervisor or department head) — the rules allow
+      // exactly these. Private contacts: only one's own.
+      var ownProf = null, ledProfs = {};
+      var mergeProfs = function(){ hr.profiles = Object.assign({}, ledProfs); if(ownProf) hr.profiles[uid] = ownProf; };
+      hrUnsubs.push(db.collection('staffProfiles').doc(uid).onSnapshot(function(d){ ownProf = d.exists ? d.data() : null; mergeProfs(); render(); }, function(){}));
+      listen(db.collection('staffProfiles').where('leadUids','array-contains',uid), function(snap){ ledProfs = {}; snap.forEach(function(d){ ledProfs[d.id] = d.data(); }); mergeProfs(); });
+      hrUnsubs.push(db.collection('staffPrivate').doc(uid).onSnapshot(function(d){ hr.priv = {}; if(d.exists) hr.priv[uid] = d.data(); render(); }, function(){}));
+    }
     var since = toISO(startOfMonth(addDays(startOfMonth(new Date()), -1)));
     listen(isTeamLeadUI() ? db.collection('attendance').where('date','>=',since) : db.collection('attendance').where('uid','==',uid), function(snap){ hr.attendance = rows(snap); });
     listen(isHrManagerUI() ? db.collection('leaveRequests') : db.collection('leaveRequests').where('uid','==',uid), function(snap){ hr.leave = rows(snap); });
@@ -8883,25 +8894,6 @@
   }
   function staffOptionsHTML(cur, includeEmpty){
     return (includeEmpty ? '<option value="">Choose a person…</option>' : '')+staffList().map(function(u){ return '<option value="'+esc(u.uid)+'" '+(cur===u.uid?'selected':'')+'>'+esc(staffName(u))+(staffDept(u.uid)?' · '+esc(staffDept(u.uid)):'')+'</option>'; }).join('');
-  }
-
-  // ---- HR details (manager) ----
-  function staffHrFormHtml(uid){
-    var u = staffByUid(uid), p = staffProfile(uid);
-    var depts = {}; Object.keys(hr.profiles).forEach(function(k){ if(hr.profiles[k].department) depts[hr.profiles[k].department] = 1; });
-    ['Poultry','Dairy','Livestock','Crops','Office & finance','Maintenance','Security'].forEach(function(d){ depts[d] = 1; });
-    var inp = function(name, label, type, ph){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(p[name]==null?'':p[name])+'" placeholder="'+esc(ph||'')+'" maxlength="80"></div>'; };
-    return '<div class="modal-head"><h3>HR details — '+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
-      '<p class="hint" style="margin:0">'+esc(roleLabel(u||{}))+' · Only you and the co-administrator can see this; '+esc(staffName(u))+' sees their own.</p>'+
-      '<form data-form="staff-hr"><input type="hidden" name="uid" value="'+esc(uid)+'">'+
-        '<div class="field-grid"><div class="field-row"><label>Department</label><input class="field" name="department" list="dept-list" value="'+esc(p.department||'')+'" maxlength="40"><datalist id="dept-list">'+Object.keys(depts).sort().map(function(d){ return '<option value="'+esc(d)+'">'; }).join('')+'</datalist></div>'+
-          inp('startDate','Start date','date')+'</div>'+
-        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Contract</label><select class="field" name="contract">'+[['permanent','Permanent'],['contract','Fixed-term contract'],['casual','Casual / daily'],['intern','Intern / attachment']].map(function(o){ return '<option value="'+o[0]+'" '+(p.contract===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
-          '<div class="field-row"><label>Annual leave (days a year)</label><input class="field" type="number" min="0" max="60" name="leaveDays" value="'+esc(p.leaveDays==null?DEFAULT_LEAVE_DAYS:p.leaveDays)+'"></div></div>'+
-        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyName','Emergency contact')+inp('emergencyPhone','Emergency phone','tel')+'</div>'+
-        '<div class="field-row" style="margin-top:12px"><label>Notes</label><input class="field" name="notes" maxlength="300" value="'+esc(p.notes||'')+'"></div>'+
-        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
-      '</form>';
   }
 
   // ---- Working hours, shifts and check-out ------------------------------
@@ -10498,6 +10490,10 @@
   function initDirectorySync(){
     if(directorySyncStarted || !db || !currentUser) return;
     directorySyncStarted = true;
+    db.collection('meta').doc('departments').onSnapshot(function(d){
+      staffDepartments = d.exists && Array.isArray(d.data().list) ? d.data().list : [];
+      if(ui.section==='directory') render();
+    }, function(){});
     db.collection('users').onSnapshot(function(snap){
       teamUsers = [];
       snap.forEach(function(doc){ teamUsers.push(Object.assign({uid:doc.id}, doc.data())); });
@@ -12761,7 +12757,7 @@
     else if(ck) rows.push('<li>Morning check '+relTime(ck.atMs)+': <span class="status good">all fine</span></li>');
     return '<h4 class="fp-sub">Backup health</h4><ul class="hint" style="margin:0 0 10px;padding-left:18px;line-height:1.7">'+rows.join('')+'</ul>';
   }
-  var RESTORE_PART_NAMES = { farm:'Farm record (animals, eggs, feed, health…)', meta:'Settings', finance:'Finance portal ledger', incomes:'Income', expenses:'Expenses', staffProfiles:'HR details', payrollEmployees:'Payroll (with salary history)', users:'Team list', auditLog:'Activity log' };
+  var RESTORE_PART_NAMES = { farm:'Farm record (animals, eggs, feed, health…)', meta:'Settings', finance:'Finance portal ledger', incomes:'Income', expenses:'Expenses', staffProfiles:'Employment records', staffPrivate:'Private & emergency contacts', staffConfidential:'HR notes', staffHistory:'Employee profile history', payrollEmployees:'Payroll (with salary history)', users:'Team list', auditLog:'Activity log' };
   function restorePreviewHtml(name, d){
     var names = RESTORE_PART_NAMES, b = d.backup || {}, ig = b.integrity || {};
     var when = b.createdAtMs ? fmtDate(new Date(b.createdAtMs), {weekday:'short', day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : esc(String(b.createdAt||'').slice(0,16).replace('T',' '));
@@ -13097,6 +13093,7 @@
   }
   function teamPanel(){
     if(!isAdminLevel()) return '<div class="empty">'+ICONS.empty+'<div>Only the administrator can manage the team.</div></div>';
+    maybeMigrateStaff();
     var teamSorted = teamUsers.slice().sort(function(a,b){ return (a.email||'').localeCompare(b.email||''); });
     var teamPage = paginate('team-list', teamSorted);
     var rows = teamPage.items.map(function(u){
@@ -13104,7 +13101,7 @@
       var pillAdmin = u.role==='administrator' || u.role==='coadmin';
       return '<tr><td>'+esc(u.name||'—')+'</td><td>'+esc(u.email||'—')+'</td>'+
         '<td><span class="role-pill '+(pillAdmin?'admin':'')+'">'+esc(roleLabel(u))+'</span></td>'+
-        '<td>'+(u.disabled?'<span class="pill" style="background:var(--bad-tint); color:var(--bad)">Disabled</span>':'<span class="pill" style="background:var(--good-tint); color:var(--good)">Active</span>')+'</td>'+
+        '<td>'+(u.inactive?'<span class="pill" style="background:var(--bad-tint); color:var(--bad)">Left</span>':u.disabled?'<span class="pill" style="background:var(--bad-tint); color:var(--bad)">Disabled</span>':'<span class="pill" style="background:var(--good-tint); color:var(--good)">Active</span>')+'</td>'+
         '<td><div class="row-actions">'+
           (u.role==='administrator' || isSelf ? '<span class="hint">—</span>' :
             '<button class="btn sm" data-action="open-edit-name:'+u.uid+'">Edit name &amp; gender</button>'+
@@ -13112,7 +13109,7 @@
             '<button class="btn sm" data-action="open-reset-password:'+u.uid+'">Reset password</button>'+
             '<button class="btn sm" data-action="send-reset-link:'+u.uid+'" title="Email them a link to choose a new password">Email reset link</button>'+
             '<button class="btn sm" data-action="toggle-staff:'+u.uid+'">'+(u.disabled?'Enable':'Disable')+'</button>'+
-            '<button class="icon-btn" data-action="delete-staff:'+u.uid+'">'+ICONS.trash+'</button>')+
+            (u.inactive ? '' : '<button class="icon-btn" data-action="delete-staff:'+u.uid+'" title="Mark as left (keeps their records)" aria-label="Mark as left">'+ICONS.trash+'</button>'))+
         '</div></td></tr>';
     }).join('');
 
@@ -13379,9 +13376,67 @@
     var mine = teamUsers.find(function(u){ return currentUser && u.uid===currentUser.uid; });
     return mine && mine.photoURL;
   }
+  /* ============================= EMPLOYEE DIRECTORY (profiles, departments, contacts, history) ============================= */
+  // The directory card (users/{uid}) is the work information the whole
+  // team sees. The employment record (hr.profiles), private and emergency
+  // contacts (hr.priv), HR notes and the profile history are each kept
+  // separately and only reach the people firestore.rules allows — see
+  // functions/staffdir.js. Every change goes through those functions.
+  var EMP_STATUSES = [['active','Active','good'],['probation','On probation','info'],['on-leave','On leave','info'],['suspended','Suspended','warn'],['left','Left the farm','bad']];
+  var EMP_SECTORS = [['poultry','Poultry'],['dairy','Dairy'],['beef','Beef & ranch'],['goatsheep','Goats & sheep'],['pigs','Pigs'],['rabbits','Rabbits'],['horses','Horses'],['crops','Crops'],['feed','Feed store'],['animal-health','Animal health'],['office','Office'],['maintenance','Maintenance'],['security','Security'],['general','General farm work']];
+  var EMP_CONTRACTS = [['permanent','Permanent'],['contract','Fixed-term contract'],['casual','Casual / daily'],['intern','Intern / attachment']];
+  var staffDepartments = [], staffMigrateAsked = false;
+  function empStatusOf(u){
+    if(!u) return 'active';
+    var p = hr.profiles[u.uid];
+    if(p && p.employmentStatus) return p.employmentStatus;
+    return u.inactive ? 'left' : (u.disabled ? 'suspended' : 'active');
+  }
+  function empStatusPill(st){ var s = EMP_STATUSES.find(function(x){ return x[0]===st; }) || EMP_STATUSES[0]; return '<span class="status '+s[2]+'">'+esc(s[1])+'</span>'; }
+  function sectorLabel(k){ var s = EMP_SECTORS.find(function(x){ return x[0]===k; }); return s ? s[1] : ''; }
+  function deptById(id){ return staffDepartments.find(function(d){ return d.id===id; }) || null; }
+  function deptLabel(id){ var d = deptById(id); return d ? d.name : ''; }
+  function jobLabelOf(u){ return (u && u.position) || roleLabel(u||{}); }
+  function isCurrentStaff(u){ return u && !u.inactive && !u.disabled; }
+  // People this account leads: those it supervises, and the people of
+  // departments it heads.
+  function ledByMe(u){
+    if(!currentUser || !u || u.uid===currentUser.uid) return false;
+    if(u.supervisorUid===currentUser.uid) return true;
+    var d = deptById(u.department); return !!(d && d.headUid===currentUser.uid);
+  }
+  function telHref(p){ return 'tel:'+String(p||'').replace(/[^\d+]/g,''); }
+  function waHref(p){ var d = String(p||'').replace(/\D/g,''); if(/^0\d{9}$/.test(d)) d = '254'+d.slice(1); return 'https://wa.me/'+d; }
+  function maybeMigrateStaff(){
+    if(staffMigrateAsked || !db || !isAdminLevel() || !(window.firebase && firebase.functions)) return;
+    staffMigrateAsked = true;
+    db.collection('meta').doc('staffDirectory').get().then(function(s){
+      if(s.exists && s.data().version >= 1) return;
+      return firebase.functions().httpsCallable('migrateStaffDirectory')({}).then(function(r){
+        var d = r.data || {};
+        if(d.moved || d.linked || d.numbered) toast('Employee directory set up: employee IDs and departments added, private details moved to their protected place.', {duration:6000});
+      });
+    }).catch(function(){ staffMigrateAsked = false; });
+  }
+
   function directoryPanel(){
     if(!currentUser) return '<div class="empty">'+ICONS.empty+'<div>Sign in to see the team directory.</div></div>';
-    var roster = teamUsers.filter(function(u){ return !u.disabled; }).slice().sort(function(a,b){
+    startHrSync(); maybeMigrateStaff();
+    var hrUI = isHrManagerUI();
+    var f = ui.dirFilter || {};
+    var q = String(f.q||'').trim().toLowerCase();
+    var statusF = hrUI ? (f.status || 'current') : 'current';
+    var everyone = teamUsers.slice();
+    var roster = everyone.filter(function(u){
+      var st = empStatusOf(u);
+      if(statusF==='current'){ if(!isCurrentStaff(u)) return false; }
+      else if(statusF!=='all' && st!==statusF) return false;
+      if(f.dept && (u.department||'')!==f.dept) return false;
+      if(f.sector && (u.sector||'')!==f.sector) return false;
+      if(f.job && jobLabelOf(u)!==f.job) return false;
+      if(q){ var hay = [u.name, u.email, u.employeeNo, jobLabelOf(u)].join(' ').toLowerCase(); if(hay.indexOf(q)<0) return false; }
+      return true;
+    }).sort(function(a,b){
       var aRank = a.role==='administrator' ? 0 : (a.role==='coadmin' ? 1 : 2);
       var bRank = b.role==='administrator' ? 0 : (b.role==='coadmin' ? 1 : 2);
       if(aRank !== bRank) return aRank - bRank;
@@ -13392,7 +13447,6 @@
     var dirAdminLevel = isAdminLevel();
     var cards = dirPage.items.map(function(u){
       var isSelf = currentUser && u.uid===currentUser.uid;
-      var roleTxt = roleLabel(u);
       // Birthday row: always visible (and self-editable) for your own card;
       // for everyone else's, only the administrator sees anything here at
       // all, and even then only after the dedicated Birthday PIN reveal
@@ -13400,43 +13454,219 @@
       // team member's date of birth anywhere in this app.
       var dobRow = '';
       if(isSelf){
-        dobRow = '<div style="margin-top:6px; display:flex; align-items:center; gap:6px; font-size:13px; color:var(--ink-2)">'+
-          '<span class="inline-ico" style="width:14px; height:14px">'+ICONS.cake+'</span>'+
+        dobRow = '<div class="dir-line">'+'<span class="inline-ico" style="width:14px; height:14px">'+ICONS.cake+'</span>'+
           (myDob ? esc(fmtDate(new Date(myDob+'T00:00:00'))) : '<span class="hint">Birthday not set</span>')+
-          ' <button type="button" class="linklike" data-action="open-set-own-dob" style="font-size:12.5px">'+(myDob?'Edit':'Add')+'</button>'+
-        '</div>';
+          ' <button type="button" class="linklike" data-action="open-set-own-dob" style="font-size:12.5px">'+(myDob?'Edit':'Add')+'</button></div>';
       } else if(dirAdmin){
         var dv = teamBirthdays && teamBirthdays[u.uid];
-        dobRow = '<div style="margin-top:6px; display:flex; align-items:center; gap:6px; font-size:13px; color:var(--ink-2)">'+
-          '<span class="inline-ico" style="width:14px; height:14px">'+ICONS.cake+'</span>'+
+        dobRow = '<div class="dir-line"><span class="inline-ico" style="width:14px; height:14px">'+ICONS.cake+'</span>'+
           (birthdaysRevealed
             ? ((dv ? esc(fmtDate(new Date(dv+'T00:00:00'))) : '<span class="hint">Not set</span>') + ' <button type="button" class="linklike" data-action="open-set-staff-dob:'+u.uid+'" style="font-size:12.5px">Edit</button>')
-            : '<span class="hint">Hidden</span>')+
-        '</div>';
+            : '<span class="hint">Hidden</span>')+'</div>';
       }
-      return '<div class="card" style="display:flex; gap:14px; align-items:flex-start">'+
-        avatarHTML(u, 56)+
-        '<div style="flex:1; min-width:0">'+
-          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap"><strong>'+esc(u.name||(u.email?u.email.split('@')[0]:'Unnamed'))+'</strong>'+
-            '<span class="role-pill '+((u.role==='administrator'||u.role==='coadmin')?'admin':'')+'">'+esc(roleTxt)+'</span>'+
-            (isSelf ? '<span class="hint">(you)</span>' : '')+
-          '</div>'+
-          (u.about ? '<p style="margin:6px 0 0; white-space:pre-wrap; color:var(--ink-2); font-size:13.5px">'+esc(u.about)+'</p>' : '<p style="margin:6px 0 0; white-space:pre-wrap; color:var(--ink-2); font-size:13.5px">'+esc(defaultAboutForRole(u))+'</p>')+
+      var sup = u.supervisorUid ? staffByUid(u.supervisorUid) : null;
+      var meta = [deptLabel(u.department), sectorLabel(u.sector)].filter(Boolean).map(esc).join(' · ');
+      var contact = (u.workPhone && !isSelf ? '<a class="btn sm" href="'+esc(telHref(u.workPhone))+'" title="Call '+esc(u.workPhone)+'">📞 Call</a><a class="btn sm" href="'+esc(waHref(u.workPhone))+'" target="_blank" rel="noopener" title="WhatsApp">💬 WhatsApp</a>' : '')+
+        ((u.workEmail || u.email) && !isSelf ? '<a class="btn sm" href="mailto:'+esc(u.workEmail || u.email)+'">✉️ Email</a>' : '')+
+        (!isSelf && isCurrentStaff(u) ? '<button type="button" class="btn sm" data-action="emp-message:'+esc(u.uid)+'">Message</button>' : '');
+      return '<div class="card dir-card'+(isCurrentStaff(u)?'':' dir-card-off')+'">'+
+        '<button type="button" class="dir-card-av" data-action="emp-view:'+esc(u.uid)+'" aria-label="View profile">'+avatarHTML(u, 56)+'</button>'+
+        '<div class="dir-card-body">'+
+          '<div class="dir-card-head"><button type="button" class="linklike dir-name" data-action="emp-view:'+esc(u.uid)+'">'+esc(u.name||(u.email?u.email.split('@')[0]:'Unnamed'))+'</button>'+
+            (isSelf ? '<span class="hint">(you)</span>' : '')+(hrUI || ledByMe(u) ? ' '+empStatusPill(empStatusOf(u)) : '')+'</div>'+
+          '<div class="dir-job"><span class="role-pill '+((u.role==='administrator'||u.role==='coadmin')?'admin':'')+'">'+esc(jobLabelOf(u))+'</span>'+(u.employeeNo ? ' <span class="hint">'+esc(u.employeeNo)+'</span>' : '')+'</div>'+
+          (meta ? '<div class="dir-line">'+meta+'</div>' : '')+
+          (sup ? '<div class="dir-line hint">Reports to '+esc(staffName(sup))+'</div>' : '')+
+          (u.workPhone ? '<div class="dir-line">'+esc(u.workPhone)+'</div>' : '')+
           dobRow+
-          (!isSelf && dirAdminLevel ? '<button type="button" class="btn sm" style="margin-top:8px" data-action="open-kudos:'+esc(u.uid)+'">🎉 Congratulate</button>' : '')+
+          '<div class="dir-actions">'+contact+
+            (!isSelf && dirAdminLevel && isCurrentStaff(u) ? '<button type="button" class="btn sm" data-action="open-kudos:'+esc(u.uid)+'">🎉 Congratulate</button>' : '')+
+          '</div>'+
         '</div>'+
       '</div>';
     }).join('');
     var birthdayEyeBtn = dirAdmin
       ? '<button class="icon-btn" style="margin-left:6px" data-action="'+(birthdaysRevealed?'birthday-reveal-hide':'birthday-reveal-prompt')+'" title="'+(birthdaysRevealed?'Hide birthdays':'Show birthdays')+'">'+(birthdaysRevealed?ICONS.eyeOff:ICONS.eye)+'</button>'
       : '';
+    var opt = function(v, l, cur){ return '<option value="'+esc(v)+'" '+(cur===v?'selected':'')+'>'+esc(l)+'</option>'; };
+    var jobs = {}; everyone.forEach(function(u){ jobs[jobLabelOf(u)] = 1; });
+    var activeDepts = staffDepartments.filter(function(d){ return d.active!==false || everyone.some(function(u){ return u.department===d.id; }); });
+    var toolbar = '<div class="toolbar dir-toolbar">'+
+      '<input class="field" type="search" placeholder="Search name or employee ID" value="'+esc(f.q||'')+'" data-change="dir-filter:q" aria-label="Search the directory">'+
+      '<select class="field" data-change="dir-filter:dept" aria-label="Filter by department"><option value="">All departments</option>'+activeDepts.map(function(d){ return opt(d.id, d.name, f.dept); }).join('')+'</select>'+
+      '<select class="field" data-change="dir-filter:sector" aria-label="Filter by work area"><option value="">All work areas</option>'+EMP_SECTORS.map(function(s){ return opt(s[0], s[1], f.sector); }).join('')+'</select>'+
+      '<select class="field" data-change="dir-filter:job" aria-label="Filter by job title"><option value="">All job titles</option>'+Object.keys(jobs).sort().map(function(j){ return opt(j, j, f.job); }).join('')+'</select>'+
+      (hrUI ? '<select class="field" data-change="dir-filter:status" aria-label="Filter by employment status">'+opt('current','Current team',statusF)+EMP_STATUSES.map(function(s){ return opt(s[0], s[1], statusF); }).join('')+opt('all','Everyone, including former',statusF)+'</select>' : '')+
+      ((f.q||f.dept||f.sector||f.job||(hrUI&&f.status&&f.status!=='current')) ? '<button type="button" class="btn sm" data-action="dir-clear">Clear</button>' : '')+
+    '</div>';
+    var deptCard = hrUI ? departmentsCardHTML() : '';
     return '<div class="card"><div class="card-title"><h3>Your profile</h3><span class="hint">Photo &amp; About — visible to the whole team</span></div>'+
         profileEditFormHTML()+
+        '<div class="dir-actions" style="margin-top:12px"><button type="button" class="btn sm" data-action="emp-view:'+esc(currentUser.uid)+'">View my profile</button><button type="button" class="btn sm" data-action="emp-my-contacts">My phone &amp; emergency contact</button></div>'+
       '</div>'+
-      '<div class="card-title" style="margin-top:4px"><h3>Everyone on the farm'+birthdayEyeBtn+'</h3><span class="hint">'+roster.length+' member'+(roster.length===1?'':'s')+'</span></div>'+
+      deptCard+
+      '<div class="card-title" style="margin-top:4px"><h3>Everyone on the farm'+birthdayEyeBtn+'</h3><span class="hint">'+roster.length+' '+(roster.length===1?'person':'people')+'</span></div>'+
+      toolbar+
       (dirAdmin && !birthdaysRevealed ? '<div class="hint" style="margin-bottom:10px">Birthdays are masked on screen — tap <span class="inline-ico">'+ICONS.eye+'</span> to reveal them (needs your Birthday PIN).</div>' : '')+
-      '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px,1fr)); gap:12px">'+cards+'</div>'+
+      (roster.length ? '<div class="dir-grid">'+cards+'</div>' : '<div class="empty">'+ICONS.empty+'<div>No one matches. Try a different search or filter.</div></div>')+
       pagerHtml('directory', dirPage.pageCount, dirPage.page);
+  }
+
+  function departmentsCardHTML(){
+    var rows = staffDepartments.map(function(d){
+      var members = teamUsers.filter(function(u){ return u.department===d.id && isCurrentStaff(u); }).length;
+      var head = d.headUid ? staffByUid(d.headUid) : null;
+      var parent = d.parentId ? deptLabel(d.parentId) : '';
+      return '<tr><td><strong>'+esc(d.name)+'</strong>'+(parent?'<div class="hint">in '+esc(parent)+'</div>':'')+'</td><td>'+(head?esc(staffName(head)):'<span class="hint">—</span>')+'</td><td class="num">'+members+'</td><td>'+(d.active===false?'<span class="status warn">Retired</span>':'<span class="status good">Active</span>')+'</td>'+
+        '<td><button type="button" class="btn sm" data-action="dir-dept:'+esc(d.id)+'">View people</button></td></tr>';
+    }).join('');
+    return '<details class="card dir-depts"><summary class="card-title"><h3>Departments &amp; reporting</h3><span class="hint">'+staffDepartments.filter(function(d){ return d.active!==false; }).length+' active</span></summary>'+
+      (rows ? '<div class="table-wrap"><table><thead><tr><th>Department</th><th>Head</th><th class="num">People</th><th>Status</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>' : '<p class="hint">No departments yet.</p>')+
+      '<div class="dir-actions"><button type="button" class="btn primary sm" data-action="emp-depts">'+ICONS.plus+'Add or change departments</button></div>'+
+    '</details>';
+  }
+
+  // ---- Profile (read) ----
+  function employeeProfileHtml(uid){
+    var u = staffByUid(uid); if(!u) return '';
+    var isSelf = currentUser && uid===currentUser.uid, hrUI = isHrManagerUI(), lead = ledByMe(u);
+    var p = hr.profiles[uid], priv = hr.priv[uid];
+    var row = function(label, val){ return val ? '<div class="emp-row"><span>'+label+'</span><strong>'+val+'</strong></div>' : ''; };
+    var sup = u.supervisorUid ? staffByUid(u.supervisorUid) : null;
+    var reports = teamUsers.filter(function(x){ return x.supervisorUid===uid && isCurrentStaff(x); });
+    var d = deptById(u.department), head = d && d.headUid ? staffByUid(d.headUid) : null;
+    var work = row('Employee ID', esc(u.employeeNo||'')) + row('Job title', esc(jobLabelOf(u))) + row('Access', esc(roleLabel(u))) +
+      row('Department', esc(deptLabel(u.department))) + row('Department head', head ? esc(staffName(head)) : '') + row('Work area', esc(sectorLabel(u.sector))) +
+      row('Reports to', sup ? '<button type="button" class="linklike" data-action="emp-view:'+esc(sup.uid)+'">'+esc(staffName(sup))+'</button>' : '') +
+      row('Supervises', reports.map(function(x){ return '<button type="button" class="linklike" data-action="emp-view:'+esc(x.uid)+'">'+esc(staffName(x))+'</button>'; }).join(', '));
+    var contact = row('Work phone', u.workPhone ? '<a href="'+esc(telHref(u.workPhone))+'">'+esc(u.workPhone)+'</a>' : '') + row('Work email', esc(u.workEmail || u.email || ''));
+    var employment = p ? row('Status', empStatusPill(empStatusOf(u))) + row('Started', p.startDate ? esc(fmtDate(parseISO(p.startDate))) : '') + row('Contract', esc((EMP_CONTRACTS.find(function(c){ return c[0]===(p.contract||'permanent'); })||[])[1]||'')) +
+      row('Annual leave', esc(String(p.leaveDays==null?DEFAULT_LEAVE_DAYS:p.leaveDays))+' days') + row('Last working day', p.endDate ? esc(fmtDate(parseISO(p.endDate))) : '') : '';
+    var privHtml = (hrUI || isSelf) ? (priv ? row('Personal phone', esc(priv.personalPhone||'')) + row('Personal email', esc(priv.personalEmail||'')) +
+      row('Emergency contact', esc([priv.emergencyName, priv.emergencyRelation ? '('+priv.emergencyRelation+')' : ''].filter(Boolean).join(' '))) + row('Emergency phone', priv.emergencyPhone ? '<a href="'+esc(telHref(priv.emergencyPhone))+'">'+esc(priv.emergencyPhone)+'</a>' : '') : '') : '';
+    var section = function(title, body, hint){ return body ? '<h4 class="fp-sub">'+title+'</h4>'+(hint?'<p class="hint" style="margin:-4px 0 6px">'+hint+'</p>':'')+'<div class="emp-rows">'+body+'</div>' : ''; };
+    var buttons = (hrUI && (u.role!=='administrator' || isAdmin()) ? '<button type="button" class="btn primary" data-action="emp-edit:'+esc(uid)+'">Edit profile</button>' : '')+
+      (!hrUI && lead ? '<button type="button" class="btn" data-action="emp-area:'+esc(uid)+'">Change work area</button>' : '')+
+      (isSelf ? '<button type="button" class="btn" data-action="emp-my-contacts">Update my contacts</button>' : '')+
+      (!isSelf && isCurrentStaff(u) ? '<button type="button" class="btn" data-action="emp-message:'+esc(uid)+'">Message</button>' : '');
+    return '<div class="modal-head"><h3>'+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<div class="emp-head">'+avatarHTML(u, 72)+'<div><div><span class="role-pill">'+esc(jobLabelOf(u))+'</span>'+(u.employeeNo?' <span class="hint">'+esc(u.employeeNo)+'</span>':'')+'</div>'+
+        (u.about ? '<p class="hint" style="margin:6px 0 0; white-space:pre-wrap">'+esc(u.about)+'</p>' : '')+'</div></div>'+
+      section('Work', work)+section('Work contact', contact)+
+      section('Employment', employment, hrUI ? '' : (isSelf ? 'Your own record. Pay is in Salary &amp; Benefits.' : 'You see this because you lead '+esc(staffName(u))+'.'))+
+      section('Private &amp; emergency contact', privHtml || ((hrUI || isSelf) ? '<div class="emp-row"><span class="hint">Not given yet.</span></div>' : ''), hrUI ? 'Only HR (owner and co-administrators) and '+esc(isSelf?'you':staffName(u))+' can see this.' : 'Only you and HR can see this.')+
+      (hrUI ? '<div id="emp-notes"></div>' : '')+
+      ((hrUI || isSelf) ? '<h4 class="fp-sub">Profile history</h4><div id="emp-history" class="hint">Loading…</div>' : '')+
+      '<div class="modal-foot">'+buttons+'</div>';
+  }
+  function loadEmployeeExtras(uid){
+    if(!db || !currentUser) return;
+    var hrUI = isHrManagerUI(), isSelf = uid===currentUser.uid;
+    if(hrUI) db.collection('staffConfidential').doc(uid).get().then(function(s){
+      var el = document.getElementById('emp-notes'); if(!el) return;
+      var n = s.exists ? (s.data().notes||'') : '';
+      el.innerHTML = n ? '<h4 class="fp-sub">HR notes</h4><p class="hint" style="margin:-4px 0 6px">HR only — not shown to '+esc(staffNameByUid(uid))+'.</p><p style="white-space:pre-wrap; margin:0">'+esc(n)+'</p>' : '';
+    }).catch(function(){});
+    if(!hrUI && !isSelf) return;
+    var qy = db.collection('staffHistory').where('uid','==',uid);
+    if(!hrUI) qy = qy.where('confidential','==',false);
+    qy.get().then(function(snap){
+      var el = document.getElementById('emp-history'); if(!el) return;
+      var list = []; snap.forEach(function(d){ list.push(d.data()); });
+      list.sort(function(a,b){ return (b.atMs||0)-(a.atMs||0); });
+      el.classList.remove('hint');
+      el.innerHTML = list.length ? '<ul class="emp-history">'+list.slice(0,60).map(function(h){
+        var change = (h.from || h.to) ? (h.from ? esc(h.from)+' → ' : '')+esc(h.to||'—') : '';
+        return '<li><div><strong>'+esc(h.label||h.kind)+'</strong>'+(change?' · '+change:'')+(h.confidential?' <span class="status warn">HR only</span>':'')+'</div>'+
+          '<div class="hint">'+esc(fmtDate(new Date(h.atMs||0),{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))+' · by '+esc(h.byName||'—')+(h.reason?' · “'+esc(h.reason)+'”':'')+'</div></li>';
+      }).join('')+'</ul>' : '<p class="hint" style="margin:0">No changes recorded yet.</p>';
+    }).catch(function(){ var el = document.getElementById('emp-history'); if(el) el.textContent = 'Could not load the history right now.'; });
+  }
+
+  // ---- Edit (owner / co-administrator) ----
+  function employeeEditHtml(uid, notes){
+    var u = staffByUid(uid) || {}, p = hr.profiles[uid] || {}, priv = hr.priv[uid] || {};
+    var st = empStatusOf(u), isSelf = currentUser && uid===currentUser.uid;
+    var opt = function(v, l, cur){ return '<option value="'+esc(v)+'" '+(cur===v?'selected':'')+'>'+esc(l)+'</option>'; };
+    var inp = function(name, label, val, type, extra){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(val==null?'':val)+'" '+(extra||'')+'></div>'; };
+    var sups = teamUsers.filter(function(x){ return x.uid!==uid && isCurrentStaff(x); }).sort(function(a,b){ return staffName(a).localeCompare(staffName(b)); });
+    var depts = staffDepartments.filter(function(d){ return d.active!==false || d.id===u.department; });
+    return '<div class="modal-head"><h3>Edit profile — '+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">'+(u.employeeNo?esc(u.employeeNo)+' · ':'')+esc(roleLabel(u))+'. Role and sign-in are changed in Manage team. Pay is in Payroll. Each change is recorded in the profile history.</p>'+
+      '<form data-form="employee-edit"><input type="hidden" name="uid" value="'+esc(uid)+'">'+
+        '<h4 class="fp-sub">Work (visible to the team)</h4>'+
+        '<div class="field-grid">'+inp('name','Full name',u.name,'text','maxlength="60" required')+inp('position','Job title',u.position,'text','maxlength="60" placeholder="e.g. Poultry attendant"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Department</label><select class="field" name="department"><option value="">— None —</option>'+depts.map(function(d){ return opt(d.id, d.name, u.department||''); }).join('')+'</select></div>'+
+          '<div class="field-row"><label>Work area</label><select class="field" name="sector"><option value="">— None —</option>'+EMP_SECTORS.map(function(s){ return opt(s[0], s[1], u.sector||''); }).join('')+'</select></div></div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Supervisor</label><select class="field" name="supervisorUid"><option value="">— None —</option>'+sups.map(function(x){ return opt(x.uid, staffName(x)+' · '+jobLabelOf(x), u.supervisorUid||''); }).join('')+'</select></div>'+
+          inp('workPhone','Work phone',u.workPhone,'tel','maxlength="20" placeholder="+254 7…"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('workEmail','Work email (if different from sign-in)',u.workEmail,'email','maxlength="120"')+'<div></div></div>'+
+        '<h4 class="fp-sub">Employment (HR, the person and their supervisor)</h4>'+
+        '<div class="field-grid"><div class="field-row"><label>Employment status</label><select class="field" name="employmentStatus" '+(isSelf||u.role==='administrator'?'disabled':'')+'>'+EMP_STATUSES.map(function(s){ return opt(s[0], s[1], st); }).join('')+'</select></div>'+
+          inp('reason','Reason for a status change (optional)','','text','maxlength="200"')+'</div>'+
+        '<p class="hint" style="margin:6px 0 0">Suspended or Left switches off their sign-in (asks you to confirm it\'s you). Nothing is deleted: payroll, payslips, attendance and history stay.</p>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('startDate','Start date',p.startDate,'date')+inp('endDate','Last working day',p.endDate,'date')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px"><div class="field-row"><label>Contract</label><select class="field" name="contract">'+EMP_CONTRACTS.map(function(c){ return opt(c[0], c[1], p.contract||'permanent'); }).join('')+'</select></div>'+
+          inp('leaveDays','Annual leave (days a year)',p.leaveDays==null?DEFAULT_LEAVE_DAYS:p.leaveDays,'number','min="0" max="60"')+'</div>'+
+        '<h4 class="fp-sub">Private &amp; emergency contact (HR and the person only)</h4>'+
+        '<div class="field-grid">'+inp('personalPhone','Personal phone',priv.personalPhone,'tel','maxlength="20"')+inp('personalEmail','Personal email',priv.personalEmail,'email','maxlength="120"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyName','Emergency contact name',priv.emergencyName,'text','maxlength="60"')+inp('emergencyRelation','Relationship',priv.emergencyRelation,'text','maxlength="40" placeholder="e.g. Sister"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyPhone','Emergency contact phone',priv.emergencyPhone,'tel','maxlength="20"')+'<div></div></div>'+
+        '<h4 class="fp-sub">HR notes (HR only — never shown to the employee)</h4>'+
+        '<div class="field-row"><textarea class="field" name="notes" rows="3" maxlength="1000">'+esc(notes||'')+'</textarea></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+  function openEmployeeEdit(uid){
+    if(!isHrManagerUI()) return;
+    var go = function(notes){ openModal(employeeEditHtml(uid, notes)); };
+    db.collection('staffConfidential').doc(uid).get().then(function(s){ go(s.exists ? (s.data().notes||'') : ''); }).catch(function(){ toast('Could not load the HR notes — check your connection.'); });
+  }
+
+  // ---- Own contacts (anyone) ----
+  function myContactsHtml(){
+    var me = staffByUid(currentUser.uid) || {}, priv = hr.priv[currentUser.uid] || {};
+    var inp = function(name, label, val, type, extra){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(val==null?'':val)+'" '+(extra||'')+'></div>'; };
+    return '<div class="modal-head"><h3>My phone &amp; emergency contact</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="my-contacts">'+
+        '<div class="field-grid">'+inp('workPhone','Work phone — the team sees this',me.workPhone,'tel','maxlength="20"')+'<div></div></div>'+
+        '<p class="hint" style="margin:12px 0 6px">The details below are private: only you and HR (the owner and co-administrators) can see them. Your supervisor and colleagues can\'t.</p>'+
+        '<div class="field-grid">'+inp('personalPhone','Personal phone',priv.personalPhone,'tel','maxlength="20"')+inp('personalEmail','Personal email',priv.personalEmail,'email','maxlength="120"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyName','Emergency contact name',priv.emergencyName,'text','maxlength="60"')+inp('emergencyRelation','Relationship',priv.emergencyRelation,'text','maxlength="40"')+'</div>'+
+        '<div class="field-grid" style="margin-top:12px">'+inp('emergencyPhone','Emergency contact phone',priv.emergencyPhone,'tel','maxlength="20"')+'<div></div></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+
+  // ---- Work area (supervisor / department head) ----
+  function workAreaHtml(uid){
+    var u = staffByUid(uid) || {};
+    return '<div class="modal-head"><h3>Work area — '+esc(staffName(u))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="emp-area"><input type="hidden" name="uid" value="'+esc(uid)+'">'+
+        '<div class="field-row"><label>Work area</label><select class="field" name="sector"><option value="">— None —</option>'+EMP_SECTORS.map(function(s){ return '<option value="'+s[0]+'" '+(u.sector===s[0]?'selected':'')+'>'+esc(s[1])+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row" style="margin-top:12px"><label>Reason (optional)</label><input class="field" name="reason" maxlength="200"></div>'+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save</button></div>'+
+      '</form>';
+  }
+
+  // ---- Departments (owner / co-administrator) ----
+  function departmentsFormHtml(){
+    var people = teamUsers.filter(isCurrentStaff).sort(function(a,b){ return staffName(a).localeCompare(staffName(b)); });
+    var list = staffDepartments.concat([{},{},{}]);
+    var rows = list.map(function(d, i){
+      return '<div class="dept-row">'+
+        '<input type="hidden" name="id_'+i+'" value="'+esc(d.id||'')+'">'+
+        '<div class="field-row"><label>Name</label><input class="field" name="name_'+i+'" value="'+esc(d.name||'')+'" maxlength="40" placeholder="'+(d.id?'':'New department')+'"></div>'+
+        '<div class="field-row"><label>Head</label><select class="field" name="head_'+i+'"><option value="">— None —</option>'+people.map(function(u){ return '<option value="'+esc(u.uid)+'" '+(d.headUid===u.uid?'selected':'')+'>'+esc(staffName(u))+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Part of</label><select class="field" name="parent_'+i+'"><option value="">— Top level —</option>'+staffDepartments.filter(function(x){ return x.id!==d.id; }).map(function(x){ return '<option value="'+esc(x.id)+'" '+(d.parentId===x.id?'selected':'')+'>'+esc(x.name)+'</option>'; }).join('')+'</select></div>'+
+        '<label class="perm-check dept-active"><input type="checkbox" name="active_'+i+'" '+(d.active===false?'':'checked')+'> In use</label>'+
+      '</div>';
+    }).join('');
+    return '<div class="modal-head"><h3>Departments &amp; reporting</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<p class="hint" style="margin:0">Rename, add or retire departments, choose each one\'s head, and put one inside another. A department\'s head can see the employment records of its people (not their private contacts or pay). Clear a name to remove an empty department; one with people is retired instead.</p>'+
+      '<form data-form="departments"><input type="hidden" name="count" value="'+list.length+'">'+rows+
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Save departments</button></div>'+
+      '</form>';
   }
 
   /* ============================= MESSAGING (team-wide broadcast + one-to-one) ============================= */
@@ -17202,7 +17432,15 @@
         confirmModal('Put back the recommended farm hours and shifts? Your changes to working hours are replaced.', function(){ mutate(function(s){ delete s.settings.workHours; }); toast('Recommended working hours restored.'); }, {danger:false, confirmLabel:'Use recommended'});
         break;
       case 'att-mark': markAttendance(a1, a2); break;
-      case 'open-staff-hr': openModal(staffHrFormHtml(a1)); break;
+      case 'open-staff-hr': openEmployeeEdit(a1); break;
+      case 'emp-view': openModal(employeeProfileHtml(a1)); loadEmployeeExtras(a1); break;
+      case 'emp-edit': openEmployeeEdit(a1); break;
+      case 'emp-my-contacts': openModal(myContactsHtml()); break;
+      case 'emp-area': openModal(workAreaHtml(a1)); break;
+      case 'emp-depts': if(isHrManagerUI()) openModal(departmentsFormHtml()); break;
+      case 'emp-message': openModal(composeMessageFormHtml({to:a1})); break;
+      case 'dir-dept': ui.dirFilter = { dept:a1 }; setPageFor('directory', 1); render(); break;
+      case 'dir-clear': ui.dirFilter = {}; setPageFor('directory', 1); render(); break;
       case 'open-leave-request': openModal(leaveFormHtml(false)); break;
       case 'open-leave-record': openModal(leaveFormHtml(true)); break;
       case 'leave-decide': openModal(leaveDecisionFormHtml(a1, a2)); break;
@@ -17674,9 +17912,9 @@
       }
       case 'delete-staff':
         if(!isAdminLevel()) break;
-        confirmModal('Remove this team member\'s account? They will no longer be able to sign in.', function(){
-          firebase.functions().httpsCallable('deleteStaffAccount')({uid:a1}).then(function(){ toast('Account removed.'); }).catch(function(err){ toast((err&&err.message)||'Could not remove that account.'); });
-        }, {confirmLabel:'Remove'});
+        confirmModal('Mark this team member as having left? Their sign-in is switched off. Nothing is deleted: their profile, payroll, payslips, attendance and history stay, and HR can reopen the account from their profile.', function(){
+          firebase.functions().httpsCallable('deleteStaffAccount')({uid:a1}).then(function(){ toast('Marked as left — sign-in switched off, records kept.'); }).catch(function(err){ toast((err&&err.message)||'Could not mark that account as left.'); });
+        }, {confirmLabel:'Mark as left'});
         break;
       case 'review-finance': {
         if(!isAdmin()) break;
@@ -17794,6 +18032,10 @@
       ui.animalFilter[afParts[1]] = Object.assign({}, ui.animalFilter[afParts[1]]||{});
       ui.animalFilter[afParts[1]][afParts[2]] = el.value;
       setPageFor('animals-'+afParts[1], 1); render(); return;
+    }
+    if(name.indexOf('dir-filter:')===0){
+      ui.dirFilter = Object.assign({}, ui.dirFilter||{}); ui.dirFilter[name.split(':')[1]] = el.value;
+      setPageFor('directory', 1); render(); return;
     }
     if(name.indexOf('inv-filter:')===0){
       ui.invFilter = Object.assign({}, ui.invFilter||{}); ui.invFilter[name.split(':')[1]] = el.value;
@@ -19365,14 +19607,37 @@
       checkMonthlyEggProfitCelebration();
       return;
     }
-    if(name==='staff-hr'){
-      var shUid = val('uid'); if(!shUid || !isHrManagerUI()) return;
-      var shDays = Number(val('leaveDays'));
-      if(!(shDays>=0 && shDays<=60)){ toast('Annual leave must be between 0 and 60 days.'); return; }
-      var shRec = { department:String(val('department')||'').trim().slice(0,40), startDate:val('startDate')||'', contract:val('contract')||'permanent', leaveDays:shDays,
-        emergencyName:String(val('emergencyName')||'').trim(), emergencyPhone:String(val('emergencyPhone')||'').trim(), notes:String(val('notes')||'').trim(), updatedAtMs:Date.now(), updatedBy:currentUser.uid };
-      hr.profiles[shUid] = shRec; closeModal(); render();
-      hrWrite(db.collection('staffProfiles').doc(shUid).set(shRec), 'HR details saved.');
+    if(name==='employee-edit'){
+      if(!isHrManagerUI()) return;
+      var eeUid = val('uid'), eeDays = Number(val('leaveDays'));
+      if(!(eeDays>=0 && eeDays<=60)){ toast('Annual leave must be between 0 and 60 days.'); return; }
+      var eePayload = { uid:eeUid };
+      ['name','position','department','sector','supervisorUid','workPhone','workEmail','startDate','endDate','contract','personalPhone','personalEmail','emergencyName','emergencyRelation','emergencyPhone','notes','reason'].forEach(function(k){ var v = val(k); if(v!==null) eePayload[k] = v; });
+      eePayload.leaveDays = eeDays;
+      var eeSt = form.elements.employmentStatus; if(eeSt && !eeSt.disabled) eePayload.employmentStatus = eeSt.value;
+      var eeBtn = form.querySelector('button[type=submit]');
+      fsCall('saveEmployeeProfile', eePayload, function(r){ return r.changed ? 'Profile saved — '+r.changed+' change'+(r.changed===1?'':'s')+' recorded.' : 'Nothing changed.'; }, function(){ closeModal(); }, eeBtn);
+      return;
+    }
+    if(name==='my-contacts'){
+      var mcPayload = {};
+      ['workPhone','personalPhone','personalEmail','emergencyName','emergencyRelation','emergencyPhone'].forEach(function(k){ var v = val(k); if(v!==null) mcPayload[k] = v; });
+      fsCall('updateMyContacts', mcPayload, function(r){ return r.changed ? 'Your contact details are saved.' : 'Nothing changed.'; }, function(){ closeModal(); }, form.querySelector('button[type=submit]'));
+      return;
+    }
+    if(name==='emp-area'){
+      fsCall('updateOperationalInfo', { uid:val('uid'), sector:val('sector')||'', reason:val('reason')||'' }, 'Work area saved.', function(){ closeModal(); }, form.querySelector('button[type=submit]'));
+      return;
+    }
+    if(name==='departments'){
+      if(!isHrManagerUI()) return;
+      var dpN = Number(val('count'))||0, dpList = [];
+      for(var dpi=0; dpi<dpN; dpi++){
+        var dpName = String(val('name_'+dpi)||'').trim();
+        if(!dpName) continue;
+        dpList.push({ id:val('id_'+dpi)||'', name:dpName, headUid:val('head_'+dpi)||'', parentId:val('parent_'+dpi)||'', active:!!(form.elements['active_'+dpi] && form.elements['active_'+dpi].checked) });
+      }
+      fsCall('saveDepartments', { departments:dpList }, 'Departments saved.', function(){ closeModal(); }, form.querySelector('button[type=submit]'));
       return;
     }
     if(name==='leave-request'){
