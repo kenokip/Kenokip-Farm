@@ -34,8 +34,8 @@ In `farm.config.js`, fill in `staging`:
 ```js
 staging: {
   hosts: ['staging--kenokipfarm.netlify.app'],
-  firebase: { apiKey: '…', authDomain: 'kenokip-farm-staging.firebaseapp.com',
-              projectId: 'kenokip-farm-staging', storageBucket: '…',
+  firebase: { apiKey: '…', authDomain: 'kenokip-farm-staging-5c97d.firebaseapp.com',
+              projectId: 'kenokip-farm-staging-5c97d', storageBucket: '…',
               messagingSenderId: '…', appId: '…' }
 }
 ```
@@ -69,9 +69,23 @@ firebase deploy --project staging --only functions   # needs Blaze
 firebase use default          # back to the real project
 ```
 
-Payment secrets are **not** needed on the test project: without them the app
-shows "Payments are paused", which is the safe behaviour. Only set test
-(sandbox) M-Pesa keys there, never the real ones.
+The first functions deploy needs **every secret the code names to exist** on
+the test project (Firebase refuses the deploy otherwise), and the Secret
+Manager API switched on. Give them placeholder values, never the real farm's
+keys: an unknown `MPESA_ENV` means sandbox, so payment calls only reach
+Safaricom's sandbox and fail there. Windows (cmd), from the project folder:
+
+```bat
+echo staging-not-set> %TEMP%\kf-placeholder.txt
+node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" > %TEMP%\kf-receipt.txt
+firebase functions:secrets:set RECEIPT_SIGNING_SECRET --project kenokip-farm-staging-5c97d --data-file %TEMP%\kf-receipt.txt
+for %s in (AFRICASTALKING_API_KEY AFRICASTALKING_SENDER_ID AFRICASTALKING_USERNAME AFRICASTALKING_VOICE_NUMBER AFRICASTALKING_WA_NUMBER GMAIL_APP_PASSWORD GMAIL_USER INTASEND_API_SECRET INTASEND_WEBHOOK_SECRET MPESA_ACCOUNT_TYPE MPESA_B2C_CERT MPESA_CALLBACK_BASE_URL MPESA_CONSUMER_KEY MPESA_CONSUMER_SECRET MPESA_ENV MPESA_INITIATOR_NAME MPESA_INITIATOR_PASSWORD MPESA_PASSKEY MPESA_PAYOUT_CONSUMER_KEY MPESA_PAYOUT_CONSUMER_SECRET MPESA_PAYOUT_PASSKEY MPESA_PAYOUT_SHORTCODE MPESA_SECURITY_CREDENTIAL MPESA_SHORTCODE MPESA_STORE_NUMBER MPESA_WEBHOOK_SECRET ORDER_PAGE_BASE_URL SENDGRID_API_KEY SENDGRID_FROM_EMAIL) do firebase functions:secrets:set %s --project kenokip-farm-staging-5c97d --data-file %TEMP%\kf-placeholder.txt
+```
+
+(In a `.bat` file write `%%s` instead of `%s`.) With placeholder email
+settings, the test copy sends no email: each security event records the
+failed send instead. To test the emails too, set `GMAIL_USER` and
+`GMAIL_APP_PASSWORD` to a separate test Gmail account's app password.
 
 ## 5. Make yourself the owner and add made-up records
 
@@ -84,7 +98,7 @@ the project folder:
 ```bash
 cd functions && npm ci && cd ..
 gcloud auth application-default login
-node tools/seed-staging.js --project kenokip-farm-staging
+node tools/seed-staging.js --project kenokip-farm-staging-5c97d
 ```
 
 The tool **refuses** to run against `kenokip-farm` or any project whose name
