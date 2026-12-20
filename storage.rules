@@ -1,9 +1,18 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // 2-step sign-in (functions/mfaGate.js). Someone the owner has covered
+    // (`mfaReq` on their sign-in token) only gets their powers in a sign-in
+    // where they also entered an authenticator code: that sign-in's time
+    // (`auth_time`) is then on the token's `mfa` list. Until then they are
+    // treated like a visitor. Everyone else is unaffected.
+    function mfaOk() {
+      return request.auth.token.get('mfaReq', false) != true ||
+        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]);
+    }
     // Signed in AND given a team role by the administrator (custom claim).
     function isTeam() {
-      return request.auth != null && request.auth.token.get('role', '') in ['administrator', 'coadmin', 'employee'];
+      return request.auth != null && mfaOk() && request.auth.token.get('role', '') in ['administrator', 'coadmin', 'employee'];
     }
 
     // Team profile photos (Team Directory — see index.html/roles.js). Each
@@ -20,7 +29,7 @@ service firebase.storage {
       allow write: if isTeam() && request.auth.uid == uid
         && request.resource.size < 5 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
-      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow delete: if request.auth != null && mfaOk() && request.auth.uid == uid;
     }
 
     // Photo attachments: health records, expenses and individual animals

@@ -10916,7 +10916,7 @@
   // Field values that could be secrets or personal contact details are
   // never included.
   var pendingActivity = null;
-  var ACTIVITY_SKIP_FORMS = { 'farm-profile':1, 'security-settings':1, 'backup-settings':1, 'announce':1, 'summary-settings':1, 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
+  var ACTIVITY_SKIP_FORMS = { 'farm-profile':1, 'security-settings':1, 'backup-settings':1, 'restore-all':1, 'mfa-policy':1, 'mfa-recovery':1, 'announce':1, 'summary-settings':1, 'apply':1, 'contact':1, 'job':1, 'app-status':1, 'msg-reply':1, 'contact-info':1, 'push-update':1, 'pay-employee':1, 'payslip':1, 'pay-salary':1, 'pay-settings':1, 'pay-statement':1, 'my-statement':1, 'signin':1, 'forgot-password':1, 'change-password':1, 'set-finance-portal-password':1, 'permissions':1, 'add-staff':1, 'change-role':1, 'reset-password':1 };
   var ACTIVITY_SECRET_FIELD = /pass|pin|code|token|secret|otp|phone|email|card|account|dob|password/i;
   function markActivity(action, detail){ pendingActivity = { action:String(action).slice(0,60), detail:String(detail||'').slice(0,300), at:Date.now() }; }
   function markFormActivity(name, form){
@@ -12641,7 +12641,7 @@
   // Farm profile & branding (meta/farmProfile, public), farm rules &
   // defaults (state.settings), team security (meta/securitySettings) and
   // backups / archives (functions/farmsettings.js).
-  var farmProfile = null, farmProfilePrivate = null, securitySettings = null, backupSettingsDoc = null, archivesList = [], cloudBackups = null;
+  var farmProfile = null, farmProfilePrivate = null, securitySettings = null, backupSettingsDoc = null, backupStatusDoc = null, archivesList = [], cloudBackups = null;
   var farmProfileStarted = false, farmSecStarted = false, ownUserDocUid = null, backupAdminStarted = false;
   var DELETE_WHO_LABEL = { owner:'Only me (the owner)', admins:'Owner and co-administrator', supervisors:'Owner, co-administrator and supervisors', everyone:'Anyone who can edit the records' };
   var FARM_RECORD_DELETES = { 'delete-egg':1, 'delete-eggloss':1, 'delete-livestock-herd':1, 'delete-livestock-removal':1, 'delete-cattle-animal':1, 'delete-cattle-record':1, 'delete-cattle-service':1, 'delete-cattle-calving':1,
@@ -12698,9 +12698,44 @@
     if(backupAdminStarted || !db || !isAdminLevel()) return;
     backupAdminStarted = true;
     db.collection('meta').doc('backupSettings').onSnapshot(function(d){ backupSettingsDoc = d.exists ? d.data() : {}; if(ui.section==='settings') render(); }, function(){});
+    db.collection('meta').doc('backupStatus').onSnapshot(function(d){ backupStatusDoc = d.exists ? d.data() : {}; if(ui.section==='settings') render(); }, function(){});
     db.collection('archives').onSnapshot(function(snap){ archivesList = []; snap.forEach(function(d){ archivesList.push(d.data()); }); archivesList.sort(function(a,b){ return b.year-a.year; }); if(ui.section==='settings') render(); }, function(){});
   }
   function fsCall(name, data, okMsg, after, btn){ return careersCall(name, data, okMsg, after, btn); }
+  // Backup health (meta/backupStatus, written by the backup functions):
+  // the last app backup and whether reading it back passed, the last
+  // daily export, and the morning check's problems, if any.
+  function backupHealthHTML(bs){
+    var st = backupStatusDoc || {}, ab = st.lastAppBackup, ex = st.lastExport, ck = st.lastCheck;
+    var rows = [];
+    rows.push('<li>Last app backup: '+(ab ? relTime(ab.atMs)+' · '+(ab.docs||0).toLocaleString()+' records · '+(ab.verified ? '<span class="status good">Verified</span>' : '<span class="status bad">Check failed'+(ab.verifyProblem?': '+esc(ab.verifyProblem):'')+'</span>')+((ab.errors&&ab.errors.length)?' <span class="status bad">Incomplete: '+esc(ab.errors.join(', '))+'</span>':'') : '<span class="status warn">none yet</span>')+'</li>');
+    if(bs.dailyExport) rows.push('<li>Last daily export: '+(ex ? relTime(ex.startedAtMs)+' · '+({ok:'<span class="status good">Verified</span>', running:'<span class="status warn">Running / not checked yet</span>', failed:'<span class="status bad">Failed</span>'})[ex.state||'running']+(ex.state==='ok'&&ex.docs!=null?' · '+Number(ex.docs).toLocaleString()+' records':'')+(ex.problem?' <span class="hint">'+esc(ex.problem)+'</span>':'') : '<span class="status warn">none yet</span>')+'</li>');
+    if(ck && ck.problems && ck.problems.length) rows.push('<li><span class="status bad">Needs attention</span> '+esc(ck.problems.join(' '))+'</li>');
+    else if(ck) rows.push('<li>Morning check '+relTime(ck.atMs)+': <span class="status good">all fine</span></li>');
+    return '<h4 class="fp-sub">Backup health</h4><ul class="hint" style="margin:0 0 10px;padding-left:18px;line-height:1.7">'+rows.join('')+'</ul>';
+  }
+  function restorePreviewHtml(name, d){
+    var names = { farm:'Farm record (animals, eggs, feed, health…)', meta:'Settings', finance:'Finance portal ledger', incomes:'Income', expenses:'Expenses', staffProfiles:'HR details', payrollEmployees:'Payroll (with salary history)', users:'Team list', auditLog:'Activity log' };
+    var rows = (d.rows||[]).map(function(r){
+      return '<tr><td><label class="perm-check" style="margin:0"><input type="checkbox" name="parts" value="'+esc(r.part)+'" checked> '+esc(names[r.part]||r.part)+'</label>'+(r.topUpOnly?'<div class="hint">Only missing entries are added back</div>':'')+'</td><td class="num">'+r.inBackup.toLocaleString()+'</td><td class="num">'+r.create.toLocaleString()+'</td><td class="num">'+r.differ.toLocaleString()+'</td><td class="num">'+(r.onlyNow==null?'—':r.onlyNow.toLocaleString())+'</td></tr>';
+    }).join('');
+    return '<form data-form="restore-all" data-name="'+esc(name)+'"><h3>Restore everything from this backup</h3>'+
+      '<p class="hint">Backup made '+esc(String((d.backup||{}).createdAt||'').slice(0,16).replace('T',' '))+'. This is a preview — nothing has changed yet.</p>'+
+      '<div class="table-wrap"><table><thead><tr><th>Part</th><th class="num">In backup</th><th class="num">Missing now (added back)</th><th class="num">Different now</th><th class="num">Only now (kept)</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      '<fieldset style="border:0;padding:0;margin:12px 0"><label class="perm-check"><input type="radio" name="strategy" value="missing" checked> <strong>Add back missing records only</strong> — nothing that exists now is changed</label>'+
+      '<label class="perm-check"><input type="radio" name="strategy" value="replace"> <strong>Also put back changed records</strong> — records listed as "different now" go back to how they were in the backup</label></fieldset>'+
+      '<p class="hint">A safety backup is made first. Records that exist now but are not in the backup are never deleted. Passwords, PINs, dates of birth and sign-in accounts are not in backups and are not touched.</p>'+
+      '<label>Type <strong>RESTORE</strong> to confirm <input type="text" name="confirm" autocomplete="off" required></label>'+
+      '<div class="contact-actions" style="margin-top:12px"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn danger">Restore</button></div></form>';
+  }
+  function restoreResultHtml(d){
+    var v = d.verified || {}, good = v.ok===v.checked && !d.failed;
+    return '<div><h3>'+(good?'Restore finished and checked':'Restore finished with problems')+'</h3>'+
+      '<p>'+(v.ok||0).toLocaleString()+' of '+(v.checked||0).toLocaleString()+' records were read back and match the backup.'+(d.failed?' '+d.failed+' could not be written.':'')+'</p>'+
+      ((v.problems&&v.problems.length)?'<p class="hint">Not matching: '+esc(v.problems.join(', '))+'</p>':'')+
+      '<p class="hint">Safety copy made first: '+esc(String(d.safetyBackup||'').replace(/^backups\//,''))+'. Everyone should refresh the app.</p>'+
+      '<button class="btn primary" data-action="close-modal">Done</button></div>';
+  }
   // One-time move of income & expense records into protected storage (see
   // functions/money.js). Shown to the farm owner until it has been done.
   function moneyMoveCardHTML(){
@@ -12775,7 +12810,7 @@
       return '<tr><td><strong>'+esc(u.name||u.email||'')+'</strong><div class="hint">'+esc(roleLabel(u))+(u.disabled?' · disabled':'')+'</div></td>'+
         '<td>'+(l ? esc(l.device||'Unknown device')+(l.place?'<div class="hint">📍 '+esc(l.place)+'</div>':'') : '<span class="hint">No sign-ins recorded</span>')+'</td>'+
         '<td>'+(when ? relTime(when.getTime()) : '—')+'</td>'+
-        '<td>'+(own && u.uid!==currentUser.uid ? '<button class="btn sm" data-action="force-signout:'+u.uid+'">Sign out everywhere</button>' : (u.uid===currentUser.uid?'<span class="hint">You</span>':''))+'</td></tr>';
+        '<td>'+(own && u.uid!==currentUser.uid ? '<button class="btn sm" data-action="force-signout:'+u.uid+'">Sign out everywhere</button>'+(u.totpEnrolled ? ' <button class="btn sm" data-action="reset-user-totp:'+u.uid+'">Reset authenticator</button>' : '') : (u.uid===currentUser.uid?'<span class="hint">You</span>':''))+'</td></tr>';
     }).join('');
     return '<div class="card"><div class="card-title"><h3>Team security</h3>'+(own?'':'<span class="hint">Only the farm owner can change these</span>')+'</div>'+
       '<form data-form="security-settings"><div class="field-grid">'+
@@ -12784,6 +12819,7 @@
         '<div class="field-row" style="grid-column:1/-1"><label>Who can delete farm records</label><select class="field" name="deleteWho"'+dis+'>'+Object.keys(DELETE_WHO_LABEL).map(function(k){ return '<option value="'+k+'" '+((ss.deleteWho||'everyone')===k?'selected':'')+'>'+DELETE_WHO_LABEL[k]+'</option>'; }).join('')+'</select>'+
           '<div class="hint">Eggs, feed, flock, health, animals, sales, expenses… Deleted records go to Trash for 30 days either way.</div></div>'+
       '</div>'+(own ? '<div class="modal-foot" style="justify-content:flex-end"><button class="btn primary" type="submit">Save security</button></div>' : '')+'</form>'+
+      mfaPolicyHtml(ss)+
       '<h4 class="fp-sub">Devices &amp; sign-ins</h4>'+
       '<div class="table-wrap"><table><thead><tr><th>Team member</th><th>Last device</th><th>Last sign-in</th><th></th></tr></thead><tbody>'+devRows+'</tbody></table></div>'+
       '<p class="hint" style="margin-top:8px">"Sign out everywhere" signs that person out on every phone and computer straight away — use it for a lost phone or someone who has left. To stop them signing back in, also disable their account on the Team page. The Finance portal keeps its own PIN and lock (Team → Finance security).</p></div>';
@@ -12818,15 +12854,18 @@
       return '<tr><td><strong>'+a.year+'</strong></td><td class="num">'+n.toLocaleString()+' records</td><td>'+relTime(a.atMs)+'</td><td><div class="row-actions">'+(own?'<button class="btn sm" data-action="archive-download:'+a.year+'">Download</button><button class="btn sm" data-action="archive-restore:'+a.year+'">Put back</button>':'')+'</div></td></tr>';
     }).join('');
     var cb = cloudBackups;
-    var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+(b.errors ? ' <span class="status bad" title="'+esc('Could not copy: '+(b.errorList||''))+'">Incomplete</span>' : (b.version<3 ? ' <span class="status warn" title="Made before December 2026: holds the farm record, money and payroll, not staff or finance-portal records">Partial (older)</span>' : ''))+'</td><td class="num">'+b.kb+' KB</td>'+
-      '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'">Restore</button></div></td></tr>'; }).join('') : '';
+    var cbRows = cb ? cb.slice(0, 12).map(function(b){ return '<tr><td>'+fmtDate(new Date(b.createdMs),{day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})+'</td><td>'+esc(({weekly:'Weekly', manual:'Made by you'})[b.reason] || (String(b.reason).indexOf('before-archive')===0?'Before archiving':'Safety copy'))+(b.errors ? ' <span class="status bad" title="'+esc('Could not copy: '+(b.errorList||''))+'">Incomplete</span>' : (b.version<3 ? ' <span class="status warn" title="Made before December 2026: holds the farm record, money and payroll, not staff or finance-portal records">Partial (older)</span>' : ''))+(b.verified===true ? ' <span class="status good" title="Read back after saving and checked: every record is in the file">Verified</span>' : b.verified===false ? ' <span class="status bad">Check failed</span>' : '')+'</td><td class="num">'+b.kb+' KB</td>'+
+      '<td><div class="row-actions"><button class="btn sm" data-action="cloud-backup-download:'+esc(b.name)+'">Download</button><button class="btn sm" data-action="cloud-backup-restore:'+esc(b.name)+'" title="Puts back the farm record only">Restore farm record</button>'+(b.version>=3 ? '<button class="btn sm" data-action="restore-all-preview:'+esc(b.name)+'" title="Every collection: money, finance portal, staff, payroll, settings">Restore everything…</button>' : '')+'</div></td></tr>'; }).join('') : '';
     return moneyMoveCardHTML()+'<div class="card"><div class="card-title"><h3>Backup &amp; data</h3><span class="hint">Keep your records safe</span></div>'+
       '<div class="size-meter"><div class="size-meter-bar"><i style="width:'+Math.min(100, pct)+'%;background:'+(pct>80?'var(--bad)':pct>60?'var(--gold)':'var(--fresh)')+'"></i></div>'+
         '<div class="hint">Farm record size: <strong>'+Math.round(bytes/1024).toLocaleString()+' KB</strong> of about 1,000 KB the database allows ('+pct+'%).'+(pct>60?' Archive finished years below to make room.':' Plenty of room.')+'</div></div>'+
+      backupHealthHTML(bs)+
       '<h4 class="fp-sub">Automatic backups</h4>'+
       (own ? '<form data-form="backup-settings" class="backup-settings">'+
           '<label class="perm-check"><input type="checkbox" name="weekly" value="1" '+(bs.weekly!==false?'checked':'')+'> Back up everything every Sunday night (kept for about 6 months)</label>'+
           '<label class="perm-check"><input type="checkbox" name="email" value="1" '+(bs.email===true?'checked':'')+'> Also email me the backup file</label>'+
+          '<label class="perm-check"><input type="checkbox" name="dailyExport" value="1" '+(bs.dailyExport===true?'checked':'')+'> Daily full database export by Google (needs a one-time setup — see docs/RECOVERY.md)</label>'+
+          '<label class="hint" style="display:block;margin:4px 0 8px">Export bucket <input type="text" name="exportBucket" value="'+esc(bs.exportBucket||'')+'" placeholder="kenokip-farm-firestore-backups" style="max-width:260px" autocomplete="off"></label>'+
           '<div class="contact-actions"><button class="btn sm primary" type="submit">Save</button><button type="button" class="btn sm" data-action="backup-now">Back up now</button><button type="button" class="btn sm" data-action="cloud-backups-list">'+(cb?'Refresh list':'Show saved backups')+'</button></div>'+
         '</form>' : '<p class="hint">The farm owner manages automatic backups.</p>')+
       (cb ? (cbRows ? '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Made</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>'+cbRows+'</tbody></table></div>' : '<p class="hint">No saved backups yet — tap "Back up now".</p>') : '')+
@@ -12834,7 +12873,7 @@
       '<div class="contact-actions"><button class="btn sm" data-action="export-backup">Download backup (.json)</button>'+
         (own ? '<label class="btn sm" style="margin:0">Restore from a file<input type="file" accept="application/json,.json,.gz" data-change="import-file" style="display:none"></label>' : '')+
         '<button class="btn sm" data-action="nav:reports">Excel exports (Reports)</button></div>'+
-      '<p class="hint">Saved backups hold every record (farm, money, finance portal, payroll, staff, messages, logs) except passwords and PINs, dates of birth and raw sensor readings. <strong>Restore</strong> puts back the farm record (animals, eggs, feed, health…) and makes a safety copy first; the other records stay in the file for recovery.</p>'+
+      '<p class="hint">Saved backups hold every record (farm, money, finance portal, payroll, staff, messages, logs) except passwords and PINs, dates of birth and raw sensor readings. <strong>Restore farm record</strong> puts back animals, eggs, feed, health and settings. <strong>Restore everything…</strong> puts back every collection: it shows a preview first, makes a safety copy, never deletes records made after the backup, and checks every record afterwards.</p>'+
       '<h4 class="fp-sub">Archive finished years</h4>'+
       '<p class="hint" style="margin-top:-4px">Moves eggs, feed, sales, expenses and health records from a finished year into a safe archive file, keeping the app fast and the record small. Flock batches, animals and anything still linked stay. You can download an archive or put it back any time. Archived years don\'t show in reports until put back.</p>'+
       (yearRows ? '<div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Records</th><th></th><th></th></tr></thead><tbody>'+yearRows+'</tbody></table></div>' : '<p class="hint">Nothing to archive yet — only years that have ended can be archived.</p>')+
@@ -16098,10 +16137,10 @@
               return;
             }
             user.getIdTokenResult(false).then(function(res){
-              cacheClaimsForOffline(user.uid, res.claims || {});
-              offlineSessionActive = false;
-              handleSignedInUser(user, res.claims || {});
-              subscribeFarm((res.claims||{}).role ? 'private' : 'public');
+              // 2-step sign-in: covered people enter an authenticator code
+              // before anything else loads (see showMfaGate).
+              if(mfaNeeded(res.claims)){ showMfaGate(user); return; }
+              continueSignIn(user, res.claims || {});
             }).catch(function(err){
               // A cached (already-signed-in) session hitting this on a
               // network hiccup used to get silently signed out — genuinely
@@ -16136,6 +16175,130 @@
       setSyncStatus('local');
       updateAuthGate();
     }
+  }
+  function continueSignIn(user, claims){
+    closeMfaGate();
+    cacheClaimsForOffline(user.uid, claims || {});
+    offlineSessionActive = false;
+    handleSignedInUser(user, claims || {});
+    subscribeFarm((claims||{}).role ? 'private' : 'public');
+  }
+  // ---- 2-step sign-in (functions/mfa.js, mfaGate.js) -------------------------
+  // When the owner has turned it on for someone, their sign-in token says
+  // so (mfaReq). Their powers only work in a sign-in where they also typed
+  // a code from their authenticator app, so this screen comes up straight
+  // after the password, before the farm loads.
+  function mfaNeeded(cl){ return !!(cl && cl.mfaReq===true && !((cl.mfa||[]).indexOf(cl.auth_time)>=0)); }
+  function closeMfaGate(){ var el = document.getElementById('mfa-gate'); if(el) el.parentNode.removeChild(el); }
+  function mfaGateBox(inner){
+    var el = document.getElementById('mfa-gate');
+    if(!el){ el = document.createElement('div'); el.id = 'mfa-gate'; el.className = 'mfa-gate'; el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); document.body.appendChild(el); }
+    el.innerHTML = '<div class="mfa-box"><h3>2-step sign-in</h3>'+inner+'<p class="hint" style="margin-top:14px"><button type="button" class="btn sm" id="mfa-signout">Sign out</button></p></div>';
+    el.querySelector('#mfa-signout').onclick = function(){ closeMfaGate(); firebase.auth().signOut(); };
+    var f = el.querySelector('input'); if(f) try{ f.focus(); }catch(e){}
+    return el;
+  }
+  function mfaCall(name, data){ return firebase.functions().httpsCallable(name)(data||{}).then(function(r){ return r.data||{}; }); }
+  function mfaError(el, err){ var m = el.querySelector('.mfa-error'); if(m) m.textContent = (err && err.message && !/^internal$/i.test(err.message)) ? err.message : 'Could not check — try again.'; }
+  function showMfaGate(user){
+    mfaGateBox('<p>Checking your account…</p>');
+    mfaCall('getMfaStatus').then(function(d){
+      if(!d.required || d.verified) return mfaFinish(user);
+      if(d.enrolled) mfaCodeScreen(user); else mfaEnrollScreen(user);
+    }).catch(function(err){
+      var el = mfaGateBox('<p class="mfa-error"></p><button type="button" class="btn primary" id="mfa-retry">Try again</button>');
+      mfaError(el, err); el.querySelector('#mfa-retry').onclick = function(){ showMfaGate(user); };
+    });
+  }
+  function mfaFinish(user){
+    return user.getIdTokenResult(true).then(function(res){
+      if(mfaNeeded(res.claims)){ var el = mfaGateBox('<p class="mfa-error">The code was accepted but this sign-in is not unlocked yet. Sign out and in again.</p>'); return; }
+      continueSignIn(user, res.claims || {});
+    });
+  }
+  function mfaCodeScreen(user){
+    var el = mfaGateBox('<p>The farm owner has turned on 2-step sign-in for your account. Enter the 6-digit code from your authenticator app.</p>'+
+      '<form id="mfa-form"><input class="field" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123456" required style="font-size:22px;letter-spacing:4px;max-width:200px">'+
+      '<p class="mfa-error" style="color:var(--bad)"></p><button class="btn primary" type="submit">Continue</button></form>'+
+      '<p class="hint">Lost your phone? Type one of your recovery codes instead (like ABCD-EF23), or ask the farm owner to reset your authenticator.</p>');
+    el.querySelector('#mfa-form').onsubmit = function(ev){
+      ev.preventDefault(); var b = el.querySelector('button[type="submit"]'); b.disabled = true;
+      mfaCall('verifySignInMfa', {code: el.querySelector('input[name="code"]').value.trim()}).then(function(d){
+        if(d.usedRecovery) toast('Recovery code used. Make new ones in Settings → Team security once you have your phone back.', {duration:8000});
+        return mfaFinish(user);
+      }).catch(function(err){ b.disabled = false; mfaError(el, err); });
+    };
+  }
+  function mfaEnrollScreen(user){
+    mfaGateBox('<p>Preparing setup…</p>');
+    mfaCall('startTotpEnrollment').then(function(d){
+      var el = mfaGateBox('<p>The farm owner has turned on 2-step sign-in for your account. Set up an authenticator app once (Google Authenticator, Microsoft Authenticator…):</p>'+
+        '<ol class="hint" style="padding-left:18px;line-height:1.6"><li>In the app, add an account and scan this code.</li><li>Type the 6-digit code it shows.</li></ol>'+
+        '<div id="authapp-qr" style="min-height:176px"></div><p class="hint">Can\'t scan? Enter this key: <code style="word-break:break-all">'+esc(d.secret||'')+'</code></p>'+
+        '<form id="mfa-form"><input class="field" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required style="font-size:22px;letter-spacing:4px;max-width:200px">'+
+        '<p class="mfa-error" style="color:var(--bad)"></p><button class="btn primary" type="submit">Finish setup</button></form>');
+      renderAuthAppQR(d.otpauthUri);
+      el.querySelector('#mfa-form').onsubmit = function(ev){
+        ev.preventDefault(); var b = el.querySelector('button[type="submit"]'); b.disabled = true;
+        mfaCall('confirmTotpEnrollment', {code: el.querySelector('input[name="code"]').value.trim()}).then(function(){
+          return user.getIdToken(true);
+        }).then(function(){ return mfaCall('createRecoveryCodes'); }).then(function(rc){ mfaShowRecovery(user, rc.codes||[]); })
+          .catch(function(err){ b.disabled = false; mfaError(el, err); });
+      };
+    }).catch(function(err){ var el = mfaGateBox('<p class="mfa-error"></p>'); mfaError(el, err); });
+  }
+  function mfaRecoveryListHtml(codes){
+    return '<p><strong>Your recovery codes.</strong> Each works once, instead of a code from your phone. Write them down or print them and keep them somewhere safe — they are shown only now.</p>'+
+      '<ul class="mfa-codes">'+codes.map(function(c){ return '<li><code>'+esc(c)+'</code></li>'; }).join('')+'</ul>';
+  }
+  function mfaShowRecovery(user, codes){
+    var el = mfaGateBox(mfaRecoveryListHtml(codes)+'<button type="button" class="btn primary" id="mfa-done">I have saved them — continue</button>');
+    el.querySelector('#mfa-done').onclick = function(){ mfaFinish(user); };
+  }
+  // "Check connections" (Team security): one real request to each Firebase
+  // service the app uses, so the owner can confirm nothing broke after
+  // restricting the web API key or turning on App Check enforcement.
+  function connectionCheck(){
+    var checks = [
+      ['Sign-in (token refresh)', function(){ return firebase.auth().currentUser.getIdToken(true); }],
+      ['Database (Firestore)', function(){ return db.collection('meta').doc('farmProfile').get({source:'server'}); }],
+      ['Backend functions', function(){ return firebase.functions().httpsCallable('getMfaStatus')({}); }],
+      ['Photo storage', function(){
+        if(!storage) return Promise.reject(new Error('Storage did not load'));
+        return storage.ref('attachments/expense/connection-check/none.jpg').getMetadata().then(function(){ return 'ok'; }, function(e){ if(e && e.code==='storage/object-not-found') return 'ok'; throw e; });
+      }],
+      ['App Check', function(){
+        if(!APP_CHECK_SITE_KEY) return Promise.resolve('off');
+        if(!(firebase.appCheck)) return Promise.reject(new Error('App Check script did not load'));
+        return firebase.appCheck().getToken(false).then(function(t){ return t && t.token ? 'ok' : Promise.reject(new Error('no token')); });
+      }]
+    ];
+    openModal('<div id="conn-check"><h3>Connection check</h3><ul class="conn-list">'+checks.map(function(c, i){ return '<li id="conn-'+i+'"><span class="status warn">checking…</span> '+esc(c[0])+'</li>'; }).join('')+'</ul>'+
+      '<p class="hint">Run this after changing the web API key restrictions or App Check settings. Anything red: undo that change in the console, then check again.</p><button class="btn primary" data-action="close-modal">Close</button></div>');
+    checks.forEach(function(c, i){
+      var t0 = Date.now();
+      var done = function(ok, note){ var li = document.getElementById('conn-'+i); if(li) li.innerHTML = '<span class="status '+(ok?'good':'bad')+'">'+(ok?'OK':'Problem')+'</span> '+esc(c[0])+' <span class="hint">'+esc(note)+'</span>'; };
+      Promise.resolve().then(c[1]).then(function(r){ done(true, r==='off' ? 'not turned on' : (Date.now()-t0)+' ms'); }, function(e){ done(false, (e && (e.code||e.message)) || 'failed'); });
+    });
+  }
+  var MFA_LEVEL_LABEL = { off:'Off', owner:'Owner only', admins:'Owner and co-administrators', finance:'Owner, co-administrators and Financial Staff' };
+  function mfaCoveredUser(level, u){
+    if(level==='owner') return u.role==='administrator';
+    if(level==='admins') return u.role==='administrator' || u.role==='coadmin';
+    if(level==='finance') return u.role==='administrator' || u.role==='coadmin' || (u.role==='employee' && u.jobTitle==='financial');
+    return false;
+  }
+  function mfaPolicyHtml(ss){
+    if(!isAdmin() || readOnly) return '';
+    var cur = ss.mfaFor || 'off';
+    var notSet = teamUsers.filter(function(u){ return !u.disabled && mfaCoveredUser(cur==='off'?'finance':cur, u) && !u.totpEnrolled; }).map(function(u){ return esc(u.name||u.email||''); });
+    return '<h4 class="fp-sub">2-step sign-in</h4>'+
+      '<p class="hint" style="margin-top:-4px">After the password, covered people also type a code from their authenticator app (the same app used for the Finance portal). A stolen password alone then opens nothing. People not yet set up are walked through it at their next sign-in. Your own code is needed to change this, so you can\'t lock yourself out.</p>'+
+      (notSet.length ? '<p class="hint"><span class="status warn">Not set up yet</span> '+notSet.join(', ')+' — ask them to set up the authenticator app (Settings → Your account) before you turn this on, or they will be asked at their next sign-in.</p>' : '')+
+      '<form data-form="mfa-policy" class="field-grid"><div class="field-row"><label>Who needs a code at sign-in</label><select class="field" name="level">'+
+        Object.keys(MFA_LEVEL_LABEL).map(function(k){ return '<option value="'+k+'" '+(cur===k?'selected':'')+'>'+MFA_LEVEL_LABEL[k]+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Your current authenticator code</label><input class="field" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required></div>'+
+        '<div class="field-row" style="grid-column:1/-1"><button class="btn primary" type="submit">Save 2-step sign-in</button> <button class="btn" type="button" data-action="mfa-recovery-open">New recovery codes</button> <button class="btn" type="button" data-action="connection-check">Check connections</button></div></form>';
   }
   function nativeDownload(filename, data){
     try{
@@ -16206,6 +16369,7 @@
         mutate(function(s){ s.settings.vaccineSchedule = verb==='vax-reset' ? null : list; });
         if(verb==='vax-reset') toast('Standard schedule restored.');
       })(); break;
+      case 'reset-user-totp': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Reset the authenticator app for '+((fu&&(fu.name||fu.email))||'this person')+'? Their old app codes and recovery codes stop working. They set up the app again at their next sign-in. Use this when they lost their phone.', function(){ fsCall('resetTotp', {uid:a1}, 'Authenticator reset. They will set it up again at their next sign-in.'); }, {danger:true, confirmLabel:'Reset authenticator', title:'Reset authenticator'}); })(); break;
       case 'force-signout': (function(){ var fu = teamUsers.find(function(x){ return x.uid===a1; }); confirmModal('Sign '+((fu&&(fu.name||fu.email))||'this person')+' out of every phone and computer now?', function(){ fsCall('forceSignOut', {uid:a1}, 'Signed out of all devices.'); }, {danger:false, confirmLabel:'Sign out everywhere', title:'Sign out everywhere'}); })(); break;
       case 'backup-now': fsCall('backupNow', {}, function(d){ return (d.errors && d.errors.length) ? '⚠️ Backup saved ('+d.kb+' KB) but incomplete — could not copy: '+d.errors.join(', ')+'. Try again in a few minutes.' : '💾 Backup saved ('+(d.docs!=null ? d.docs.toLocaleString()+' records, ' : '')+d.kb+' KB).'; }, function(){ if(cloudBackups) handleAction('cloud-backups-list'); }); break;
       case 'money-move':
@@ -16227,6 +16391,17 @@
           var data; try{ data = parseBackupText(r.data.json); }catch(e){ toast('That backup could not be read.'); return; }
           restoreFarmData(data, 'the backup from '+bname.replace(/^backups\//,'').slice(0,10));
         }).catch(function(err){ toast((err&&err.message)||'Could not fetch the backup.'); });
+      })(); break;
+      case 'connection-check': if(isAdminLevel() && cloudMode) connectionCheck(); break;
+      case 'mfa-recovery-open':
+        openModal('<form data-form="mfa-recovery"><h3>New recovery codes</h3><p class="hint">Makes 8 new one-time codes for signing in without your phone. Your old ones stop working.</p>'+
+          '<label>Your current authenticator code <input class="field" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>'+
+          '<div class="contact-actions" style="margin-top:12px"><button type="button" class="btn" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Make new codes</button></div></form>');
+        break;
+      case 'restore-all-preview': (function(){
+        if(!isAdmin()) return;
+        var bname = parts.slice(1).join(':'); toast('Checking the backup against your records…', {duration:3000});
+        fsCall('restoreBackup', {name:bname, mode:'preview', strategy:'replace'}, null, function(d){ openModal(restorePreviewHtml(bname, d)); });
       })(); break;
       case 'archive-year': archiveYear(a1); break;
       case 'archive-download': archiveFetch(a1, false); break;
@@ -18325,7 +18500,31 @@
     }
     if(name==='backup-settings'){
       if(!isAdmin()) return;
-      fsCall('saveBackupSettings', { weekly:!!form.elements.weekly.checked, email:!!form.elements.email.checked }, 'Backup settings saved.', null, form.querySelector('button[type="submit"]'));
+      fsCall('saveBackupSettings', { weekly:!!form.elements.weekly.checked, email:!!form.elements.email.checked, dailyExport:!!(form.elements.dailyExport&&form.elements.dailyExport.checked), exportBucket:(form.elements.exportBucket&&form.elements.exportBucket.value.trim())||null }, 'Backup settings saved.', null, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='mfa-policy'){
+      if(!isAdmin()) return;
+      var mLevel = form.elements.level.value;
+      fsCall('setMfaPolicy', { level: mLevel, code: form.elements.code.value.trim() }, function(d){
+        return '2-step sign-in: '+(MFA_LEVEL_LABEL[d.level]||d.level)+(d.notEnrolled && d.notEnrolled.length ? ' · not set up yet: '+d.notEnrolled.join(', ')+' (asked at next sign-in)' : '')+'. Others are covered within an hour.';
+      }, function(){ try{ firebase.auth().currentUser.getIdToken(true); }catch(e){} }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='mfa-recovery'){
+      fsCall('createRecoveryCodes', { code: form.elements.code ? form.elements.code.value.trim() : '' }, null, function(d){
+        openModal('<div>'+mfaRecoveryListHtml(d.codes||[])+'<p class="hint">Your old recovery codes no longer work.</p><button class="btn primary" data-action="close-modal">Done</button></div>');
+      }, form.querySelector('button[type="submit"]'));
+      return;
+    }
+    if(name==='restore-all'){
+      if(!isAdmin()) return;
+      if(String(form.elements.confirm.value).trim()!=='RESTORE'){ toast('Type RESTORE to confirm.'); return; }
+      var rParts = Array.prototype.filter.call(form.querySelectorAll('input[name="parts"]'), function(x){ return x.checked; }).map(function(x){ return x.value; });
+      if(!rParts.length){ toast('Tick at least one part.'); return; }
+      var rStrat = (form.querySelector('input[name="strategy"]:checked')||{}).value || 'missing';
+      toast('Restoring — this can take a few minutes. Keep this page open.', {duration:8000});
+      fsCall('restoreBackup', { name:form.getAttribute('data-name'), mode:'restore', confirm:'RESTORE', strategy:rStrat, parts:rParts }, null, function(d){ openModal(restoreResultHtml(d)); }, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='announce'){
@@ -19529,7 +19728,10 @@
     return { host: isStagingHost, active: isStagingHost && usable };
   })();
   if(STAGING.active) FIREBASE_CONFIG = window.FARM_CONFIG.staging.firebase;
-  var APP_CHECK_SITE_KEY = (!STAGING.active && window.FARM_CONFIG && window.FARM_CONFIG.appCheckSiteKey) || null;
+  // Each project has its own App Check (reCAPTCHA) key; the test copy's
+  // goes in farm.config.js → staging.appCheckSiteKey.
+  var cfgStaging = (window.FARM_CONFIG && window.FARM_CONFIG.staging) || {};
+  var APP_CHECK_SITE_KEY = STAGING.active ? (cfgStaging.appCheckSiteKey || null) : ((window.FARM_CONFIG && window.FARM_CONFIG.appCheckSiteKey) || null);
   function showStagingBanner(){
     if(!STAGING.host) return;
     try{

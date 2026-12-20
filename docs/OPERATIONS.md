@@ -139,7 +139,9 @@ they can be downloaded or put back at any time.
 | Phone alerts | Web push key — [SETUP-PUSH.md](setup/SETUP-PUSH.md) |
 | SMS / WhatsApp / calls | Africa's Talking — [HOW-TO-ORDER-NOTIFICATIONS.md](guides/HOW-TO-ORDER-NOTIFICATIONS.md) |
 | Sensor boxes | [SETUP-SENSORS.md](setup/SETUP-SENSORS.md) |
-| App Check (optional, see below) | Firebase Console → App Check |
+| App Check and API key restriction | [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md) |
+| Point-in-time recovery, daily export bucket | [RECOVERY.md](RECOVERY.md) |
+| 2-step sign-in | [MFA.md](MFA.md) |
 | Test copy (staging) | [SETUP-STAGING.md](setup/SETUP-STAGING.md) |
 | Receipt signing | [SETUP-RECEIPTS.md](setup/SETUP-RECEIPTS.md) |
 
@@ -151,17 +153,17 @@ without the webhook secret, like the payment webhooks. If you use voice
 calls, the callback URL in Africa's Talking must end with
 `?key=<the MPESA_WEBHOOK_SECRET value>`; if you don't, nothing to do.
 
-**App Check.** Proves requests come from the real app, not a script using
-the public web key. To turn it on:
-1. Firebase Console → App Check → Apps → the web app → **reCAPTCHA
-   Enterprise**; let it create a site key (add `kenokipfarm.netlify.app`).
-2. Paste the **site key** into `farm.config.js` as `appCheckSiteKey` (it is
-   not a secret), merge and let Netlify deploy.
-3. Wait one to two weeks and watch App Check → APIs: "Verified requests"
-   should be nearly 100 %. Phones on an old version show as unverified until
-   they update.
-4. Only then press **Enforce** for Firestore, then Storage. Until you do,
-   nothing is ever blocked. To undo, press **Unenforce**.
+**App Check and the API key.** Step-by-step setup, the monitoring period and
+the enforcement plan are in [APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md).
+Nothing is ever blocked until you press *Enforce* (Firestore, Storage) or set
+`ENFORCE_APP_CHECK=true` (functions), and each has a one-step undo.
+
+**Backups, exports and restores.** See [RECOVERY.md](RECOVERY.md): turning on
+point-in-time recovery, the daily export bucket, *Restore everything*, the
+morning backup health check, and the restore drill.
+
+**2-step sign-in.** See [MFA.md](MFA.md): who it covers, the rollout plan, and
+how to get back in after losing a phone.
 
 **Security headers.** `netlify.toml` tells browsers to refuse framing by
 other sites, to use HTTPS only, and which outside addresses the pages may
@@ -172,7 +174,7 @@ enforce it.
 
 ## 6. Checking changes before they go live
 
-The `tests/` folder holds about 380 automated checks: saving and offline
+The `tests/` folder holds about 500 automated checks: saving and offline
 behaviour, every main feature, all pages on phone/tablet/laptop, and the
 security rules in the official Firebase emulator. See
 [tests/README.md](../tests/README.md):

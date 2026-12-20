@@ -49,23 +49,32 @@ service cloud.firestore {
              jobTitle == 'farmhand' ? ['flock', 'broodings', 'eggs', 'eggLosses', 'feedLogs', 'feedStock', 'expenses', 'incomes', 'customers', 'livestock', 'crops', 'inventory'] :
              [];
     }
+    // 2-step sign-in (functions/mfaGate.js). Someone the owner has covered
+    // (`mfaReq` on their sign-in token) only gets their powers in a sign-in
+    // where they also entered an authenticator code: that sign-in's time
+    // (`auth_time`) is then on the token's `mfa` list. Until then they are
+    // treated like a visitor. Everyone else is unaffected.
+    function mfaOk() {
+      return request.auth.token.get('mfaReq', false) != true ||
+        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]);
+    }
     // A real team account (created by the administrator) — not just anyone
     // who manages to make a Firebase login.
     function isTeam() {
-      return request.auth != null && request.auth.token.get('role', '') in ['administrator', 'coadmin', 'employee'];
+      return request.auth != null && mfaOk() && request.auth.token.get('role', '') in ['administrator', 'coadmin', 'employee'];
     }
     function isAdminLevel() {
-      return request.auth != null && request.auth.token.role in ['administrator', 'coadmin'];
+      return request.auth != null && mfaOk() && request.auth.token.role in ['administrator', 'coadmin'];
     }
     // Job titles the owner allowed to manage sensors (meta/permissions,
     // written only by the setPermissions function). Technician by default.
     function sensorManager() {
-      return isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' &&
+      return isAdminLevel() || (request.auth != null && mfaOk() && request.auth.token.role == 'employee' &&
         request.auth.token.jobTitle in (exists(/databases/$(database)/documents/meta/permissions)
           ? get(/databases/$(database)/documents/meta/permissions).data.sensorManage : ['technician']));
     }
     function sensorViewer() {
-      return sensorManager() || (request.auth != null && request.auth.token.role == 'employee' &&
+      return sensorManager() || (request.auth != null && mfaOk() && request.auth.token.role == 'employee' &&
         request.auth.token.jobTitle in (exists(/databases/$(database)/documents/meta/permissions)
           ? get(/databases/$(database)/documents/meta/permissions).data.sensorView : ['supervisor', 'farmhand', 'vet', 'technician']));
     }
@@ -261,7 +270,7 @@ service cloud.firestore {
     // editFinanceEntry, deleteFinanceEntry, setOpeningBalance), which run
     // with admin privileges and enforce the approval workflow in code.
     match /finance/kenokip {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' ||
          request.auth.token.role == 'coadmin' ||
          (request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial'));
@@ -281,7 +290,7 @@ service cloud.firestore {
     // Access log (who signed in, when, from where). Administrator-only —
     // only the logAccess Cloud Function may write here.
     match /accessLogs/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
       allow write: if false;
     }
@@ -352,7 +361,7 @@ service cloud.firestore {
     // administrator-only, and only financeGuard.js's Cloud Functions may
     // write here.
     match /securityEvents/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
       allow write: if false;
     }
@@ -361,7 +370,7 @@ service cloud.firestore {
     // ever generated, with exactly what it said and who generated it.
     // Administrator-only; only the signReceipt Cloud Function may write.
     match /receiptLog/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
       allow write: if false;
     }
@@ -379,7 +388,7 @@ service cloud.firestore {
     // administrator (to see what's waiting on them); nobody else has any
     // reason to see a receipt someone else is in the middle of signing.
     match /pendingSignoffs/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin' || resource.data.createdBy == request.auth.uid);
       allow write: if false;
     }
@@ -404,16 +413,16 @@ service cloud.firestore {
     // key — written only by createCardPaymentLink / savePaymentSettings /
     // intasendCollectionWebhook.
     match /cardPayments/{id} {
-      allow read: if isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
+      allow read: if isAdminLevel() || (request.auth != null && mfaOk() && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
       allow write: if false;
     }
     match /meta/paymentSettings {
-      allow read: if isAdminLevel() || (request.auth != null && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
+      allow read: if isAdminLevel() || (request.auth != null && mfaOk() && request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial');
       allow write: if false;
     }
 
     match /mpesaQueries/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
       allow write: if false;
     }
@@ -425,7 +434,7 @@ service cloud.firestore {
     // only, and only the Admin SDK (c2bValidation/c2bConfirmation in
     // functions/index.js) ever writes here.
     match /c2bLog/{id} {
-      allow read: if request.auth != null &&
+      allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
       allow write: if false;
     }
@@ -467,13 +476,13 @@ service cloud.firestore {
     // a Cloud Function.
     match /meta/appUpdate {
       allow read: if true;
-      allow write: if request.auth != null &&
+      allow write: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');
     }
     // "Push update" sent to chosen team members only (pushAppUpdate
     // function). Each person reads only their own; nobody writes from the app.
     match /appUpdateFor/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if request.auth != null && mfaOk() && request.auth.uid == uid;
       allow write: if false;
     }
 
@@ -518,7 +527,7 @@ service cloud.firestore {
     // "team members can see their own payslips" off.
     // Nothing is ever written from the app — only the payroll functions.
     function payrollManager() {
-      return request.auth != null && (request.auth.token.role == 'administrator' ||
+      return request.auth != null && mfaOk() && (request.auth.token.role == 'administrator' ||
         (exists(/databases/$(database)/documents/meta/permissions) && (
           (request.auth.token.role == 'coadmin' && 'coadmin' in get(/databases/$(database)/documents/meta/permissions).data.get('payrollManage', [])) ||
           (request.auth.token.role == 'employee' && request.auth.token.jobTitle == 'financial' &&
@@ -550,8 +559,8 @@ service cloud.firestore {
     // In-app notifications (payslip ready, salary paid, …). Each person
     // reads only their own and may only mark them read.
     match /notifications/{id} {
-      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow update: if request.auth != null && resource.data.uid == request.auth.uid &&
+      allow read: if request.auth != null && mfaOk() && resource.data.uid == request.auth.uid;
+      allow update: if request.auth != null && mfaOk() && resource.data.uid == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
         request.resource.data.read is bool;
       allow create, delete: if false;
@@ -586,6 +595,12 @@ service cloud.firestore {
       allow write: if false;
     }
     match /meta/summarySettings {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    // Backup health (functions/farmsettings.js): last app backup and its
+    // read-back check, last daily export, last morning check. Server-only.
+    match /meta/backupStatus {
       allow read: if isAdminLevel();
       allow write: if false;
     }

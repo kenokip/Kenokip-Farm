@@ -147,6 +147,15 @@ module.exports = function (admin, db, platform) {
       reason, byUid: byUid || 'schedule', rawBytes: String(json.length), version: '3',
       docs: String(docsTotal), collections: String(Object.keys(out.counts).length), errors: String(out.errors.length),
       errorList: out.errors.map(function (e) { return e.where; }).join(', ').slice(0, 500) } } });
+    // Read the stored file back and check it: it must unpack, hold the farm
+    // record and have exactly the counts written above. A backup is only
+    // called "verified" after this passes.
+    const check = await verifyStoredBackup(name, out.counts);
+    await bucket().file(name).setMetadata({ metadata: { verified: check.ok ? 'yes' : 'no', verifyProblem: (check.problem || '').slice(0, 300) } }).catch(function (e) { logger.error('backup: could not mark verified', e); });
+    await db.collection('meta').doc('backupStatus').set({ lastAppBackup: { name, atMs: Date.now(), reason, docs: docsTotal,
+      errors: out.errors.map(function (e) { return e.where; }), verified: check.ok, verifyProblem: check.problem || null } }, { merge: true })
+      .catch(function (e) { logger.error('backup: could not write status', e); });
+    if (!check.ok) await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-unverified', name + ' — ' + check.problem);
     if (out.errors.length) {
       await audit(byUid ? { uid: byUid, token: { role: 'administrator' } } : null, 'backup-incomplete',
         name + ' — could not copy: ' + out.errors.map(function (e) { return e.where; }).join(', '));
@@ -157,18 +166,35 @@ module.exports = function (admin, db, platform) {
       files.sort(function (a, b) { return a.name < b.name ? 1 : -1; });
       for (const f of files.slice(26)) await f.delete().catch(function () {});
     } catch (e) { logger.error('backup prune failed', e); }
-    return { name, bytes: gz.length, rawBytes: json.length, gz, json, counts: out.counts, errors: out.errors, docs: docsTotal };
+    return { name, bytes: gz.length, rawBytes: json.length, gz, json, counts: out.counts, errors: out.errors, docs: docsTotal, verified: check.ok, verifyProblem: check.problem || null };
+  }
+  async function verifyStoredBackup(name, counts) {
+    try {
+      const [buf] = await bucket().file(name).download();
+      const b = JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
+      if (b.kind !== 'kenokip-backup') return { ok: false, problem: 'not a farm backup' };
+      if (!b.farm) return { ok: false, problem: 'farm record missing' };
+      for (const c of Object.keys(counts)) {
+        const have = c === 'meta' ? Object.keys(b.meta || {}).length : (b.collections && b.collections[c] ? b.collections[c].length : 0);
+        if (have !== counts[c]) return { ok: false, problem: c + ': ' + have + ' in file, ' + counts[c] + ' expected' };
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, problem: 'could not read back: ' + String(e && e.message || e).slice(0, 200) };
+    }
   }
   async function backupSettings() {
     const s = await db.collection('meta').doc('backupSettings').get();
     const d = s.exists ? s.data() : {};
-    return { weekly: d.weekly !== false, email: d.email === true };
+    return { weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket: d.exportBucket || null };
   }
   const saveBackupSettings = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
     const d = request.data || {};
-    await db.collection('meta').doc('backupSettings').set({ weekly: d.weekly !== false, email: d.email === true, updatedAtMs: Date.now(), updatedBy: auth.uid });
-    await audit(auth, 'backup-settings', 'Weekly backup ' + (d.weekly !== false ? 'on' : 'off') + ' · email copy ' + (d.email === true ? 'on' : 'off'));
+    const exportBucket = d.exportBucket ? str(d.exportBucket, 100).replace(/^gs:\/\//, '') : null;
+    if (exportBucket && !/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/.test(exportBucket)) throw new HttpsError('invalid-argument', 'That is not a valid bucket name.');
+    await db.collection('meta').doc('backupSettings').set({ weekly: d.weekly !== false, email: d.email === true, dailyExport: d.dailyExport === true, exportBucket, updatedAtMs: Date.now(), updatedBy: auth.uid });
+    await audit(auth, 'backup-settings', 'Weekly backup ' + (d.weekly !== false ? 'on' : 'off') + ' · email copy ' + (d.email === true ? 'on' : 'off') + ' · daily export ' + (d.dailyExport === true ? 'on' : 'off'));
     return { ok: true };
   });
   const backupNow = onCall({ region: 'us-central1', memory: '512MiB', timeoutSeconds: 120 }, async (request) => {
@@ -195,13 +221,112 @@ module.exports = function (admin, db, platform) {
       await audit(null, 'backup-failed', 'Weekly backup failed: ' + String(e && e.message || e).slice(0, 200));
     }
   });
+  // ---- Daily managed export ------------------------------------------------------
+  // Google's own full-database export (every collection, every field type,
+  // including the ones the app backup leaves out on purpose) into a
+  // separate Cloud Storage bucket that only the owner's Google account can
+  // read. Off until the owner has made the bucket and turned it on (see
+  // docs/RECOVERY.md). Restoring one is done with `gcloud firestore import`
+  // into the staging project first, never straight into the live farm.
+  function projectId() { return process.env.GCLOUD_PROJECT || (admin.app().options && admin.app().options.projectId) || ''; }
+  function exportBucketName(st) { return st.exportBucket || (projectId() + '-firestore-backups'); }
+  function adminClient() {
+    const { v1 } = require('@google-cloud/firestore');
+    return new v1.FirestoreAdminClient();
+  }
+  async function startExport(st) {
+    const client = adminClient();
+    const prefix = nairobiISO() + '_' + Date.now();
+    const [op] = await client.exportDocuments({
+      name: client.databasePath(projectId(), '(default)'),
+      outputUriPrefix: 'gs://' + exportBucketName(st) + '/' + prefix,
+      collectionIds: [],
+    });
+    const status = { operation: op.name, prefix, bucket: exportBucketName(st), startedAtMs: Date.now(), state: 'running' };
+    await db.collection('meta').doc('backupStatus').set({ lastExport: status }, { merge: true });
+    return status;
+  }
+  // Is the last export finished, error-free, and are its files really in
+  // the bucket? Only then is it marked verified.
+  async function checkExport(last) {
+    if (!last || !last.operation) return { state: 'none' };
+    const client = adminClient();
+    const op = await client.checkExportDocumentsProgress(last.operation);
+    if (!op.done) return { state: 'running' };
+    if (op.error) return { state: 'failed', problem: String(op.error.message || op.error).slice(0, 300) };
+    const md = op.metadata || {};
+    const docs = md.progressDocuments ? Number(md.progressDocuments.completedWork || 0) : null;
+    const [files] = await admin.storage().bucket(last.bucket).getFiles({ prefix: last.prefix + '/' });
+    const hasMeta = files.some(function (f) { return /overall_export_metadata$/.test(f.name); });
+    if (!hasMeta) return { state: 'failed', problem: 'export finished but its files are not in the bucket' };
+    return { state: 'ok', docs, files: files.length, verifiedAtMs: Date.now() };
+  }
+  const dailyExport = onSchedule({ schedule: '15 3 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', timeoutSeconds: 120 }, async () => {
+    const st = await backupSettings();
+    if (!st.dailyExport) return;
+    try { await startExport(st); }
+    catch (e) {
+      logger.error('dailyExport failed to start', e);
+      await db.collection('meta').doc('backupStatus').set({ lastExport: { state: 'failed', startedAtMs: Date.now(), problem: String(e && e.message || e).slice(0, 300) } }, { merge: true });
+      await audit(null, 'backup-failed', 'Daily export could not start: ' + String(e && e.message || e).slice(0, 200));
+    }
+  });
+  // Every morning: check the last export and the last app backup; if
+  // anything is late, failed or unverified, email the owner and log it.
+  async function healthProblems(st, status, now) {
+    const problems = [];
+    if (st.dailyExport) {
+      const ex = status.lastExport || {};
+      if (ex.state === 'failed') problems.push('The last daily export failed: ' + (ex.problem || 'unknown error') + '.');
+      else if (!ex.startedAtMs || now - ex.startedAtMs > 30 * 3600 * 1000) problems.push('No daily export has started in the last 30 hours.');
+      else if (ex.state === 'running') problems.push('The last daily export has not finished.');
+    }
+    if (st.weekly) {
+      const ab = status.lastAppBackup || {};
+      if (!ab.atMs || now - ab.atMs > 8 * 24 * 3600 * 1000) problems.push('No app backup in the last 8 days.');
+      else {
+        if (ab.errors && ab.errors.length) problems.push('The last app backup is incomplete (' + ab.errors.join(', ') + ').');
+        if (ab.verified === false) problems.push('The last app backup failed its check: ' + (ab.verifyProblem || '') + '.');
+      }
+    }
+    return problems;
+  }
+  const backupHealthCheck = onSchedule({ schedule: '0 8 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, timeoutSeconds: 120 }, async () => {
+    const st = await backupSettings();
+    const ref = db.collection('meta').doc('backupStatus');
+    const snap = await ref.get();
+    const status = snap.exists ? snap.data() : {};
+    if (st.dailyExport && status.lastExport && status.lastExport.state === 'running') {
+      try {
+        const r = await checkExport(status.lastExport);
+        status.lastExport = Object.assign({}, status.lastExport, r);
+        await ref.set({ lastExport: status.lastExport }, { merge: true });
+      } catch (e) {
+        status.lastExport = Object.assign({}, status.lastExport, { state: 'failed', problem: 'could not check: ' + String(e && e.message || e).slice(0, 200) });
+        await ref.set({ lastExport: status.lastExport }, { merge: true });
+      }
+    }
+    const problems = await healthProblems(st, status, Date.now());
+    await ref.set({ lastCheck: { atMs: Date.now(), ok: !problems.length, problems } }, { merge: true });
+    if (!problems.length) return;
+    await audit(null, 'backup-alert', problems.join(' ').slice(0, 280));
+    const owners = await db.collection('users').where('role', '==', 'administrator').get();
+    for (const o of owners.docs) {
+      const to = o.data().email; if (!to) continue;
+      const tpl = mailer.templates.notification({ subject: 'Backup problem – Kenokip Farm – ' + nairobiISO(), title: 'Your farm backups need attention',
+        body: problems.join(' ') + ' Open the app → Settings → Backup & data to see the details, and press "Back up now" if the app backup is missing.' });
+      await mailer.send(mailCreds(), to, tpl, 'backup-alert').catch(function (e) { logger.error('backup alert email failed', e); });
+    }
+  });
+
   const listBackups = onCall({ region: 'us-central1' }, async (request) => {
     requireOwner(request);
     const [files] = await bucket().getFiles({ prefix: 'backups/' });
     const list = files.map(function (f) {
       const m = f.metadata || {}, cm = m.metadata || {};
       return { name: f.name, kb: Math.round(Number(m.size || 0) / 1024), reason: cm.reason || '', createdMs: m.timeCreated ? Date.parse(m.timeCreated) : 0,
-        version: Number(cm.version || 2), docs: cm.docs != null ? Number(cm.docs) : null, errors: Number(cm.errors || 0), errorList: cm.errorList || '' };
+        version: Number(cm.version || 2), docs: cm.docs != null ? Number(cm.docs) : null, errors: Number(cm.errors || 0), errorList: cm.errorList || '',
+        verified: cm.verified === 'yes' ? true : cm.verified === 'no' ? false : null };
     }).sort(function (a, b) { return b.createdMs - a.createdMs; });
     return { backups: list.slice(0, 40) };
   });
@@ -246,5 +371,5 @@ module.exports = function (admin, db, platform) {
 
   const migrateMoneyRecords = require('./money')(admin, db).migrateTrigger(platform, makeBackup);
 
-  return { makeBackup, BACKUP_SKIP, triggers: { migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
+  return { makeBackup, BACKUP_SKIP, healthProblems, checkExport, triggers: { dailyExport, backupHealthCheck, migrateMoneyRecords, saveFarmProfile, saveSecuritySettings, forceSignOut, saveBackupSettings, backupNow, weeklyBackup, listBackups, getBackup, saveArchive, getArchive } };
 };
