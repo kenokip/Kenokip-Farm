@@ -90,7 +90,7 @@ The findings below describe the code as it was on 17 December. Since then, two c
 | M3: server-side change log for the farm record, money, HR details and reviews, with copies of removed records | Deployed (PR #4, `functions/audit.js`). 15 unit checks. |
 | M4: `voiceCallback` refuses callers without the webhook secret | Deployed (PR #4). If voice calls are used, the Africa's Talking URL needs `?key=`. |
 | L3: security headers | Live with PR #4 (`netlify.toml`). Content policy is report-only for now. |
-| H5: App Check | Built in, **off** until the owner sets a reCAPTCHA site key. |
+| H5: App Check | Built in (app and order pages), **off** until the owner sets a reCAPTCHA site key; see [APPCHECK-REPORT.md](APPCHECK-REPORT.md). |
 | H4: staging and automatic tests | Tests run on GitHub for every change (498 checks after Phase 2B). The test-copy switch is built in; the staging project isn't created yet. |
 | Point-in-time recovery, web API key restriction (L4) | Owner's console steps; not yet confirmed. |
 | Still open | Daily export and restore drill (14), multi-factor sign-in (M5), team-list contact details (L1), dependency upgrades (L5), function region (L6), per-record collections (P2). |
@@ -118,7 +118,7 @@ The findings below describe the code as it was on 17 December. Since then, two c
 | M2: record photos limited per type (expense / health / animal) by job; uploader recorded; no overwriting | Done in storage rules and the app, emulator checks. |
 | M3: server-side change log for the farm record, money, HR details and reviews, with copies of removed records | Done (`functions/audit.js`), 15 unit checks. Not live until functions are deployed. |
 | M4: `voiceCallback` refuses callers without the webhook secret | Done, unit checks. If voice calls are used, add `?key=` to the Africa's Talking URL. |
-| H5: App Check | Built in, **off** until a site key is set in `farm.config.js`; then monitor-only until enforced in the console (OPERATIONS.md). |
+| H5: App Check | Built in, **off** until a site key is set in `farm.config.js`; then monitor-only until enforced service by service ([APPCHECK-REPORT.md](APPCHECK-REPORT.md)). |
 | Security headers | `netlify.toml`: frame, HTTPS, MIME, referrer, permissions; content policy in report-only mode; no-cache for `sw.js` and `index.html`. |
 | H4: staging and automatic tests | Tests run on GitHub on every push/PR (`.github/workflows/tests.yml`). Test-copy switch built in; the owner creates the test project ([SETUP-STAGING.md](setup/SETUP-STAGING.md)). |
 

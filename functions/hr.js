@@ -12,6 +12,7 @@
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const logger = require('firebase-functions/logger');
 const { sendUrgentPush } = require('./push');
+const { claimOnce, eventKey } = require('./once');
 
 module.exports = function (admin, db) {
   function str(v, n) { return String(v == null ? '' : v).slice(0, n); }
@@ -41,6 +42,7 @@ module.exports = function (admin, db) {
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
     if (!after) return;
+    if (!(await claimOnce(db, eventKey(event)))) return;
     const who = await nameOf(after.uid);
     const when = niceDate(after.start) + (after.end && after.end !== after.start ? ' – ' + niceDate(after.end) : '');
     if (!before && after.status === 'pending') {
@@ -56,6 +58,7 @@ module.exports = function (admin, db) {
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
     if (!after) return;
+    if (!(await claimOnce(db, eventKey(event)))) return;
     if ((!before || before.assigneeUid !== after.assigneeUid) && after.assigneeUid && after.assigneeUid !== after.createdBy) {
       await notify([after.assigneeUid], '📋 New duty: ' + str(after.title, 80), (after.dueDate ? 'Due ' + niceDate(after.dueDate) + '. ' : '') + str(after.details, 200), 'duties');
     } else if (before && before.status !== 'done' && after.status === 'done' && after.createdBy && after.createdBy !== after.doneBy) {

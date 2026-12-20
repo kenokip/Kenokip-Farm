@@ -32,6 +32,7 @@
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { claimOnce, scheduleKey } = require('./once');
 const logger = require('firebase-functions/logger');
 const { hashPassword, verifyPassword } = require('./cryptoHelpers');
 const { sendUrgentPush } = require('./push');
@@ -394,7 +395,8 @@ module.exports = function (admin, db) {
   // something that should page anyone or block anything else.
   const birthdayReminder = onSchedule(
     { schedule: '0 7 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1' },
-    async () => {
+    async (event) => {
+      if (!(await claimOnce(db, scheduleKey('birthdayReminder', event)))) return;
       try {
         await runBirthdayCheck();
       } catch (e) {

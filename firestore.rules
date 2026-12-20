@@ -477,6 +477,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Staff ID badges (staff numbers + verification tokens) — written only
+    // by the issueStaffBadges function; the administrator/co-administrator
+    // can read them to see who already has a badge.
+    match /staffBadges/{uid} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+
     match /mpesaQueries/{id} {
       allow read: if request.auth != null && mfaOk() &&
         (request.auth.token.role == 'administrator' || request.auth.token.role == 'coadmin');

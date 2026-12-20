@@ -22,4 +22,12 @@ await triggers.onDutyWrite.run(ev(null, duty));
 ok((await notes('fh1')).some(n=>/New duty: Clean brooder/.test(n.title)), 'assignee told about a new duty');
 await triggers.onDutyWrite.run(ev(duty, Object.assign({}, duty, {status:'done', doneBy:'fh1', doneNote:'All clean'})));
 ok((await notes('sup1')).some(n=>/Duty done/.test(n.title) && /Kip/.test(n.body)), 'supervisor told when it is done');
+// The same event delivered twice (Eventarc redelivery, or an old and a new
+// region copy both running during a move): one notification, not two.
+const dupDuty = {title:'Feed calves', assigneeUid:'fh1', status:'open', createdBy:'sup1'};
+const dupEv = Object.assign(ev(null, dupDuty), { id: 'evt-dup-1' });
+await triggers.onDutyWrite.run(dupEv);
+await triggers.onDutyWrite.run(dupEv);
+ok((await notes('fh1')).filter(n=>/Feed calves/.test(n.title)).length === 1, 'same event twice → one notification (claim in the real Firestore emulator)');
+ok((await db.collection('eventClaims').doc('ev_evt-dup-1').get()).exists, 'the claim is recorded in eventClaims');
 console.log(fails ? fails+' FAILED' : 'all HR trigger tests passed'); process.exit(fails?1:0);

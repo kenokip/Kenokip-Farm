@@ -96,6 +96,8 @@ are covered automatically.
 
 ## 5. Functions region (L6)
 
+> Superseded by [REGION-REPORT.md](REGION-REPORT.md) (assessment, measurements to run, staged plan).
+
 Database: `eur3` (Europe). Functions: `us-central1` (USA), 151 functions.
 
 - New functions go to `europe-west1` from now on.

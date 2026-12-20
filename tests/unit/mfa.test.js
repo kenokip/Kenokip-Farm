@@ -29,7 +29,7 @@ async function throwsLike(p, re){ try { await p; return false; } catch (e) { ret
   check('App Check is not enforced on functions until switched on', gate.wrapOptions({ region: 'x' }).o.enforceAppCheck === undefined);
   process.env.ENFORCE_APP_CHECK = 'true';
   check('switched on, every function requires App Check', gate.wrapOptions({ region: 'x' }).o.enforceAppCheck === true);
-  check('…except public pages marked exempt (order page, licence, receipts)', gate.wrapOptions({ region: 'x', appCheckExempt: true }).o.enforceAppCheck === undefined && !('appCheckExempt' in gate.wrapOptions({ appCheckExempt: true }).o));
+  check('…except checkLicense (exempt) and the pages group (own switch)', gate.wrapOptions({ region: 'x', appCheckExempt: true }).o.enforceAppCheck === undefined && !('appCheckExempt' in gate.wrapOptions({ appCheckExempt: true }).o));
   delete process.env.ENFORCE_APP_CHECK;
   check('a password-only sign-in with an old verified time is still refused', gate.sessionVerified({ mfaReq: true, auth_time: N + 2000, mfa: [N + 1000] }) === false);
 

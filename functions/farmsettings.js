@@ -11,6 +11,7 @@
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { claimOnce, scheduleKey } = require('./once');
 const logger = require('firebase-functions/logger');
 const zlib = require('zlib');
 const crypto = require('crypto');
@@ -89,6 +90,7 @@ module.exports = function (admin, db, platform) {
   // error are written into the backup and its file details, the app shows a
   // warning on an incomplete backup, and the audit log records it.
   const BACKUP_SKIP = {
+    eventClaims: '"already handled" markers for background jobs (once.js) — kept a week, meaningless after a restore',
     security: 'passwords, PIN hashes and authenticator secrets — never copied into a file that may be emailed',
     privateProfiles: 'dates of birth — only readable behind the Birthday PIN',
     sensorDevices: 'sensor box key hashes — re-pair the boxes after a restore',
@@ -382,7 +384,8 @@ module.exports = function (admin, db, platform) {
     }
     return problems;
   }
-  const backupHealthCheck = onSchedule({ schedule: '0 8 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, timeoutSeconds: 120 }, async () => {
+  const backupHealthCheck = onSchedule({ schedule: '0 8 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS, timeoutSeconds: 120 }, async (event) => {
+    if (!(await claimOnce(db, scheduleKey('backupHealthCheck', event)))) return;
     const st = await backupSettings();
     const ref = db.collection('meta').doc('backupStatus');
     const snap = await ref.get();

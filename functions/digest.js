@@ -13,6 +13,7 @@
 // something that should ever page anyone or block anything else — there's
 // no user-facing action waiting on this function succeeding.
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { claimOnce, scheduleKey } = require('./once');
 const logger = require('firebase-functions/logger');
 const { sendUrgentPush } = require('./push');
 
@@ -45,7 +46,8 @@ function fmtKES(n) {
 module.exports = function (admin, db) {
   const weeklyDigest = onSchedule(
     { schedule: '0 7 * * 1', timeZone: 'Africa/Nairobi', region: 'us-central1' },
-    async () => {
+    async (event) => {
+      if (!(await claimOnce(db, scheduleKey('weeklyDigest', event)))) return;
       try {
         const snap = await db.collection(FARM_COLLECTION).doc(FARM_DOC).get();
         if (!snap.exists) { logger.info('weeklyDigest: no farm document yet, skipping.'); return; }

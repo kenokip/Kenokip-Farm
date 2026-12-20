@@ -51,20 +51,27 @@ function gate(handler, opts) {
   };
 }
 
-// App Check on callable functions, in the same place. Off until the owner
-// sets ENFORCE_APP_CHECK=true in functions/.env and redeploys, after the
-// monitoring period (docs/APP-CHECK.md). Until then every call is still
-// accepted and the function logs show whether it carried a valid App
-// Check token. Pages that run without App Check (the public order pages,
-// licence checks from other farms' sites, receipt checks) pass
-// `appCheckExempt: true` and are never enforced.
-function enforceAppCheck() { return String(process.env.ENFORCE_APP_CHECK || '').toLowerCase() === 'true'; }
+// App Check on callable functions, in the same place. Two switches, both
+// off until the owner approves enforcement (docs/APP-CHECK-AND-API-KEY.md),
+// set in functions/.env.<project id> and deployed:
+//   ENFORCE_APP_CHECK=true        the farm app's callables;
+//   ENFORCE_APP_CHECK_PAGES=true  the functions used by the order pages and
+//                                 the receipt check (`appCheckPages: true`),
+//                                 a separate step because those pages
+//                                 only started sending App Check later.
+// Until then every call is still accepted and the function logs show
+// whether it carried a valid token. `appCheckExempt: true` (licence checks
+// from other farms' own websites, which can't carry this project's App
+// Check) is never enforced.
+function flag(name) { return String(process.env[name] || '').toLowerCase() === 'true'; }
+function enforceAppCheck() { return flag('ENFORCE_APP_CHECK'); }
 
 function wrapOptions(opts) {
   const o = Object.assign({}, opts || {});
-  const mfaExempt = o.mfaExempt === true, appCheckExempt = o.appCheckExempt === true;
-  delete o.mfaExempt; delete o.appCheckExempt;
-  if (enforceAppCheck() && !appCheckExempt && o.enforceAppCheck === undefined) o.enforceAppCheck = true;
+  const mfaExempt = o.mfaExempt === true, appCheckExempt = o.appCheckExempt === true, pages = o.appCheckPages === true;
+  delete o.mfaExempt; delete o.appCheckExempt; delete o.appCheckPages;
+  const on = appCheckExempt ? false : (pages ? flag('ENFORCE_APP_CHECK_PAGES') : flag('ENFORCE_APP_CHECK'));
+  if (on && o.enforceAppCheck === undefined) o.enforceAppCheck = true;
   return { o, mfaExempt };
 }
 

@@ -2040,3 +2040,10 @@ ul.notices{ list-style:none; margin:0; padding:0; display:flex; flex-direction:c
   .dept-row{grid-template-columns:1fr 1fr}
   .dir-toolbar .field{flex:1 1 100%}
 }
+/* Staff ID badges (Team → Print ID badges) */
+.badge-pick-list{ display:flex; flex-direction:column; gap:6px; max-height:38vh; overflow:auto; border:1px solid var(--border-soft); border-radius:12px; padding:6px; }
+.badge-pick{ display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:10px; cursor:pointer; min-height:44px; }
+.badge-pick:hover{ background:var(--surface-2); }
+.badge-pick input{ width:18px; height:18px; flex:none; }
+.badge-preview{ max-height:56vh; overflow:auto; border:1px solid var(--border-soft); border-radius:12px; padding:10px; background:#eef0ec; }
+.badge-preview .kb-sheet{ zoom:0.55; }
