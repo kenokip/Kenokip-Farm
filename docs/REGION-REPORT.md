@@ -1,8 +1,16 @@
 # Cloud Functions regions (L6): assessment and migration plan
 
-December 2026. Status: **assessment from the code is complete. The live
-checks and the staging measurements still need the owner to run them.
+December 2026. Status: **the code assessment and the live layout check
+are complete; the latency measurements from Kenya are still to run.
 No function has been moved.** Nothing in production has changed.
+
+Live check (owner action 1, 20 December 2026) on both projects:
+- production: 159 functions, all 2nd gen, all in us-central1, Firestore in **eur3**;
+- staging: the same 159 functions, Firestore in **nam5** (USA).
+
+Staging's database is therefore in a different place from production's.
+The measurements use an empty eur3 database created on staging for the
+purpose (section 10).
 
 What was added in this step:
 
@@ -49,23 +57,28 @@ External services the functions call:
 - Firebase Cloud Messaging (push)
 - An IP-to-location lookup (`geo.js`)
 
-Not yet checked against the live projects: what is actually deployed
-(deployed generation, region, CPU, concurrency, last deploy) and how often
-each function is called. Owner action 1 reads the first. For call counts,
-use the Firebase console: Functions → each function → Usage (last 30 days).
+**Checked against the live projects (owner action 1):** both projects
+match the code.
+- 159 functions, all 2nd gen, all in us-central1.
+- Every function runs with **1 CPU and concurrency 80**: one instance can serve up to 80 requests at once.
+- Minimum instances 0 everywhere.
+- Memory and timeouts as in the code.
+
+Still to collect: how often each function is called (Firebase console →
+Functions → each function → Usage, last 30 days).
 
 ## 2. Current Firestore and Storage locations
 
 | Resource | Location | Source |
 | --- | --- | --- |
-| Firestore `(default)`, production | **`eur3` (Europe multi-region)** | Recorded in the December infrastructure review ([ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md)). The deploy warns that the triggers are in a different region from the database. **Confirm with owner action 1.** |
-| Firestore, staging | **Not known yet** | It must match production (eur3), or the staging measurements say nothing about production. Owner action 1 prints it. |
+| Firestore `(default)`, production | **`eur3` (Europe multi-region)**, confirmed | `tools/region-audit.js --project kenokip-farm`, 20 December 2026. All 159 functions, including the 9 Firestore triggers, are flagged as being in a different region from the database. |
+| Firestore `(default)`, staging | **`nam5` (USA multi-region)**, confirmed | Different from production. Staging's own database can't stand in for production's in latency tests. The probe uses a separate, empty `probe-eur3` database on staging. A database's location can't be changed after it is created. |
 | Cloud Storage default bucket | **Not known yet** | Not readable by the tool. Find it in Firebase console → Storage → Files, next to the bucket name. A project whose database is in eur3 is normally given an `EU` bucket. |
 | Cloud Functions | us-central1 | Code; deployed list in action 1 |
 | Cloud Scheduler jobs | us-central1 | Created next to each scheduled function |
 | Secret Manager | Global (replicated automatically) | Not tied to one region; moving functions doesn't move or change secrets |
 
-**What this means:** if the database is in eur3, every function call
+**What this means:** with the database in eur3, every function call
 crosses the Atlantic between Iowa and Europe, once per Firestore read or
 write. Most callables do several sequential reads (the caller's role,
 security state, then the data), so the delay adds up. The triggers and
@@ -145,7 +158,7 @@ Observations from the code, which need the live numbers from actions 1 and 2:
 | --- | --- | --- |
 | Cold starts | Minimum instances are 0, so the first call after idle starts an instance. | Keep 0 (it is the cheapest). Measure the cold start in action 2 before considering `minInstances: 1` on the 2–3 calls users wait on most. That would cost roughly an always-on small instance each, every month. |
 | Dependency loading | Fingerprint and email libraries load in every function. | Load `@simplewebauthn/server` lazily inside the fingerprint functions, and `nodemailer` is already lazy. This is a small, low-risk change; do it after measuring and measure again afterwards. |
-| CPU and concurrency | The code sets neither. The deployed values show in action 1. With the platform defaults, small functions get a fraction of a CPU and handle one request at a time. | Leave as is unless action 2 shows slow cold starts. Then try `cpu: 1` on the most-used callables on staging. It costs more per second but starts faster and can serve several requests per instance. |
+| CPU and concurrency | Deployed with **1 CPU and concurrency 80** (live check). The code loads quickly on a full CPU, and one instance can serve up to 80 requests at once, so bursts rarely need extra cold starts. | No change. More CPU wouldn't help cold starts much, and less would slow them down. |
 | Memory | 148 functions at 256 MB, with heavier jobs raised. | No change without a memory-exceeded error in the logs. |
 | Timeouts | Defaults of 60 s for small calls. The backup, restore and archive functions are raised as needed. | No change. |
 | Max instances | Only `sensorIngest` is capped (3). | Consider caps (for example 10) on public, unauthenticated endpoints as a cost guard. Not a region matter. |
@@ -273,21 +286,18 @@ checks for duplicate events.
 
 **Owner actions**
 
-1. **Read the live layout** (read-only):
-   ```
-   node tools/region-audit.js --project kenokip-farm
-   node tools/region-audit.js --project kenokip-farm-staging-5c97d
-   ```
-   Send both outputs. They confirm the database location (eur3 or not), whether staging matches it, and the deployed CPU and concurrency. Also note the Storage bucket location shown in Firebase console → Storage.
+1. **Done:** live layout read on both projects with `node tools/region-audit.js` (20 December 2026). Still to note: the Storage bucket location (Firebase console → Storage).
 
-2. **Measure from Kenya** (staging only):
+2. **Measure from Kenya** (staging only). First create an empty eur3 database on staging to stand in for production's:
    ```
+   firebase firestore:databases:create probe-eur3 --location eur3 --project kenokip-farm-staging-5c97d
    firebase deploy --config tools/region-probe/firebase.json --only functions --project kenokip-farm-staging-5c97d
    node tools/region-latency.js --project kenokip-farm-staging-5c97d
    ```
    - Run the second command three times: morning, afternoon and evening. Send the outputs.
    - If africa-south1 fails to deploy, note the error; that is a finding too.
-   - Remove the probe afterwards with `firebase functions:delete regionProbe --region us-central1 --project kenokip-farm-staging-5c97d`, then the same for `europe-west1` and `africa-south1`.
+   - Afterwards delete the database with `firebase firestore:databases:delete probe-eur3 --project kenokip-farm-staging-5c97d`.
+   - Remove the probe with `firebase functions:delete regionProbe --region us-central1 --project kenokip-farm-staging-5c97d`, then the same for `europe-west1` and `africa-south1`.
 
 3. **Call volumes:** Firebase console → Functions → Usage. Note the 10 most-called functions over 30 days.
 
@@ -295,8 +305,7 @@ checks for duplicate events.
 
 **Risks**
 
-- **The database location is unconfirmed.** The plan assumes eur3 from the earlier review. If it is different, the recommendation changes.
-- **Staging may be in a different location from production.** If so, its measurements don't transfer.
+- **Staging's database is in nam5, production's in eur3.** The latency measurements avoid this by using the `probe-eur3` database. Functional tests on staging (sections 6 and 7) still run against a US database, so they check behaviour, not speed.
 - **Cloud Scheduler in africa-south1 is unconfirmed.** This doesn't matter unless Johannesburg is chosen.
 - **Same event id across two trigger copies is unconfirmed** (staging test 10). The plan has a fallback (short overlap).
 - **Old app versions** keep calling us-central1 after Stage 3. This is the reason for the 4-week dual deployment.

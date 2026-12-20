@@ -4,10 +4,13 @@
 // Run it on a computer in Kenya (where the farm's users are), after
 // deploying the probe to staging:
 //
+//   firebase firestore:databases:create probe-eur3 --location eur3 --project kenokip-farm-staging-5c97d
 //   firebase deploy --config tools/region-probe/firebase.json --only functions --project kenokip-farm-staging-5c97d
 //   node tools/region-latency.js --project kenokip-farm-staging-5c97d
 //
 // Options: --rounds 15 (warm requests per region), --regions a,b,c
+//          --db probe-eur3 (default; the empty eur3 database that stands in
+//          for production's) or --db "(default)" (staging's own, nam5)
 //          --json (machine-readable output)
 //
 // For each region it reports:
@@ -38,7 +41,7 @@ function get(url) {
       res.on('data', (c) => { body += c; });
       res.on('end', () => {
         let json = null; try { json = JSON.parse(body); } catch (e) { /* not JSON */ }
-        resolve({ ms: Date.now() - t, status: res.statusCode, json });
+        resolve({ ms: Date.now() - t, status: res.statusCode, json, error: res.statusCode === 200 ? null : String((json && json.error) || body).slice(0, 120) });
       });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -64,8 +67,8 @@ function summarise(region, cold, warm) {
   };
 }
 
-async function probe(project, region, rounds) {
-  const url = 'https://' + region + '-' + project + '.cloudfunctions.net/regionProbe?n=3';
+async function probe(project, region, rounds, db) {
+  const url = 'https://' + region + '-' + project + '.cloudfunctions.net/regionProbe?n=3&db=' + encodeURIComponent(db);
   const cold = await get(url);
   const warm = [];
   for (let i = 0; i < rounds; i++) warm.push(await get(url));
@@ -79,15 +82,18 @@ async function main() {
   if (a.project === PRODUCTION_PROJECT) { console.error('The probe only runs on staging. Use the staging project id.'); process.exit(2); }
   const rounds = Math.max(3, Math.min(50, Number(a.rounds) || 15));
   const regions = a.regions ? String(a.regions).split(',') : DEFAULT_REGIONS;
+  const db = typeof a.db === 'string' ? a.db : 'probe-eur3';
   const out = [];
-  for (const r of regions) out.push(await probe(a.project, r, rounds));
-  if (a.json) { console.log(JSON.stringify({ project: a.project, rounds, at: new Date().toISOString(), results: out }, null, 2)); return; }
-  console.log('Region latency from this computer · ' + rounds + ' warm requests per region · ' + new Date().toISOString());
+  for (const r of regions) out.push(await probe(a.project, r, rounds, db));
+  if (a.json) { console.log(JSON.stringify({ project: a.project, database: db, rounds, at: new Date().toISOString(), results: out }, null, 2)); return; }
+  console.log('Region latency from this computer · database ' + db + ' · ' + rounds + ' warm requests per region · ' + new Date().toISOString());
   console.log('region          cold     rtt(med)  rtt(min)  fs read   est. callable (rtt + 3 reads)');
   out.forEach((s) => {
     const p = (v, w) => String(v === null ? '—' : v + ' ms').padEnd(w);
     console.log(s.region.padEnd(16) + p(s.coldMs, 9) + p(s.rttMedianMs, 10) + p(s.rttMinMs, 10) + p(s.firestoreReadMedianMs, 10) + p(s.estimatedCallableMs, 10) + (s.failed ? '  (' + s.failed + ' failed)' : '') + (s.coldError ? '  first call: ' + s.coldError : ''));
   });
+  const errs = out.filter((s) => s.coldError);
+  if (errs.length && errs.every((s) => /NOT_FOUND|does not exist|database/i.test(s.coldError))) console.log('The probe database is missing: create it first (see the top of this file), or pass --db "(default)".');
   console.log('Run it at a few different times of day; network times vary.');
 }
 

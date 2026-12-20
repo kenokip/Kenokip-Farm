@@ -134,10 +134,17 @@ function markdown(rows) {
   return h + rows.map((r) => '| ' + [r.id, r.gen, r.region, r.kind, r.trigger || '', r.memoryMb || 'default', r.timeoutS || 'default', r.minInstances || 0, r.maxInstances || 'default', r.retry === true ? 'yes' : r.retry || 'no', r.secrets.length].join(' | ') + ' |').join('\n') + '\n';
 }
 
+// On Windows the CLI is a .cmd file, which Node only starts through the
+// shell; there the whole command goes as one string (every argument is a
+// fixed word or a checked project id, quoted).
+function spawnCli(cmd, args, opts) {
+  if (process.platform !== 'win32') return spawnSync(cmd, args, opts);
+  return spawnSync([cmd].concat(args.map((x) => '"' + x + '"')).join(' '), Object.assign({}, opts, { shell: true }));
+}
 function run(args) {
-  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: process.platform === 'win32' };
-  let r = spawnSync('firebase', args, opts);
-  if ((r.error && r.error.code === 'ENOENT') || (process.platform === 'win32' && r.status !== 0 && /not recognized/i.test(r.stderr || ''))) r = spawnSync('npx', ['firebase'].concat(args), opts);
+  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
+  let r = spawnCli('firebase', args, opts);
+  if ((r.error && r.error.code === 'ENOENT') || (process.platform === 'win32' && r.status !== 0 && /not recognized/i.test(r.stderr || ''))) r = spawnCli('npx', ['firebase'].concat(args), opts);
   return r;
 }
 

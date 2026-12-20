@@ -15,9 +15,21 @@
 // Read-only: it reads one document id that does not exist (a real round
 // trip to the database) and writes nothing. It refuses to run on the
 // production project. No secrets.
+//
+// Which database: production's Firestore is in eur3 but staging's
+// (default) is in nam5, so timing staging's own database says nothing
+// about production. Create an empty database in eur3 on STAGING for the
+// measurement and the probe reads that one (?db=probe-eur3):
+//   firebase firestore:databases:create probe-eur3 --location eur3 --project kenokip-farm-staging-5c97d
+// and delete it afterwards:
+//   firebase firestore:databases:delete probe-eur3 --project kenokip-farm-staging-5c97d
 'use strict';
 const { onRequest } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
+const { getFirestore } = require('firebase-admin/firestore');
+
+// Only these databases can be named in ?db=.
+const DATABASES = ['(default)', 'probe-eur3'];
 
 const REGIONS = ['us-central1', 'europe-west1', 'africa-south1'];
 const PRODUCTION_PROJECT = 'kenokip-farm';
@@ -30,16 +42,18 @@ exports.regionProbe = onRequest({ region: REGIONS, maxInstances: 1, memory: '256
   const project = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || '';
   if (project === PRODUCTION_PROJECT) { res.status(403).json({ error: 'The region probe only runs on staging.' }); return; }
   const n = Math.max(1, Math.min(5, Number(req.query.n) || 3));
+  const dbId = DATABASES.indexOf(String(req.query.db || '(default)')) >= 0 ? String(req.query.db || '(default)') : '(default)';
+  const db = dbId === '(default)' ? admin.firestore() : getFirestore(admin.app(), dbId);
   const reads = [];
   for (let i = 0; i < n; i++) {
     const t = Date.now();
-    await admin.firestore().collection('_regionProbe').doc('nothing-here').get();
+    await db.collection('_regionProbe').doc('nothing-here').get();
     reads.push(Date.now() - t);
   }
   served += 1;
   res.set('Cache-Control', 'no-store');
   res.json({
-    region: process.env.FUNCTION_REGION || null,
+    database: dbId,
     service: process.env.K_SERVICE || null,
     firestoreReadMs: reads,
     instanceAgeMs: Date.now() - STARTED,

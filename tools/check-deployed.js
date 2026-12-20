@@ -55,10 +55,13 @@ function compare(repo, deployed) {
 // starts through the shell (the project id is checked above, so it is safe).
 function listDeployed(project) {
   const args = ['functions:list', '--json', '--project', project];
-  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: process.platform === 'win32' };
-  let r = spawnSync('firebase', args, opts);
+  const opts = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
+  const cli = (cmd, a) => process.platform === 'win32'
+    ? spawnSync([cmd].concat(a.map((x) => '"' + x + '"')).join(' '), Object.assign({}, opts, { shell: true }))
+    : spawnSync(cmd, a, opts);
+  let r = cli('firebase', args);
   if (r.error && r.error.code === 'ENOENT' || (process.platform === 'win32' && r.status !== 0 && /not recognized/i.test(r.stderr || ''))) {
-    r = spawnSync('npx', ['firebase'].concat(args), opts);
+    r = cli('npx', ['firebase'].concat(args));
   }
   return r;
 }
