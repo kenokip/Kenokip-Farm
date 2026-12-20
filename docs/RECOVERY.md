@@ -320,7 +320,7 @@ hash settings from **Authentication → Users → ⋮ → Password hash paramete
 | 19 Dec 2026 | A, full app restore | Firestore emulator, automated (`tests/rules/restore.test.mjs`) | 95/95 verified | 3.4 s |
 | 20 Dec 2026 | A, large collections and failure cases | Firestore + Storage emulators, automated (`tests/rules/dr.test.mjs`, 53 checks) | Backup of 3,907 records verified. Full restore after deleting 3,200 attendance records and 600 salary-history entries: **complete, 4,507/4,507** read back. Failing collection reported incomplete, others restored. Changed, damaged, other-project and unproven files refused. Unauthorised attempts refused. Failure emails sent. | backup 0.7 s, restore 6.8 s |
 | 20 Dec 2026 | A, `tools/staging-drill.js` (both modes) | Emulators (`tests/rules/tools.test.cjs`) | Passed: 69/69 after deleting every backed-up record | 0.2 s |
-| — | A, on the staging project | staging | **Not done yet**: the staging project doesn't exist yet. Owner action. | — |
+| 20 Dec 2026 | A, `tools/staging-drill.js --wipe` | Staging project `kenokip-farm-staging-5c97d`, real Firestore and Storage, made-up data | **Passed**: backup of 63 records verified; every expense and income deleted, farm and settings records overwritten; restore **complete, 62/62** read back; counts and farm record as before. Report in `docs/drills/` | backup 11 s, restore 23 s |
 | — | B, managed export | `restore-drill` database | **Not done yet**: export not switched on. Owner action. | — |
 
 ---

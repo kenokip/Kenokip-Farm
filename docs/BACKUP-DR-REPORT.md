@@ -1,14 +1,15 @@
 # Backup and disaster recovery: audit and implementation report
 
 **Date:** 20 December 2026
-**Branch:** `claude/poultry-repo-review-4mngt6` (pull request #5, not merged)
+**Branch:** `claude/poultry-repo-review-4mngt6` (pull request #6; #5 merged earlier with Phase 2B only)
 **Status in one line:** backups and full restore are built, hardened and
-tested on Google's local emulators. **Nothing is deployed, and the full
-backup and full restore have NOT yet been demonstrated on a real staging
-project**, because that project doesn't exist yet and this work environment
-has no access to any Firebase or Google Cloud project. By your own
-definition the project is therefore **not complete** until you run the
-one-command staging drill (section 7, step 3) and it passes.
+tested on the emulators, and **a full backup and a full restoration have
+been demonstrated on the real staging project** `kenokip-farm-staging-5c97d`
+(20 Dec 2026, 05:24 UTC): every backed-up record deleted, then restored and
+checked, **PASSED** (report: `docs/drills/`). **Nothing is deployed to
+production yet.** The staging drill ran the repository's backup and restore
+code from the owner's computer; the functions and the in-app restore screen
+have not yet been tried on staging (section 5).
 
 ---
 
@@ -82,8 +83,10 @@ rules give browsers no access to `backups/`; settings writes are server-only.
 
 **Not verifiable from here** (no access to the Firebase project). From the
 record of this work: PR #3 and PR #4 were deployed by you; **PR #5 (Phase 2B)
-and this work are not deployed**, so the live farm still runs the
-farm-record-only restore, with no daily export and no health check. A new tool
+was merged on 20 Dec 2026** (so Netlify publishes its app changes), but its
+functions and rules are not known to be deployed, and this work (PR #6) is
+not merged or deployed. Until the functions are deployed, the live farm runs
+the farm-record-only restore, with no daily export and no health check. A new tool
 checks this for you: `node tools/check-deployed.js --project kenokip-farm`
 (RECOVERY.md §8).
 
@@ -181,13 +184,35 @@ not a simulated result.
 
 Full automated suite (`cd tests && node run-all.js --rules`, 20 Dec 2026): **577 checks, all passed** (unit, browser end-to-end, and 266 security-rule and backend checks on the emulators). The updated P1 rule checks (backup files and the restore status) were also run on their own afterwards: passed.
 
-**Not tested on staging**, for the reason given at the top.
+### On the staging project (owner's computer, 20 Dec 2026)
+
+`node tools/staging-drill.js --project kenokip-farm-staging-5c97d --wipe`,
+real Firestore and Storage, made-up data only. Report:
+`docs/drills/drill-report-kenokip-farm-staging-5c97d-2026-12-20T05-25-12-303Z.md`.
+
+| Step | Result |
+| --- | --- |
+| Before | expenses 30, farms 1, incomes 30, meta 3 |
+| Backup | 63 records in 3 collections, read back, fingerprint verified, no errors (11.2 s) |
+| Disaster | all 30 expenses and 30 incomes deleted; farm record and `meta/farmProfile` overwritten |
+| Preview | fingerprint `d4b776c67e18` verified, 4 collections listed, nothing written |
+| Restore | safety backup first, then **complete, 62/62** read back and matched: expenses 30/30, farm 1/1, incomes 30/30, meta 1/1 (22.7 s) |
+| After | every collection back to its count; farm record exactly as before; `meta/farmProfile` put back |
+| Result | **PASSED**, 61 s |
+
+63 backed up vs 62 restored is expected: `meta/backupStatus` is in the file
+but restore never overwrites the live status records (`SKIP_META`).
+
+Not yet tried on staging: the deployed functions (Back up now, scheduled
+backups, failure email) and the in-app **Restore everything…** screen with the
+authenticator code. These are covered by the emulator tests above. The first
+(`--seed`, partial damage) run's report was not received.
 
 ## 6. What still needs the owner
 
-1. Create the staging project and deploy rules and functions to it.
-2. Run the staging drill and send me the report file.
-3. Deploy to production (after approval): PR #5 plus this work.
+1. ~~Create the staging project~~ and ~~run the staging drill~~: **done 20 Dec 2026, passed.**
+2. Optional: deploy the functions to staging and try the in-app restore there.
+3. Deploy to production (after approval): pull request #6.
 4. Turn on PITR, the daily export bucket, soft delete on the storage bucket.
 5. Check who has Owner/Editor on the Google Cloud project.
 6. Optional: an off-project copy of exports.
@@ -209,8 +234,8 @@ gcloud auth application-default login
 **Step 3: the staging demonstration** (5 min):
 
 ```bash
-node tools/staging-drill.js --project kenokip-farm-staging --seed
-node tools/staging-drill.js --project kenokip-farm-staging --wipe
+node tools/staging-drill.js --project kenokip-farm-staging-5c97d --seed
+node tools/staging-drill.js --project kenokip-farm-staging-5c97d --wipe
 ```
 
 Both must end with `DRILL PASSED`. Send me the two `drill-report-…md` files.
@@ -227,7 +252,7 @@ firebase deploy --only functions
 firebase deploy --only firestore:rules,storage
 ```
 
-Then merge pull request #5. Then `node tools/check-deployed.js --project kenokip-farm` must say **MATCH**.
+Then merge pull request #6. Then `node tools/check-deployed.js --project kenokip-farm` must say **MATCH**.
 In the app: **Back up now** → the backup shows **Verified**; **Restore
 everything…** → look at the preview → **Cancel**.
 
@@ -242,7 +267,7 @@ in the old code (the new fields are extra).
 
 | Risk | Mitigation |
 | --- | --- |
-| **No staging demonstration yet**; nothing deployed | Steps 1–4 |
+| Nothing deployed to production; in-app restore not yet tried on staging | Step 4; optional functions deploy to staging |
 | PITR and daily export off: excluded data (secrets, birthdays, sensor history) has no copy at all until they are on | Step 5 |
 | Backups, exports and data in the same Google Cloud project; a project Owner account can delete all | Short list of Owner accounts with 2-step verification; soft delete; off-project copy |
 | Someone with project Owner access could forge a backup and its fingerprint | Same as above |
