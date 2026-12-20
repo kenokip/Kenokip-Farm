@@ -75,7 +75,7 @@ Object.assign(exports, require('./notices')(admin, db, platform.helpers).trigger
 const farmSettings = require('./farmsettings')(admin, db, platform.helpers);
 Object.assign(exports, farmSettings.triggers);
 // Full restore from a backup (every collection, never deletes) — see restore.js.
-Object.assign(exports, require('./restore')(admin, db, platform.helpers, farmSettings).triggers);
+Object.assign(exports, require('./restore')(admin, db, platform.helpers, farmSettings, security).triggers);
 Object.assign(exports, payrollMod.triggers);
 
 // Team recognition ("Kudos") — congratulations + an optional reward note,

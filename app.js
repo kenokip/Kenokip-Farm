@@ -12714,27 +12714,70 @@
     else if(ck) rows.push('<li>Morning check '+relTime(ck.atMs)+': <span class="status good">all fine</span></li>');
     return '<h4 class="fp-sub">Backup health</h4><ul class="hint" style="margin:0 0 10px;padding-left:18px;line-height:1.7">'+rows.join('')+'</ul>';
   }
+  var RESTORE_PART_NAMES = { farm:'Farm record (animals, eggs, feed, health…)', meta:'Settings', finance:'Finance portal ledger', incomes:'Income', expenses:'Expenses', staffProfiles:'HR details', payrollEmployees:'Payroll (with salary history)', users:'Team list', auditLog:'Activity log' };
   function restorePreviewHtml(name, d){
-    var names = { farm:'Farm record (animals, eggs, feed, health…)', meta:'Settings', finance:'Finance portal ledger', incomes:'Income', expenses:'Expenses', staffProfiles:'HR details', payrollEmployees:'Payroll (with salary history)', users:'Team list', auditLog:'Activity log' };
+    var names = RESTORE_PART_NAMES, b = d.backup || {}, ig = b.integrity || {};
+    var when = b.createdAtMs ? fmtDate(new Date(b.createdAtMs), {weekday:'short', day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : esc(String(b.createdAt||'').slice(0,16).replace('T',' '));
+    var igLine = ({ verified:'<span class="status good">File checked</span> fingerprint '+esc(ig.fingerprint||'')+' matches the one recorded when it was made, and every collection count matches.',
+      'no-fingerprint':'<span class="status warn">Not provable</span> This backup was made before fingerprints were added, so it can\'t be proven unchanged.',
+      changed:'<span class="status bad">Failed check</span> '+esc(ig.problem||''), counts:'<span class="status bad">Failed check</span> '+esc(ig.problem||''), unreadable:'<span class="status bad">Unreadable</span> '+esc(ig.problem||'') })[ig.status] || '';
     var rows = (d.rows||[]).map(function(r){
-      return '<tr><td><label class="perm-check" style="margin:0"><input type="checkbox" name="parts" value="'+esc(r.part)+'" checked> '+esc(names[r.part]||r.part)+'</label>'+(r.topUpOnly?'<div class="hint">Only missing entries are added back</div>':'')+'</td><td class="num">'+r.inBackup.toLocaleString()+'</td><td class="num">'+r.create.toLocaleString()+'</td><td class="num">'+r.differ.toLocaleString()+'</td><td class="num">'+(r.onlyNow==null?'—':r.onlyNow.toLocaleString())+'</td></tr>';
+      return '<tr><td><label class="perm-check" style="margin:0"><input type="checkbox" name="parts" value="'+esc(r.part)+'" checked> '+esc(names[r.part]||r.part)+'</label>'+(r.topUpOnly?'<div class="hint">Only missing entries are added back</div>':'')+(r.subRecords?'<div class="hint">+ '+r.subRecords.toLocaleString()+' history entries</div>':'')+'</td><td class="num">'+r.inBackup.toLocaleString()+'</td><td class="num">'+r.create.toLocaleString()+'</td><td class="num">'+r.differ.toLocaleString()+'</td><td class="num">'+(r.onlyNow==null?'—':r.onlyNow.toLocaleString())+'</td></tr>';
     }).join('');
-    return '<form data-form="restore-all" data-name="'+esc(name)+'"><h3>Restore everything from this backup</h3>'+
-      '<p class="hint">Backup made '+esc(String((d.backup||{}).createdAt||'').slice(0,16).replace('T',' '))+'. This is a preview — nothing has changed yet.</p>'+
-      '<div class="table-wrap"><table><thead><tr><th>Part</th><th class="num">In backup</th><th class="num">Missing now (added back)</th><th class="num">Different now</th><th class="num">Only now (kept)</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    var gaps = (b.errors||[]).length ? '<p class="hint"><span class="status bad">Incomplete backup</span> These could not be copied when it was made, so they can\'t be restored from it: '+esc(b.errors.join(', '))+'.</p>' : '';
+    var blockers = (d.blockers||[]).filter(function(x){ return !(d.needsUncheckedOk && /fingerprint/.test(x)); });
+    var last = d.lastRestore && d.lastRestore.inProgress ? '<p class="hint"><span class="status warn">Restore running</span> Another restore started '+relTime(d.lastRestore.startedAtMs)+'. Wait for it to finish.</p>' : '';
+    var head = '<h3>Restore everything from this backup</h3>'+
+      '<p class="hint">Backup made <strong>'+when+'</strong>'+(b.reason?' ('+esc(b.reason)+')':'')+'. This is a preview — nothing has changed yet.</p>'+
+      '<p class="hint">'+igLine+'</p>'+gaps+last;
+    if(d.canRestore===false || blockers.length){
+      return '<div>'+head+(blockers.length?'<p class="hint"><span class="status bad">Can\'t restore</span> '+esc(blockers.join(' '))+'</p>':'<p class="hint">This file can\'t be used for a restore. Choose another backup.</p>')+
+        '<div class="contact-actions"><button type="button" class="btn" data-action="close-modal">Close</button></div></div>';
+    }
+    return '<form data-form="restore-all" data-name="'+esc(name)+'">'+head+
+      '<div class="table-wrap"><table><thead><tr><th>Collection</th><th class="num">In backup</th><th class="num">Missing now (added back)</th><th class="num">Different now</th><th class="num">Only now (kept)</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      ((b.skipped||[]).length ? '<p class="hint">Never in backups (by design): '+esc(b.skipped.join(', '))+'. See docs/RECOVERY.md.</p>' : '')+
       '<fieldset style="border:0;padding:0;margin:12px 0"><label class="perm-check"><input type="radio" name="strategy" value="missing" checked> <strong>Add back missing records only</strong> — nothing that exists now is changed</label>'+
       '<label class="perm-check"><input type="radio" name="strategy" value="replace"> <strong>Also put back changed records</strong> — records listed as "different now" go back to how they were in the backup</label></fieldset>'+
-      '<p class="hint">A safety backup is made first. Records that exist now but are not in the backup are never deleted. Passwords, PINs, dates of birth and sign-in accounts are not in backups and are not touched.</p>'+
+      '<p class="hint">This writes over the LIVE farm records. A safety backup is made first. Records that exist now but are not in the backup are never deleted. The 2-step sign-in setting, passwords, PINs, dates of birth and sign-in accounts are not touched.</p>'+
+      (d.needsUncheckedOk ? '<label class="perm-check"><input type="checkbox" name="acceptUnchecked" value="1"> I accept restoring a backup that can\'t be proven unchanged</label>' : '')+
+      (d.needsCode ? '<label>Your authenticator code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>' : '')+
       '<label>Type <strong>RESTORE</strong> to confirm <input type="text" name="confirm" autocomplete="off" required></label>'+
       '<div class="contact-actions" style="margin-top:12px"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn danger">Restore</button></div></form>';
   }
   function restoreResultHtml(d){
-    var v = d.verified || {}, good = v.ok===v.checked && !d.failed;
-    return '<div><h3>'+(good?'Restore finished and checked':'Restore finished with problems')+'</h3>'+
+    var v = d.verified || {}, good = d.status ? d.status==='complete' : (v.ok===v.checked && !d.failed);
+    var parts = (d.parts||[]).map(function(p){
+      return '<tr><td>'+esc(RESTORE_PART_NAMES[p.part]||p.part)+'</td><td>'+(p.status==='ok'?'<span class="status good">Restored</span>':'<span class="status bad">Failed</span>')+'</td><td class="num">'+(p.ok||0).toLocaleString()+' / '+(p.checked||0).toLocaleString()+'</td><td class="hint">'+esc((p.problems||[]).slice(0,3).join('; '))+'</td></tr>';
+    }).join('');
+    return '<div><h3>'+(good?'Restore complete and checked':'Restore INCOMPLETE — see below')+'</h3>'+
       '<p>'+(v.ok||0).toLocaleString()+' of '+(v.checked||0).toLocaleString()+' records were read back and match the backup.'+(d.failed?' '+d.failed+' could not be written.':'')+'</p>'+
-      ((v.problems&&v.problems.length)?'<p class="hint">Not matching: '+esc(v.problems.join(', '))+'</p>':'')+
+      (parts ? '<div class="table-wrap"><table><thead><tr><th>Collection</th><th>Result</th><th class="num">Checked</th><th>Problems</th></tr></thead><tbody>'+parts+'</tbody></table></div>' : '')+
+      ((d.backupGaps&&d.backupGaps.length)?'<p class="hint"><span class="status bad">Not in this backup</span> '+esc(d.backupGaps.join(', '))+' — restore these from another backup or the daily export.</p>':'')+
+      ((!parts && v.problems&&v.problems.length)?'<p class="hint">Not matching: '+esc(v.problems.join(', '))+'</p>':'')+
+      (!good ? '<p class="hint">Nothing was deleted. You can run the restore again ("add back missing records" is safe to repeat), or restore the safety copy below to undo.</p>' : '')+
       '<p class="hint">Safety copy made first: '+esc(String(d.safetyBackup||'').replace(/^backups\//,''))+'. Everyone should refresh the app.</p>'+
       '<button class="btn primary" data-action="close-modal">Done</button></div>';
+  }
+  // A big restore can run longer than the app waits for an answer; then the
+  // app keeps checking meta/restoreStatus until the server has finished.
+  function runRestoreCall(data, btn){
+    var label = btn ? btn.innerHTML : null; if(btn){ btn.disabled = true; btn.textContent = 'Restoring…'; }
+    function done(){ if(btn && document.body.contains(btn)){ btn.disabled = false; btn.innerHTML = label; } }
+    function poll(tries){
+      db.collection('meta').doc('restoreStatus').get().then(function(s){
+        var st = s.exists ? s.data() : {};
+        if(st.inProgress && tries > 0){ setTimeout(function(){ poll(tries-1); }, 15000); return; }
+        var r = st.result || {};
+        openModal('<div><h3>'+(r.status==='complete'?'Restore complete and checked':'Restore '+(st.inProgress?'still running':'INCOMPLETE'))+'</h3><p>'+(st.inProgress?'The restore is taking longer than expected. Check Settings → Backup & data again later.':'Records checked: '+esc(r.verified||'—')+'.'+((r.failedParts||[]).length?' Failed: '+esc(r.failedParts.join(', '))+'.':'')+((r.backupGaps||[]).length?' Not in the backup: '+esc(r.backupGaps.join(', '))+'.':''))+'</p><p class="hint">The full details are in the change log.</p><button class="btn primary" data-action="close-modal">Done</button></div>');
+        done();
+      }).catch(function(){ toast('Could not read the restore result — check the change log.'); done(); });
+    }
+    return firebase.functions().httpsCallable('restoreBackup', {timeout: 1800000})(data).then(function(r){ openModal(restoreResultHtml(r.data||{})); done(); })
+      .catch(function(err){
+        if(err && /deadline-exceeded/.test(err.code||'')){ toast('Still restoring on the server — checking again shortly…', {duration:8000}); poll(120); return; }
+        toast((err && err.message) || 'The restore failed.', {duration:9000}); done();
+      });
   }
   // One-time move of income & expense records into protected storage (see
   // functions/money.js). Shown to the farm owner until it has been done.
@@ -12862,9 +12905,10 @@
       backupHealthHTML(bs)+
       '<h4 class="fp-sub">Automatic backups</h4>'+
       (own ? '<form data-form="backup-settings" class="backup-settings">'+
-          '<label class="perm-check"><input type="checkbox" name="weekly" value="1" '+(bs.weekly!==false?'checked':'')+'> Back up everything every Sunday night (kept for about 6 months)</label>'+
+          '<label class="perm-check"><input type="checkbox" name="weekly" value="1" '+(bs.weekly!==false?'checked':'')+'> Back up everything every Sunday night</label>'+
           '<label class="perm-check"><input type="checkbox" name="email" value="1" '+(bs.email===true?'checked':'')+'> Also email me the backup file</label>'+
           '<label class="perm-check"><input type="checkbox" name="dailyExport" value="1" '+(bs.dailyExport===true?'checked':'')+'> Daily full database export by Google (needs a one-time setup — see docs/RECOVERY.md)</label>'+
+          '<label class="hint" style="display:block;margin:4px 0">Keep the newest <input type="number" name="keepCount" min="8" max="200" value="'+(bs.keepCount||26)+'" style="width:70px"> saved backups (the 3 newest checked ones are always kept)</label>'+
           '<label class="hint" style="display:block;margin:4px 0 8px">Export bucket <input type="text" name="exportBucket" value="'+esc(bs.exportBucket||'')+'" placeholder="kenokip-farm-firestore-backups" style="max-width:260px" autocomplete="off"></label>'+
           '<div class="contact-actions"><button class="btn sm primary" type="submit">Save</button><button type="button" class="btn sm" data-action="backup-now">Back up now</button><button type="button" class="btn sm" data-action="cloud-backups-list">'+(cb?'Refresh list':'Show saved backups')+'</button></div>'+
         '</form>' : '<p class="hint">The farm owner manages automatic backups.</p>')+
@@ -18500,7 +18544,7 @@
     }
     if(name==='backup-settings'){
       if(!isAdmin()) return;
-      fsCall('saveBackupSettings', { weekly:!!form.elements.weekly.checked, email:!!form.elements.email.checked, dailyExport:!!(form.elements.dailyExport&&form.elements.dailyExport.checked), exportBucket:(form.elements.exportBucket&&form.elements.exportBucket.value.trim())||null }, 'Backup settings saved.', null, form.querySelector('button[type="submit"]'));
+      fsCall('saveBackupSettings', { weekly:!!form.elements.weekly.checked, email:!!form.elements.email.checked, dailyExport:!!(form.elements.dailyExport&&form.elements.dailyExport.checked), exportBucket:(form.elements.exportBucket&&form.elements.exportBucket.value.trim())||null, keepCount:(form.elements.keepCount&&Number(form.elements.keepCount.value))||26 }, 'Backup settings saved.', null, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='mfa-policy'){
@@ -18524,7 +18568,10 @@
       if(!rParts.length){ toast('Tick at least one part.'); return; }
       var rStrat = (form.querySelector('input[name="strategy"]:checked')||{}).value || 'missing';
       toast('Restoring — this can take a few minutes. Keep this page open.', {duration:8000});
-      fsCall('restoreBackup', { name:form.getAttribute('data-name'), mode:'restore', confirm:'RESTORE', strategy:rStrat, parts:rParts }, null, function(d){ openModal(restoreResultHtml(d)); }, form.querySelector('button[type="submit"]'));
+      if(form.elements.code && !/^\d{6}$/.test(String(form.elements.code.value).replace(/\s/g,''))){ toast('Enter the 6-digit code from your authenticator app.'); return; }
+      runRestoreCall({ name:form.getAttribute('data-name'), mode:'restore', confirm:'RESTORE', strategy:rStrat, parts:rParts,
+        code: form.elements.code ? String(form.elements.code.value).replace(/\s/g,'') : undefined,
+        acceptUnchecked: !!(form.elements.acceptUnchecked && form.elements.acceptUnchecked.checked) }, form.querySelector('button[type="submit"]'));
       return;
     }
     if(name==='announce'){
