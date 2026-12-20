@@ -20,6 +20,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const crypto = require('crypto');
 const { sessionVerified } = require('./mfaGate');
+const accountsec = require('./accountsec');
 
 const LEVELS = ['off', 'owner', 'admins', 'finance'];
 const MAX_FAILS = 5, LOCK_MS = 15 * 60 * 1000, KEEP_SESSIONS = 5;
@@ -76,7 +77,10 @@ module.exports = function (admin, db, platform, security) {
     return request.auth;
   }
 
-  async function checkCode(auth, code) {
+  // `opts.appOnly`: only an authenticator code counts (recovery codes are
+  // for signing in, not for confirming an action).
+  async function checkCode(auth, code, opts) {
+    opts = opts || {};
     const ref = SEC(auth.uid);
     const snap = await ref.get();
     const d = snap.exists ? snap.data() : {};
@@ -87,7 +91,7 @@ module.exports = function (admin, db, platform, security) {
     let used = null;
     if (/^\d{6}$/.test(clean.replace(/\s/g, ''))) {
       try { await security.verifyTotpForUid(auth.uid, clean); used = 'app'; } catch (e) { if (e.code === 'failed-precondition') throw e; }
-    } else if (/^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(clean)) {
+    } else if (!opts.appOnly && /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(clean)) {
       const h = hashCode(clean), list = Array.isArray(d.mfaRecovery) ? d.mfaRecovery : [];
       if (list.indexOf(h) >= 0) {
         await ref.set({ mfaRecovery: list.filter(function (x) { return x !== h; }) }, { merge: true });
@@ -97,11 +101,33 @@ module.exports = function (admin, db, platform, security) {
     if (!used) {
       const fails = (d.mfaFails || 0) + 1;
       await ref.set(fails >= MAX_FAILS ? { mfaFails: 0, mfaLockedUntil: Date.now() + LOCK_MS } : { mfaFails: fails }, { merge: true });
-      if (fails >= MAX_FAILS) await audit(auth, 'mfa-locked', 'Sign-in codes locked for 15 minutes after ' + MAX_FAILS + ' wrong codes');
+      // A wrong code at sign-in comes after a right password: worth a line
+      // in the owner's security events. (Confirming an action logs its own.)
+      if (!opts.appOnly && fails < MAX_FAILS) {
+        await accountsec.accountEvent('mfa-wrong-code', { uid: auth.uid, email: auth.token.email || null }, 'Wrong authenticator code at sign-in (' + fails + ' of ' + MAX_FAILS + ' before a 15-minute lock).', { severity: 'warn' });
+      }
+      if (fails >= MAX_FAILS) {
+        await audit(auth, 'mfa-locked', 'Sign-in codes locked for 15 minutes after ' + MAX_FAILS + ' wrong codes');
+        const to = auth.token.email ? [auth.token.email] : [];
+        await accountsec.accountEvent('mfa-locked', { uid: auth.uid, email: auth.token.email || null }, MAX_FAILS + ' wrong authenticator codes in a row: code entry locked for 15 minutes.', {
+          severity: 'bad', notify: Array.from(new Set(to.concat(await adminEmails()))),
+          subject: 'Authenticator codes locked – Kenokip Farm',
+          body: 'Someone signed in to the Kenokip Farm account ' + (auth.token.email || '') + ' with the right password, then typed ' + MAX_FAILS + ' wrong authenticator codes. Code entry is locked for 15 minutes. If this was not the account holder, change the password now; the owner can also lock the account in Settings → Team security.',
+        });
+      }
       throw new HttpsError('invalid-argument', 'That code is wrong or already used. Enter the current code from your app.');
     }
     await ref.set({ mfaFails: 0, mfaLockedUntil: null }, { merge: true });
     return used;
+  }
+
+  async function adminEmails() {
+    try { const s = await db.collection('users').where('role', '==', 'administrator').get(); return s.docs.map(function (d) { return d.data().email; }).filter(Boolean); } catch (e) { return []; }
+  }
+  // A code typed at sign-in also counts as fresh proof for sensitive
+  // actions in the next few minutes (see accountsec.js, step-up).
+  async function startStepUpGrace(uid, authTime) {
+    await SEC(uid).set({ stepUpUntilMs: Date.now() + accountsec.STEP_GRACE_MS, stepUpAuthTime: authTime }, { merge: true });
   }
 
   // What the app needs to decide whether to show the code screen.
@@ -122,6 +148,14 @@ module.exports = function (admin, db, platform, security) {
     if (used === 'recovery') {
       const left = ((await SEC(auth.uid).get()).data().mfaRecovery || []).length;
       await audit(auth, 'mfa-recovery-code-used', left + ' recovery codes left');
+      const to = auth.token.email ? [auth.token.email] : [];
+      await accountsec.accountEvent('recovery-code-used', { uid: auth.uid, email: auth.token.email || null }, 'Signed in with a recovery code (' + left + ' left).', {
+        severity: 'warn', request, notify: Array.from(new Set(to.concat(await adminEmails()))),
+        subject: 'Recovery code used – Kenokip Farm',
+        body: 'A one-time recovery code was used to sign in to the Kenokip Farm account ' + (auth.token.email || '') + '. ' + left + ' codes are left. If this was not the account holder, the owner should lock the account in Settings → Team security straight away.',
+      });
+    } else {
+      await startStepUpGrace(auth.uid, auth.token.auth_time);
     }
     return { ok: true, refresh: true, usedRecovery: used === 'recovery' };
   });
@@ -132,7 +166,10 @@ module.exports = function (admin, db, platform, security) {
     const auth = requireTeam(request);
     const sec = await SEC(auth.uid).get();
     if (!sec.exists || !sec.data().totpSecret) throw new HttpsError('failed-precondition', 'Set up your authenticator app first.');
-    if (auth.token.mfaReq !== true) await checkCode(auth, request.data && request.data.code); // not yet covered: prove it now
+    // Always fresh proof: the code typed in the form, or a confirmation in
+    // the last few minutes (step-up).
+    if (request.data && request.data.code && !request.data.stepUp) request.data.stepUp = request.data.code;
+    await accountsec.requireStepUp(request, 'make new recovery codes');
     const codes = []; for (let i = 0; i < 8; i++) codes.push(newRecoveryCode());
     await SEC(auth.uid).set({ mfaRecovery: codes.map(hashCode), mfaRecoveryAtMs: Date.now() }, { merge: true });
     await audit(auth, 'mfa-recovery-codes', 'New recovery codes created');
@@ -167,10 +204,16 @@ module.exports = function (admin, db, platform, security) {
       await admin.auth().setCustomUserClaims(u.id, c);
     }
     await audit(auth, 'mfa-policy', '2-step sign-in: ' + level + ' · ' + covered + ' people covered' + (notEnrolled.length ? ' · not set up yet: ' + notEnrolled.length : ''));
+    await accountsec.accountEvent('mfa-policy', { uid: auth.uid, email: auth.token.email || null }, '2-step sign-in set to "' + level + '": ' + covered + ' people covered' + (notEnrolled.length ? ', ' + notEnrolled.length + ' not set up yet' : '') + '.', {
+      severity: level === 'off' ? 'warn' : 'info', request, notify: await adminEmails(),
+      subject: '2-step sign-in changed – Kenokip Farm',
+      body: '2-step sign-in for Kenokip Farm was changed to "' + level + '" by ' + (auth.token.email || 'the owner') + '. If you did not do this, sign in and check Settings → Team security now.',
+    });
+    await startStepUpGrace(auth.uid, auth.token.auth_time);
     return { ok: true, level, covered, notEnrolled, refresh: true };
   });
 
-  return { inScope, addVerifiedSession, checkCode, hashCode,
+  return { inScope, addVerifiedSession, checkCode, hashCode, startStepUpGrace,
     triggers: { getMfaStatus, verifySignInMfa, createRecoveryCodes, setMfaPolicy } };
 };
 module.exports.roleClaimsFor = roleClaimsFor;

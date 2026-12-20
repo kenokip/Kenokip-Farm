@@ -31,6 +31,7 @@
 // previous days' — birds drinking much less is often the first sign of
 // illness.
 const crypto = require('crypto');
+const accountsec = require('./accountsec');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const logger = require('firebase-functions/logger');
@@ -260,6 +261,7 @@ module.exports = function (admin, db, platform) {
   // hash is stored, so it can't be shown again (make a new box to replace it).
   const createSensorDevice = onCall({ region: 'us-central1' }, async (request) => {
     await requireSensorManager(request);
+    await accountsec.requireStepUp(request, 'add a sensor box');
     const name = String((request.data && request.data.name) || 'Poultry house').trim().slice(0, 40) || 'Poultry house';
     const deviceId = 'box-' + crypto.randomBytes(4).toString('hex');
     const key = crypto.randomBytes(16).toString('hex'); // 32 characters
@@ -272,6 +274,7 @@ module.exports = function (admin, db, platform) {
 
   const revokeSensorDevice = onCall({ region: 'us-central1' }, async (request) => {
     await requireSensorManager(request);
+    await accountsec.requireStepUp(request, 'remove a sensor box');
     const deviceId = String((request.data && request.data.deviceId) || '');
     if (!deviceId) throw new HttpsError('invalid-argument', 'Which box?');
     await db.collection('sensorDevices').doc(deviceId).set({ revoked: true, revokedAtMs: Date.now() }, { merge: true });

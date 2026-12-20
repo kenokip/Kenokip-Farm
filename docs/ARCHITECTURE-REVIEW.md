@@ -99,7 +99,7 @@ The findings below describe the code as it was on 17 December. Since then, two c
 
 | Item | Status |
 | --- | --- |
-| Restore of every backed-up collection (was: farm record only), with preview, safety backup and read-back check | Done in code; emulator drill verified 95/95 records. Not deployed. |
+| Restore of every backed-up collection (was: farm record only), with preview, safety backup and read-back check | Deployed 20 Dec 2026 (confirmed in the live app). Staging drill: full restore 62/62 verified; emulator drills 95/95 and 4,507/4,507. |
 | Backup verification after every save; daily managed export; morning health check with email alerts | Done in code. Export needs the owner's bucket ([RECOVERY.md](RECOVERY.md)). |
 | M5: 2-step sign-in for owner / admins / money handlers, enforced in rules, storage and functions, with recovery codes and an emergency tool | Done in code, off by default ([MFA.md](MFA.md)). |
 | H5: App Check switch for functions (off), monitoring and enforcement plan | Done in code ([APP-CHECK-AND-API-KEY.md](APP-CHECK-AND-API-KEY.md)). |

@@ -7,8 +7,18 @@ service firebase.storage {
     // (`auth_time`) is then on the token's `mfa` list. Until then they are
     // treated like a visitor. Everyone else is unaffected.
     function mfaOk() {
-      return request.auth.token.get('mfaReq', false) != true ||
-        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]);
+      return sessionFresh() && (request.auth.token.get('mfaReq', false) != true ||
+        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]));
+    }
+    // Owner, co-administrators and Financial Staff sign in again after 12
+    // hours, however active (functions/mfaGate.js has the same limit). A
+    // stolen or forgotten-open session then stops working by itself.
+    function sessionFresh() {
+      // A sign-in less than 12 hours old passes on the first comparison,
+      // keeping the rules cheap; only an older one checks the role.
+      return request.time < timestamp.value(request.auth.token.get('auth_time', 0) * 1000) + duration.value(12, 'h') ||
+        !(request.auth.token.get('role', '') in ['administrator', 'coadmin'] ||
+          (request.auth.token.get('role', '') == 'employee' && request.auth.token.get('jobTitle', '') == 'financial'));
     }
     // Signed in AND given a team role by the administrator (custom claim).
     function isTeam() {

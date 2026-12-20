@@ -6,10 +6,9 @@
 tested on the emulators, and **a full backup and a full restoration have
 been demonstrated on the real staging project** `kenokip-farm-staging-5c97d`
 (20 Dec 2026, 05:24 UTC): every backed-up record deleted, then restored and
-checked, **PASSED** (report: `docs/drills/`). **Nothing is deployed to
-production yet.** The staging drill ran the repository's backup and restore
-code from the owner's computer; the functions and the in-app restore screen
-have not yet been tried on staging (section 5).
+checked, **PASSED** (report: `docs/drills/`). **Deployed to production on
+20 Dec 2026** and confirmed in the live app (section 4). Still open: the
+console protections (PITR, daily export, soft delete, Owner review).
 
 ---
 
@@ -161,7 +160,24 @@ deployed-functions check.
 
 ## 4. What was deployed
 
-**Nothing.** No deploy was run and no production data or setting was changed.
+**Deployed to production on 20 Dec 2026** by the owner (PRs #5, #6, #7, #8
+merged; `firebase deploy` of functions and rules from main). Evidence, not
+assumption:
+
+| Check | Evidence |
+| --- | --- |
+| All 151 functions present in `us-central1` | `node tools/check-deployed.js --from-file deployed.json`: MATCH (by name and region; does not show version) |
+| New backup code live | Backups made from the app at 09:47 and 10:07 (Nairobi) show **Verified** (1,947 and 1,954 records); the 02:40 weekly backup made by the old code has no badge. The restore preview lists `backupIndex` under "Never in backups", which only the new backup code writes into the file |
+| New restore code live | The restore preview asks for the **authenticator code**, which only the new `restoreBackup` requests |
+| New app live | Netlify serves `sw.js` **v129** (checked on the live site) and the app shows "Keep the newest 26 saved backups" |
+
+No restore was run on production and no production data was changed by this
+work. The rules deploy (`meta/restoreStatus` readable by administrators) is
+not shown by these checks: it shows in the Firebase console, Firestore →
+Rules, as `match /meta/restoreStatus`.
+
+During the rollout the app's offline copy (service worker) was not bumped in
+PR #6, so devices kept the old screens until PR #8 (v129).
 
 ## 5. What was tested, and where
 
@@ -267,7 +283,7 @@ in the old code (the new fields are extra).
 
 | Risk | Mitigation |
 | --- | --- |
-| Nothing deployed to production; in-app restore not yet tried on staging | Step 4; optional functions deploy to staging |
+| In-app restore not yet run end to end outside the emulators (only previewed in production, by design) | Optional: deploy functions to staging and run one there |
 | PITR and daily export off: excluded data (secrets, birthdays, sensor history) has no copy at all until they are on | Step 5 |
 | Backups, exports and data in the same Google Cloud project; a project Owner account can delete all | Short list of Owner accounts with 2-step verification; soft delete; off-project copy |
 | Someone with project Owner access could forge a backup and its fingerprint | Same as above |

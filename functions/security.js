@@ -27,6 +27,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { randomBase32Secret, verifyTotp, otpauthUri } = require('./totp');
 const { hashPassword, verifyPassword } = require('./cryptoHelpers');
 const { sessionVerified } = require('./mfaGate');
+const accountsec = require('./accountsec');
 
 // Signed in AND part of the farm team. A login that exists in Firebase
 // Auth but was never given a team role (e.g. a self-registered account)
@@ -75,10 +76,19 @@ module.exports = function (admin, db, guard, mfaHooks) {
     const snap = await SECURITY_REF(auth.uid).get();
     if (snap.exists && snap.data().totpSecret) throw new HttpsError('permission-denied', 'Enter the code from your current authenticator app first. Lost it? Ask the farm owner to reset it, or use a recovery code.');
   }
+  // Replacing an authenticator someone already has needs the code from it
+  // (or a confirmation in the last few minutes), for everyone, covered by
+  // 2-step sign-in or not: otherwise an open session or a stolen password
+  // could swap in another phone and then approve payments with it.
+  async function confirmIfReplacing(request) {
+    const snap = await SECURITY_REF(request.auth.uid).get();
+    if (snap.exists && snap.data().totpSecret) await accountsec.requireStepUp(request, 'replace your authenticator app');
+  }
   const startTotpEnrollment = onCall({ region: 'us-central1', mfaExempt: true }, async (request) => {
     const auth = requireAuth(request);
     if (!canUseAuthApp(auth)) throw new HttpsError('permission-denied', 'Only the administrator and Financial Staff use an authenticator app here.');
     await refuseSwapWhileUnverified(auth);
+    await confirmIfReplacing(request);
     const secret = randomBase32Secret();
     await SECURITY_REF(auth.uid).set({ totpPendingSecret: secret }, { merge: true });
     return {
@@ -92,6 +102,7 @@ module.exports = function (admin, db, guard, mfaHooks) {
     const auth = requireAuth(request);
     if (!canUseAuthApp(auth)) throw new HttpsError('permission-denied', 'Only the administrator and Financial Staff use an authenticator app here.');
     await refuseSwapWhileUnverified(auth);
+    await confirmIfReplacing(request);
     const code = String((request.data && request.data.code) || '');
     const snap = await SECURITY_REF(auth.uid).get();
     const pending = snap.exists ? snap.data().totpPendingSecret : null;
@@ -103,10 +114,15 @@ module.exports = function (admin, db, guard, mfaHooks) {
         totpSecret: pending,
         totpPendingSecret: admin.firestore.FieldValue.delete(),
         totpLastUsedStep: step,
+        // Typing a working code from the new app is fresh proof: the
+        // recovery codes made next need no second code (step-up grace).
+        stepUpUntilMs: Date.now() + accountsec.STEP_GRACE_MS,
+        stepUpAuthTime: auth.token.auth_time == null ? null : auth.token.auth_time,
       },
       { merge: true }
     );
     await USERS_REF(auth.uid).set({ totpEnrolled: true }, { merge: true });
+    await accountsec.accountEvent('mfa-enrolled', { uid: auth.uid, email: auth.token.email || null }, 'Authenticator app set up.', { request });
     // Setting up the app just proved they hold it: this sign-in counts as
     // verified for 2-step sign-in.
     if (auth.token.mfaReq === true && auth.token.auth_time != null && mfaHooks.afterEnroll) {
@@ -116,13 +132,20 @@ module.exports = function (admin, db, guard, mfaHooks) {
     return { ok: true };
   });
 
+  // Removing an authenticator: your own needs its current code (lost the
+  // phone? use a recovery code to sign in, or ask the owner); someone
+  // else's is the owner's job, needs the owner's own confirmation, and is
+  // logged and emailed to the person.
   const resetTotp = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireAuth(request);
     let targetUid = auth.uid;
     if (request.data && request.data.uid && request.data.uid !== auth.uid) {
       if (auth.token.role !== 'administrator') throw new HttpsError('permission-denied', "Only the administrator can reset someone else's authenticator.");
-      targetUid = request.data.uid;
+      targetUid = String(request.data.uid);
     }
+    let target = null;
+    try { target = await admin.auth().getUser(targetUid); } catch (e) { throw new HttpsError('not-found', 'That account no longer exists.'); }
+    await accountsec.requireStepUp(request, targetUid === auth.uid ? 'remove your authenticator app' : 'reset the authenticator of ' + (target.email || 'this team member'));
     await SECURITY_REF(targetUid).set(
       {
         totpSecret: admin.firestore.FieldValue.delete(),
@@ -133,6 +156,13 @@ module.exports = function (admin, db, guard, mfaHooks) {
       { merge: true }
     );
     await USERS_REF(targetUid).set({ totpEnrolled: false }, { merge: true });
+    const mine = targetUid === auth.uid;
+    await accountsec.accountEvent('mfa-reset', { uid: targetUid, email: target.email || null }, mine ? 'Removed their own authenticator app.' : 'Authenticator app and recovery codes reset by the owner.', {
+      severity: 'warn', byUid: auth.uid, request,
+      notify: target.email ? [target.email] : null,
+      subject: 'Authenticator app reset – Kenokip Farm',
+      body: (mine ? 'You removed the authenticator app from your Kenokip Farm account (' + target.email + ').' : 'The farm owner reset the authenticator app on your Kenokip Farm account (' + target.email + '). Your recovery codes no longer work.') + ' Set it up again from Settings → Your account (you will be asked at your next sign-in if 2-step sign-in covers you). If you did not expect this, tell the owner straight away.',
+    });
     return { ok: true };
   });
 
@@ -204,8 +234,9 @@ module.exports = function (admin, db, guard, mfaHooks) {
     let targetUid = auth.uid;
     if (request.data && request.data.uid && request.data.uid !== auth.uid) {
       if (auth.token.role !== 'administrator') throw new HttpsError('permission-denied', "Only the administrator can reset someone else's Finance portal code.");
-      targetUid = request.data.uid;
+      targetUid = String(request.data.uid);
     }
+    await accountsec.requireStepUp(request, targetUid === auth.uid ? 'remove your Finance portal code' : "reset a team member's Finance portal code");
     await SECURITY_REF(targetUid).set(
       {
         portalTotpSecret: admin.firestore.FieldValue.delete(),
@@ -215,6 +246,7 @@ module.exports = function (admin, db, guard, mfaHooks) {
       { merge: true }
     );
     await USERS_REF(targetUid).set({ portalTotpEnrolled: false }, { merge: true });
+    await accountsec.accountEvent('portal-code-reset', { uid: targetUid }, targetUid === auth.uid ? 'Removed their own Finance portal code.' : 'Finance portal code reset by the owner.', { severity: 'warn', byUid: auth.uid, request });
     return { ok: true };
   });
 
@@ -242,6 +274,7 @@ module.exports = function (admin, db, guard, mfaHooks) {
     if (auth.token.role !== 'administrator') throw new HttpsError('permission-denied', 'Only the administrator can set the Finance portal password.');
     const password = String((request.data && request.data.password) || '');
     if (password.length < 6) throw new HttpsError('invalid-argument', 'Use at least 6 characters.');
+    await accountsec.requireStepUp(request, 'change the Finance portal password');
     await PORTAL_REF().set(
       { passwordHash: hashPassword(password), setBy: auth.uid, setAt: admin.firestore.FieldValue.serverTimestamp() },
       { merge: true }

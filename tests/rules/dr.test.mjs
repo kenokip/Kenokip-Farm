@@ -37,7 +37,8 @@ const backups = require('./farmsettings.js')(app, db, platform);
 const security = require('./security.js')(app, db, require('./financeGuard.js')(app, db).helpers, {});
 const restore = require('./restore.js')(app, db, platform, backups, security);
 const audits = async () => (await db.collection('auditLog').get()).docs.map(d => d.data());
-const OWNER = { uid: 'owner1', token: { role: 'administrator', auth_time: 100 } };
+const N = Math.floor(Date.now() / 1000) - 3600; // a sign-in an hour ago (12-hour limit)
+const OWNER = { uid: 'owner1', token: { role: 'administrator', auth_time: N + 100 } };
 const call = (auth, data) => restore.triggers.restoreBackup.run({ auth, data, rawRequest: { headers: {} } });
 async function refusedWith(p, re) { try { await p; return false; } catch (e) { return re.test(e.message) || re.test(e.code || ''); } }
 
@@ -76,7 +77,7 @@ ok(['attendance', 'incomes', 'payrollEmployees', 'farm', 'meta', 'users'].every(
 ok(await refusedWith(call(null, { name: B.name, mode: 'restore', confirm: 'RESTORE' }), /sign in|unauthenticated/i), 'refused: not signed in');
 ok(await refusedWith(call({ uid: 'e1', token: { role: 'employee', jobTitle: 'financial' } }, { name: B.name, mode: 'restore', confirm: 'RESTORE' }), /owner|permission/i), 'refused: Financial Staff');
 ok(await refusedWith(call({ uid: 'c1', token: { role: 'coadmin' } }, { name: B.name, mode: 'preview' }), /owner|permission/i), 'refused: co-administrator (even a preview)');
-ok(await refusedWith(call({ uid: 'owner1', token: { role: 'administrator', mfaReq: true, auth_time: 200, mfa: [100] } }, { name: B.name, mode: 'restore', confirm: 'RESTORE' }), /authenticator|mfa/i), 'refused: owner whose sign-in was not finished with the authenticator code');
+ok(await refusedWith(call({ uid: 'owner1', token: { role: 'administrator', mfaReq: true, auth_time: N + 200, mfa: [N + 100] } }, { name: B.name, mode: 'restore', confirm: 'RESTORE' }), /authenticator|mfa/i), 'refused: owner whose sign-in was not finished with the authenticator code');
 ok(await refusedWith(call(OWNER, { name: 'backups/../security/x.json.gz', mode: 'preview' }), /Unknown backup/), 'refused: a file outside the backups folder');
 
 // Owner with an authenticator: the code is required, a wrong one is logged

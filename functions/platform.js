@@ -168,6 +168,7 @@ module.exports = function (admin, db) {
     try { const u = await db.collection('users').doc(user.uid).get(); name = u.exists ? (u.data().name || null) : null; } catch (e) {}
     const r = await mailer.send(credsOf(), email, mailer.templates.passwordReset({ email, link, name }), 'password-reset');
     await audit({ uid: user.uid, token: { email } }, 'password-reset-requested', 'Reset email ' + r.status);
+    await require('./accountsec').accountEvent('password-reset', { uid: user.uid, email }, 'Password reset email requested (' + r.status + ').', { request });
     return r.status === 'sent' ? { ok: true } : { ok: true, mode: 'fallback' };
   });
 
@@ -207,6 +208,7 @@ module.exports = function (admin, db) {
   // later stages add payroll, recruitment and inbox access here.
   const setPermissions = onCall({ region: 'us-central1' }, async (request) => {
     const auth = requireOwner(request);
+    await require('./accountsec').requireStepUp(request, 'change team permissions');
     const d = request.data || {};
     const clean = function (arr) { return Array.from(new Set((Array.isArray(arr) ? arr : []).filter(function (j) { return JOB_TITLES.indexOf(j) !== -1; }))); };
     const next = { sensorManage: clean(d.sensorManage), sensorView: clean(d.sensorView) };

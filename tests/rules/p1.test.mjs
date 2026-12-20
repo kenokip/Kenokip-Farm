@@ -7,6 +7,9 @@ import { ref, uploadBytes, getBytes, deleteObject, listAll } from 'firebase/stor
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip-p1',
   firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 },
   storage: { rules: readFileSync(new URL('../../storage.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:9199 } });
+// Test tokens are signed in "now" (the library's default sign-in time is
+// 1970, which the 12-hour session limit in the rules treats as expired).
+{ const _ac = env.authenticatedContext.bind(env); env.authenticatedContext = (uid, t) => _ac(uid, Object.assign({ iat: Math.floor(Date.now() / 1000) }, t || {})); }
 let fails = 0;
 async function t(name, p){ try{ await p; console.log('PASS '+name); }catch(e){ fails++; console.log('FAIL '+name+' — '+String(e.message).slice(0,140)); } }
 const settings = { about:{bio:'x'}, rules:{eggPriceTray:450, payDay:28, workStart:'07:00'}, workHours:{start:'07:00'}, vaccineSchedule:[{day:7}],

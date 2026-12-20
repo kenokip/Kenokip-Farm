@@ -22,10 +22,29 @@ function sessionVerified(token) {
   return token.auth_time != null && list.indexOf(token.auth_time) >= 0;
 }
 
-function gate(handler) {
+// Owner, co-administrators and Financial Staff sign in again after 12
+// hours, however active they are (the same limit is in the database and
+// file rules, sessionFresh()). A stolen or forgotten-open session then
+// stops working by itself. Everyone else keeps the app's inactivity
+// sign-out only.
+const MAX_SESSION_S = 12 * 3600;
+function sensitiveToken(token) {
+  return !!token && (token.role === 'administrator' || token.role === 'coadmin' || (token.role === 'employee' && token.jobTitle === 'financial'));
+}
+function sessionFresh(token, nowMs) {
+  if (!sensitiveToken(token)) return true;
+  const at = Number(token.auth_time);
+  return isFinite(at) && at > 0 && ((nowMs || Date.now()) / 1000 - at) < MAX_SESSION_S;
+}
+
+function gate(handler, opts) {
+  opts = opts || {};
   return function (request, response) {
     const token = request && request.auth && request.auth.token;
-    if (token && !sessionVerified(token)) {
+    if (token && !sessionFresh(token)) {
+      throw new https.HttpsError('unauthenticated', 'For safety, sign in again (owner and finance accounts sign in again every 12 hours).', { reason: 'session-expired' });
+    }
+    if (!opts.mfaExempt && token && !sessionVerified(token)) {
       throw new https.HttpsError('permission-denied', 'Enter the code from your authenticator app to finish signing in.', { reason: 'mfa-required' });
     }
     return handler(request, response);
@@ -57,8 +76,8 @@ function install() {
   https.onCall = function (opts, handler) {
     if (typeof opts === 'function') { handler = opts; opts = {}; }
     const w = wrapOptions(opts);
-    return original(w.o, w.mfaExempt ? handler : gate(handler));
+    return original(w.o, gate(handler, { mfaExempt: w.mfaExempt }));
   };
 }
 
-module.exports = { install, sessionVerified, gate, wrapOptions };
+module.exports = { install, sessionVerified, sessionFresh, sensitiveToken, MAX_SESSION_S, gate, wrapOptions };

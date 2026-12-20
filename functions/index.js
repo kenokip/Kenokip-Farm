@@ -90,6 +90,10 @@ Object.assign(exports, require('./audit')(admin, db).triggers);
 const mfa = require('./mfa')(admin, db, platform.helpers, security);
 mfaHooks.afterEnroll = mfa.addVerifiedSession;
 Object.assign(exports, mfa.triggers);
+// Account security: confirming sensitive actions, security events and
+// alerts, failed sign-in reports, new devices, locking an account — see
+// accountsec.js.
+Object.assign(exports, require('./accountsec')(admin, db, platform.helpers, security, mfa).triggers);
 
 const MPESA_CONSUMER_KEY = defineSecret('MPESA_CONSUMER_KEY');
 const MPESA_CONSUMER_SECRET = defineSecret('MPESA_CONSUMER_SECRET');
@@ -1360,6 +1364,7 @@ function canTakePayments(auth) {
 exports.savePaymentSettings = onCall({ region: 'us-central1' }, async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   if (request.auth.token.role !== 'administrator') throw new HttpsError('permission-denied', 'Only the administrator can change payment settings.');
+  await require('./accountsec').requireStepUp(request, 'change the card payment settings');
   const key = String((request.data && request.data.intasendPublicKey) || '').trim();
   if (/^ISSecretKey_/i.test(key)) throw new HttpsError('invalid-argument', 'That is the SECRET key — never put it in the app. Use the publishable key (ISPubKey_…).');
   if (key && !/^ISPubKey_(test|live)_[A-Za-z0-9-]{8,}$/.test(key)) throw new HttpsError('invalid-argument', 'That doesn\'t look like an IntaSend publishable key (ISPubKey_live_… or ISPubKey_test_…).');

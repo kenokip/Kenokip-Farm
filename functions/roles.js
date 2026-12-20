@@ -19,6 +19,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { roleClaimsFor } = require('./mfa');
 const logger = require('firebase-functions/logger');
 const { describeDevice } = require('./deviceInfo');
+const accountsec = require('./accountsec');
 const { sendUrgentPush } = require('./push');
 
 const JOB_TITLES = ['supervisor', 'vet', 'financial', 'farmhand', 'technician'];
@@ -188,8 +189,9 @@ module.exports = function (admin, db) {
     // can edit or replace it from their own Team Directory profile anytime.
     const about = typeof (request.data && request.data.about) === 'string' ? request.data.about.trim().slice(0, 500) : null;
     if (!email || !email.includes('@')) throw new HttpsError('invalid-argument', 'Enter a valid email address.');
-    if (password.length < 6) throw new HttpsError('invalid-argument', 'Password needs at least 6 characters.');
+    if (password.length < 8) throw new HttpsError('invalid-argument', 'Password needs at least 8 characters.');
     if (role === 'employee' && !JOB_TITLES.includes(jobTitle)) throw new HttpsError('invalid-argument', 'Choose a valid role.');
+    await accountsec.requireStepUp(request, 'add ' + email + ' to the team');
 
     let userRecord;
     try {
@@ -287,6 +289,12 @@ module.exports = function (admin, db) {
     if (targetRecord.customClaims && targetRecord.customClaims.role === 'administrator') {
       throw new HttpsError('permission-denied', "The administrator's account can't be changed here.");
     }
+    // Role, access and password changes need fresh proof (step-up); name,
+    // gender and About edits don't.
+    const dd = request.data || {};
+    if (dd.role !== undefined || dd.jobTitle !== undefined || typeof dd.disabled === 'boolean' || typeof dd.password === 'string') {
+      await accountsec.requireStepUp(request, 'change the account of ' + (targetRecord.email || 'this team member'));
+    }
 
     const patch = {};
     if (request.data && request.data.role !== undefined) {
@@ -346,7 +354,7 @@ module.exports = function (admin, db) {
     // one and share it with them, the same as when the account was created.
     if (request.data && typeof request.data.password === 'string') {
       const newPassword = request.data.password;
-      if (newPassword.length < 6) throw new HttpsError('invalid-argument', 'Password needs at least 6 characters.');
+      if (newPassword.length < 8) throw new HttpsError('invalid-argument', 'Password needs at least 8 characters.');
       await admin.auth().updateUser(uid, { password: newPassword });
     }
     if (Object.keys(patch).length) await db.collection('users').doc(uid).set(patch, { merge: true });
@@ -379,6 +387,7 @@ module.exports = function (admin, db) {
       // through, the delete attempt below already tolerates a missing Auth
       // record.
     }
+    await accountsec.requireStepUp(request, "delete a team member's account");
     try { await admin.auth().deleteUser(uid); } catch (err) { logger.error('deleteStaffAccount auth error', err); }
     await db.collection('users').doc(uid).delete();
     await auditTeam(auth, 'team-member-removed', uid);
@@ -413,7 +422,12 @@ module.exports = function (admin, db) {
       device: describeDevice(ua),
       userAgent: ua,
     });
-    return { ok: true };
+    // This device remembered; a new one is flagged (and, for owner,
+    // co-administrators and Financial Staff, emailed to the account holder).
+    let newDevice = false;
+    try { if (accountsec.noteDevice) newDevice = (await accountsec.noteDevice(auth, request, typeof d.deviceId === 'string' ? d.deviceId : null)).newDevice; }
+    catch (e) { logger.error('noteDevice failed', e); }
+    return { ok: true, newDevice };
   });
 
   // ---------------------------------------------------------------------
