@@ -161,7 +161,9 @@
 </div>
 
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
+<script src="farm.config.js"></script>
 <script>
 (function(){
   var FIREBASE_CONFIG = {
@@ -173,6 +175,17 @@
     appId: "1:386891888391:web:d038b1fde6e4f223ff37a2"
   };
   firebase.initializeApp(FIREBASE_CONFIG);
+  // App Check (the real farm's key from farm.config.js), started before any
+  // function call so each one carries a token. Off while no key is set;
+  // reported only, never refused, until the owner switches on
+  // ENFORCE_APP_CHECK_PAGES (docs/APP-CHECK-AND-API-KEY.md). Debug tokens
+  // are never used on these pages: they always talk to the real farm.
+  try{ delete self.FIREBASE_APPCHECK_DEBUG_TOKEN; }catch(e){}
+  var APP_CHECK_SITE_KEY = (window.FARM_CONFIG && window.FARM_CONFIG.appCheckSiteKey) || null;
+  if(APP_CHECK_SITE_KEY && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider){
+    try{ firebase.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY), true); }
+    catch(e){ console.warn('App Check could not start', e); }
+  }
   var fns = firebase.functions();
 
   function call(name, data){ return fns.httpsCallable(name)(data || {}); }

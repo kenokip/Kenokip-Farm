@@ -1970,7 +1970,7 @@ function randomLicenseKey() {
 // Step 1 — the public order.html form. No auth (a prospective farmer has
 // no account yet), so this only ever WRITES a new order; it can't read or
 // change anyone else's.
-exports.submitInstallRequest = onCall({ region: 'us-central1', appCheckExempt: true }, async (request) => {
+exports.submitInstallRequest = onCall({ region: 'us-central1', appCheckPages: true }, async (request) => {
   const d = request.data || {};
   const farmName = String(d.farmName || '').trim();
   const contactName = String(d.contactName || '').trim();
@@ -1995,7 +1995,7 @@ exports.submitInstallRequest = onCall({ region: 'us-central1', appCheckExempt: t
 // let them pay, nothing more. orderId is a random Firestore document id,
 // not a guessable sequence, so knowing it is treated as "this is yours to
 // view" the same way a knowing a receipt link is elsewhere in this app.
-exports.getInstallOrder = onCall({ region: 'us-central1', appCheckExempt: true }, async (request) => {
+exports.getInstallOrder = onCall({ region: 'us-central1', appCheckPages: true }, async (request) => {
   const orderId = String((request.data && request.data.orderId) || '').trim();
   if (!orderId) throw new HttpsError('invalid-argument', 'Missing order id.');
   const snap = await ORDERS_REF().doc(orderId).get();
@@ -2017,7 +2017,7 @@ exports.getInstallOrder = onCall({ region: 'us-central1', appCheckExempt: true }
 // otherwise the remaining balance), so the farmer never has to pick a
 // "phase" themselves. Uses the SAME Till credentials/account your own
 // farm's deposits use — see DEPOSIT_SECRETS above.
-exports.payOrderFee = onCall({ secrets: DEPOSIT_SECRETS, region: 'us-central1', appCheckExempt: true }, async (request) => {
+exports.payOrderFee = onCall({ secrets: DEPOSIT_SECRETS, region: 'us-central1', appCheckPages: true }, async (request) => {
   const orderId = String((request.data && request.data.orderId) || '').trim();
   const phone = normalizePhone(request.data && request.data.phone);
   if (!orderId) throw new HttpsError('invalid-argument', 'Missing order id.');
@@ -2069,7 +2069,7 @@ exports.payOrderFee = onCall({ secrets: DEPOSIT_SECRETS, region: 'us-central1', 
 // effect) means the very first payment already completes the order —
 // the right shape for a farmer with their own tech expert, who's paying
 // in full upfront rather than booking a guided install.
-exports.adminSetOrderFee = onCall({ region: 'us-central1', appCheckExempt: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
+exports.adminSetOrderFee = onCall({ region: 'us-central1', appCheckPages: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
   requireOwner(request);
   const orderId = String((request.data && request.data.orderId) || '').trim();
   const feeTotal = Number(request.data && request.data.feeTotal) || 0;
@@ -2089,7 +2089,7 @@ exports.adminSetOrderFee = onCall({ region: 'us-central1', appCheckExempt: true,
 // submitted. Deliberately does NOT touch feeTotal/feeDeposit/status/
 // amountPaid/licenseKey — those stay behind their own dedicated functions
 // above/below so every money-affecting path stays narrow and auditable.
-exports.adminUpdateOrderDetails = onCall({ region: 'us-central1', appCheckExempt: true }, async (request) => {
+exports.adminUpdateOrderDetails = onCall({ region: 'us-central1', appCheckPages: true }, async (request) => {
   requireOwner(request);
   const d = request.data || {};
   const orderId = String(d.orderId || '').trim();
@@ -2118,7 +2118,7 @@ exports.adminUpdateOrderDetails = onCall({ region: 'us-central1', appCheckExempt
 // ever treats 'paid_in_full'/'installed' orders as active, so cancelling
 // an order immediately revokes its license even if one was already
 // issued — nothing extra needed there.
-exports.adminCancelOrder = onCall({ region: 'us-central1', appCheckExempt: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
+exports.adminCancelOrder = onCall({ region: 'us-central1', appCheckPages: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
   requireOwner(request);
   const orderId = String((request.data && request.data.orderId) || '').trim();
   const reason = String((request.data && request.data.reason) || '').trim().slice(0, 500);
@@ -2141,7 +2141,7 @@ exports.adminCancelOrder = onCall({ region: 'us-central1', appCheckExempt: true,
 // reverse a Till payment, so this just records that a refund happened and
 // adjusts amountPaid/status to match what you've already sent back by hand
 // (M-Pesa Send Money, cash, etc). It does NOT move any real money itself.
-exports.adminRecordRefund = onCall({ region: 'us-central1', appCheckExempt: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
+exports.adminRecordRefund = onCall({ region: 'us-central1', appCheckPages: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
   requireOwner(request);
   const orderId = String((request.data && request.data.orderId) || '').trim();
   const amount = Number(request.data && request.data.amount) || 0;
@@ -2182,7 +2182,7 @@ exports.adminRecordRefund = onCall({ region: 'us-central1', appCheckExempt: true
 // already unlocks the app). Marks that you've personally finished the
 // guided setup for a no-tech-expert order, so order-admin.html can show
 // you what's actually still outstanding versus done.
-exports.adminMarkInstalled = onCall({ region: 'us-central1', appCheckExempt: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
+exports.adminMarkInstalled = onCall({ region: 'us-central1', appCheckPages: true, secrets: ORDER_NOTIFICATION_SECRETS }, async (request) => {
   requireOwner(request);
   const orderId = String((request.data && request.data.orderId) || '').trim();
   if (!orderId) throw new HttpsError('invalid-argument', 'Missing order id.');
@@ -2198,7 +2198,7 @@ exports.adminMarkInstalled = onCall({ region: 'us-central1', appCheckExempt: tru
   return { ok: true };
 });
 
-exports.adminListInstallOrders = onCall({ region: 'us-central1', appCheckExempt: true }, async (request) => {
+exports.adminListInstallOrders = onCall({ region: 'us-central1', appCheckPages: true }, async (request) => {
   requireOwner(request);
   const snap = await ORDERS_REF().orderBy('createdAt', 'desc').limit(200).get();
   return { orders: snap.docs.map((d) => Object.assign({ id: d.id }, d.data())) };

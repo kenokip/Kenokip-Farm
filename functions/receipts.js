@@ -120,7 +120,7 @@ module.exports = function (admin, db, secretRef) {
     return { code };
   });
 
-  const verifyReceipt = onCall({ region: 'us-central1', secrets: [secretRef], appCheckExempt: true }, async (request) => {
+  const verifyReceipt = onCall({ region: 'us-central1', secrets: [secretRef], appCheckPages: true }, async (request) => {
     requireAuth(request);
     const fields = request.data && request.data.fields;
     validateFields(fields);

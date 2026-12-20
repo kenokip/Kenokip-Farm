@@ -16417,6 +16417,7 @@
       // carries a token. Off until a site key is set in farm.config.js; and
       // while the console's "Enforce" is off, missing tokens are only
       // counted, never refused.
+      appCheckDebugSetup();
       if(APP_CHECK_SITE_KEY && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider){
         try{ firebase.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY), true); }
         catch(e){ console.warn('App Check could not start', e); }
@@ -16724,7 +16725,7 @@
     checks.forEach(function(c, i){
       var t0 = Date.now();
       var done = function(ok, note){ var li = document.getElementById('conn-'+i); if(li) li.innerHTML = '<span class="status '+(ok?'good':'bad')+'">'+(ok?'OK':'Problem')+'</span> '+esc(c[0])+' <span class="hint">'+esc(note)+'</span>'; };
-      Promise.resolve().then(c[1]).then(function(r){ done(true, r==='off' ? 'not turned on' : (Date.now()-t0)+' ms'); }, function(e){ done(false, (e && (e.code||e.message)) || 'failed'); });
+      Promise.resolve().then(c[1]).then(function(r){ done(true, r==='off' ? 'not turned on' : (Date.now()-t0)+' ms'+(c[0]==='App Check' && APP_CHECK_DEBUG ? ' (debug provider, test copy)' : '')); }, function(e){ done(false, (e && (e.code||e.message)) || 'failed'); });
     });
   }
   var MFA_LEVEL_LABEL = { off:'Off', owner:'Owner only', admins:'Owner and co-administrators', finance:'Owner, co-administrators and Financial Staff' };
@@ -20221,6 +20222,30 @@
   // goes in farm.config.js → staging.appCheckSiteKey.
   var cfgStaging = (window.FARM_CONFIG && window.FARM_CONFIG.staging) || {};
   var APP_CHECK_SITE_KEY = STAGING.active ? (cfgStaging.appCheckSiteKey || null) : ((window.FARM_CONFIG && window.FARM_CONFIG.appCheckSiteKey) || null);
+  // App Check debug provider, for testing the test copy from a computer
+  // where reCAPTCHA can't pass (automated browsers, a developer's own
+  // machine). ONLY on the test copy: on any other project the debug
+  // setting is removed before App Check starts, so a debug token can
+  // never be used against the real farm. Turn it on in the browser
+  // console of the test copy, then reload:
+  //   localStorage.setItem('kf-appcheck-debug', 'true')  → the SDK prints a
+  //     token to register in the TEST project's console (App Check → Apps →
+  //     Manage debug tokens);
+  //   localStorage.setItem('kf-appcheck-debug', '<registered token>') for
+  //     a token that is already registered (scripts, CI).
+  // localStorage.removeItem('kf-appcheck-debug') turns it off.
+  var APP_CHECK_DEBUG = false;
+  function appCheckDebugSetup(){
+    var v = null;
+    if(STAGING.active){ try{ v = localStorage.getItem('kf-appcheck-debug'); }catch(e){} }
+    if(v){
+      self.FIREBASE_APPCHECK_DEBUG_TOKEN = (v === 'true') ? true : v;
+      APP_CHECK_DEBUG = true;
+      console.warn('App Check debug provider ON (test copy only).');
+    } else {
+      try{ delete self.FIREBASE_APPCHECK_DEBUG_TOKEN; }catch(e){ self.FIREBASE_APPCHECK_DEBUG_TOKEN = undefined; }
+    }
+  }
   function showStagingBanner(){
     if(!STAGING.host) return;
     try{
