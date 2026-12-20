@@ -7,7 +7,7 @@
     "test:all": "node run-all.js --rules"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^4.0.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "firebase": "^11.0.0",
     "firebase-tools": "^15.0.0",
     "playwright": "^1.48.0"
