@@ -7,7 +7,8 @@ const H = __dirname;
   const [outDir, w, h, ...sections] = process.argv.slice(2);
   fs.mkdirSync(outDir, {recursive:true});
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport:{width:+w, height:+h}, deviceScaleFactor:1, serviceWorkers:'block' });
+  // SHOT_THEME=dark takes the pictures in dark mode; SHOT_FULL=0 captures only the first screen.
+  const ctx = await browser.newContext({ viewport:{width:+w, height:+h}, deviceScaleFactor:1, serviceWorkers:'block', colorScheme: process.env.SHOT_THEME==='dark' ? 'dark' : 'light' });
   const page = await ctx.newPage();
   // Sector films (see js/welcome-intro.js) are covered by their own checks; off here so these tests open sectors at once.
   await ctx.addInitScript(() => { try{ localStorage.setItem('kf-sector-films','off'); }catch(e){} });
@@ -25,7 +26,7 @@ const H = __dirname;
   for(const s of (sections.length?sections:['overview'])){
     await page.evaluate(sec => { const b = document.querySelector('[data-action="nav:'+sec+'"]'); if(b) b.click(); else window.__navMissing = sec; }, s);
     await page.waitForTimeout(400);
-    await page.screenshot({ path: path.join(outDir, s+'-'+w+'.png'), fullPage:true });
+    await page.screenshot({ path: path.join(outDir, s+'-'+w+(process.env.SHOT_THEME==='dark'?'-dark':'')+'.png'), fullPage: process.env.SHOT_FULL!=='0' });
   }
   fs.writeFileSync(path.join(outDir,'errors-'+w+'.txt'), errors.join('\n'));
   console.log('errors:', errors.length ? errors.join('\n') : 'none');
