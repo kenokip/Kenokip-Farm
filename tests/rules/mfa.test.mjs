@@ -3,7 +3,7 @@
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'fs';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { ref, getBytes, uploadBytes } from 'firebase/storage';
+import { ref, getBytes, uploadBytes, getMetadata } from 'firebase/storage';
 const env = await initializeTestEnvironment({ projectId: 'demo-kenokip-mfa',
   firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:8181 },
   storage: { rules: readFileSync(new URL('../../storage.rules', import.meta.url),'utf8'), host:'127.0.0.1', port:9199 } });
@@ -57,6 +57,18 @@ const handOld = ctx('fh1', { role:'employee', jobTitle:'farmhand', iat: NOW, aut
 await t('owner signed in 13 hours ago cannot read the Finance ledger', assertFails(getDoc(doc(ownerOld.firestore(),'finance/kenokip'))));
 await t('owner signed in 13 hours ago cannot change the farm', assertFails(updateDoc(doc(ownerOld.firestore(),'farms/kenokip'), { 'settings.x': 3 })));
 await t('owner signed in 13 hours ago cannot fetch record photos', assertFails(getBytes(ref(ownerOld.storage(), 'attachments/expense/e1/p.jpg'))));
+// Storage's rules engine can read token numbers as decimals. The checks must
+// work either way (seen live: a verified owner was refused every photo check).
+{ const Tf = T + 0.5;
+  const ownerDec = ctx('own1', { role:'administrator', mfaReq:true, auth_time:Tf, mfa:[Tf] });
+  const ownerDecPlain = ctx('own1', { role:'administrator', auth_time:Tf });
+  const ownerDecUnverified = ctx('own1', { role:'administrator', mfaReq:true, auth_time:Tf, mfa:[T-500] });
+  await t('verified owner fetches photos when token numbers are decimals', assertSucceeds(getBytes(ref(ownerDec.storage(), 'attachments/expense/e1/p.jpg'))));
+  await t('owner without 2-step fetches photos when token numbers are decimals', assertSucceeds(getBytes(ref(ownerDecPlain.storage(), 'attachments/expense/e1/p.jpg'))));
+  await t('unverified owner still refused when token numbers are decimals', assertFails(getBytes(ref(ownerDecUnverified.storage(), 'attachments/expense/e1/p.jpg'))));
+  await t('the connection check path is allowed for a verified owner (not found, not refused)',
+    getMetadata(ref(ownerDec.storage(), 'attachments/expense/connection-check/none.jpg')).then(() => { throw new Error('exists?'); }, e => { if (e.code !== 'storage/object-not-found') throw e; }));
+}
 await t('owner signed in 11 hours ago still works', assertSucceeds(getDoc(doc(ownerDay.firestore(),'finance/kenokip'))));
 await t('co-administrator signed in 13 hours ago cannot read the farm', assertFails(getDoc(doc(coOld.firestore(),'farms/kenokip'))));
 await t('Financial Staff signed in 13 hours ago cannot read money records', assertFails(getDoc(doc(finOld.firestore(),'incomes/i1'))));

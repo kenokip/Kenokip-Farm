@@ -6,9 +6,15 @@ service firebase.storage {
     // where they also entered an authenticator code: that sign-in's time
     // (`auth_time`) is then on the token's `mfa` list. Until then they are
     // treated like a visitor. Everyone else is unaffected.
+    // Sign-in time from the token, in seconds; -1 when missing so that a
+    // token without one never passes the checks below.
+    function authTime() { return request.auth.token.get('auth_time', -1); }
     function mfaOk() {
+      // auth_time and the mfa list are compared as whole numbers and as
+      // decimals: Storage's rules engine can read token numbers as
+      // decimals, and 1766300000 is not "equal" to 1766300000.0 there.
       return sessionFresh() && (request.auth.token.get('mfaReq', false) != true ||
-        request.auth.token.get('mfa', []).hasAny([request.auth.token.get('auth_time', -1)]));
+        request.auth.token.get('mfa', []).hasAny([int(authTime()), float(authTime())]));
     }
     // Owner, co-administrators and Financial Staff sign in again after 12
     // hours, however active (functions/mfaGate.js has the same limit). A
@@ -16,7 +22,9 @@ service firebase.storage {
     function sessionFresh() {
       // A sign-in less than 12 hours old passes on the first comparison,
       // keeping the rules cheap; only an older one checks the role.
-      return request.time < timestamp.value(request.auth.token.get('auth_time', 0) * 1000) + duration.value(12, 'h') ||
+      // Compared in milliseconds (works whether auth_time arrives as a
+      // whole number or a decimal; timestamp.value() only takes whole ones).
+      return request.time.toMillis() < authTime() * 1000 + 12 * 60 * 60 * 1000 ||
         !(request.auth.token.get('role', '') in ['administrator', 'coadmin'] ||
           (request.auth.token.get('role', '') == 'employee' && request.auth.token.get('jobTitle', '') == 'financial'));
     }
