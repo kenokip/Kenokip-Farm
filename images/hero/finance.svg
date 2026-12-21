@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" preserveAspectRatio="xMidYMid slice">
+<!-- Illustration (drawn for the app, not a photograph): coins, notes and a growing sprout -->
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B3D2E"/><stop offset=".6" stop-color="#145C43"/><stop offset="1" stop-color="#1E7A57"/></linearGradient>
+<radialGradient id="glow" cx=".72" cy=".45" r=".5"><stop offset="0" stop-color="#F6D77B" stop-opacity=".45"/><stop offset="1" stop-color="#F6D77B" stop-opacity="0"/></radialGradient>
+<linearGradient id="coin" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#B7861A"/><stop offset=".45" stop-color="#F3D27A"/><stop offset="1" stop-color="#C99528"/></linearGradient>
+<linearGradient id="coinTop" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE6A6"/><stop offset="1" stop-color="#E2B144"/></linearGradient>
+<linearGradient id="note" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5FB98A"/><stop offset="1" stop-color="#2F8A5F"/></linearGradient>
+<linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9BE07A"/><stop offset="1" stop-color="#3FA34D"/></linearGradient>
+<symbol id="c" viewBox="0 0 120 30"><rect x="0" y="8" width="120" height="16" fill="url(#coin)"/><ellipse cx="60" cy="24" rx="60" ry="8" fill="#A8781A"/><ellipse cx="60" cy="8" rx="60" ry="8" fill="url(#coinTop)"/><ellipse cx="60" cy="8" rx="44" ry="5" fill="none" stroke="#C99528" stroke-width="2"/></symbol>
+</defs>
+<rect width="1000" height="400" fill="url(#bg)"/>
+<rect width="1000" height="400" fill="url(#glow)"/>
+<g stroke="#FFFFFF" stroke-opacity=".07"><path d="M0 100H1000M0 200H1000M0 300H1000"/><path d="M500 0V400M650 0V400M800 0V400M950 0V400"/></g>
+<polyline points="470,330 560,300 640,310 720,240 800,250 880,170 960,150" fill="none" stroke="#E9B949" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>
+<g transform="translate(560 190) rotate(-10)"><rect width="230" height="110" rx="10" fill="url(#note)"/><rect x="10" y="10" width="210" height="90" rx="6" fill="none" stroke="#DDF2E6" stroke-opacity=".6" stroke-width="2"/><circle cx="170" cy="55" r="28" fill="#DDF2E6" fill-opacity=".25"/><text x="28" y="66" font-family="Manrope,Arial,sans-serif" font-weight="800" font-size="30" fill="#EFFAF3" fill-opacity=".9">KSh</text></g>
+<g transform="translate(600 215) rotate(-3)"><rect width="230" height="110" rx="10" fill="url(#note)"/><rect x="10" y="10" width="210" height="90" rx="6" fill="none" stroke="#DDF2E6" stroke-opacity=".6" stroke-width="2"/><circle cx="170" cy="55" r="28" fill="#DDF2E6" fill-opacity=".25"/><text x="28" y="66" font-family="Manrope,Arial,sans-serif" font-weight="800" font-size="30" fill="#EFFAF3" fill-opacity=".9">KSh</text></g>
+<g><use href="#c" x="760" y="330" width="120" height="30"/><use href="#c" x="760" y="314" width="120" height="30"/><use href="#c" x="760" y="298" width="120" height="30"/><use href="#c" x="760" y="282" width="120" height="30"/><use href="#c" x="760" y="266" width="120" height="30"/><use href="#c" x="760" y="250" width="120" height="30"/></g>
+<g><use href="#c" x="870" y="330" width="120" height="30"/><use href="#c" x="870" y="314" width="120" height="30"/><use href="#c" x="870" y="298" width="120" height="30"/><use href="#c" x="870" y="282" width="120" height="30"/><use href="#c" x="870" y="266" width="120" height="30"/><use href="#c" x="870" y="250" width="120" height="30"/><use href="#c" x="870" y="234" width="120" height="30"/><use href="#c" x="870" y="218" width="120" height="30"/></g>
+<g><use href="#c" x="690" y="342" width="100" height="25"/><use href="#c" x="690" y="329" width="100" height="25"/><use href="#c" x="690" y="316" width="100" height="25"/></g>
+<path d="M930 222C930 180 928 150 935 110" stroke="#3FA34D" stroke-width="6" fill="none" stroke-linecap="round"/>
+<path d="M934 150C900 140 880 115 878 88C910 92 930 112 934 150Z" fill="url(#leaf)"/>
+<path d="M935 118C960 100 990 98 1000 104C994 128 968 140 935 118Z" fill="url(#leaf)"/>
+<circle cx="640" cy="120" r="3" fill="#F6D77B" opacity=".8"/><circle cx="700" cy="80" r="2" fill="#F6D77B" opacity=".6"/><circle cx="845" cy="110" r="2.5" fill="#F6D77B" opacity=".7"/>
+</svg>

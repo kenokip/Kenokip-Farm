@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" preserveAspectRatio="xMidYMid slice">
+<!-- Illustration (drawn for the app, not a photograph): goats and sheep on the hills -->
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B2A5C"/><stop offset=".55" stop-color="#7656A3"/><stop offset="1" stop-color="#E9B949"/></linearGradient>
+<linearGradient id="h1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2D6A4F"/><stop offset="1" stop-color="#0B3D2E"/></linearGradient>
+</defs>
+<rect width="1000" height="400" fill="url(#sky)"/>
+<circle cx="800" cy="250" r="70" fill="#F6D77B" opacity=".85"/>
+<path d="M0 280C150 230 300 250 450 240S750 190 1000 230V400H0Z" fill="#4F3E78" opacity=".7"/>
+<path d="M0 320C200 280 380 300 560 285S850 260 1000 280V400H0Z" fill="url(#h1)"/>
+<g fill="#0A2A20">
+<!-- goat -->
+<g transform="translate(640 232)"><path d="M10 40C10 25 25 18 50 18H95C108 18 115 10 118 0L124 2C122 12 126 18 132 22L140 30C142 36 136 40 130 38L120 34C116 46 112 52 108 56V82H100V58H40V82H32V58C18 56 10 50 10 40Z"/><path d="M118 0C112 -10 104 -14 96 -12C104 -8 110 -2 112 4Z"/><path d="M124 0C122 -12 128 -20 136 -22C132 -14 130 -6 128 2Z"/><path d="M10 38L0 30L4 26L14 32Z"/><path d="M124 38L122 50L118 48L119 38Z"/></g>
+<!-- sheep -->
+<g transform="translate(800 258)"><path d="M20 30C8 30 4 18 14 12C12 2 26 -4 34 4C40 -6 56 -6 62 4C70 -4 86 0 84 12C96 14 96 30 84 32C80 42 66 44 58 38C50 46 34 46 28 38C22 40 20 36 20 30Z"/><path d="M84 14C92 6 104 8 108 16C110 24 104 30 96 28Z"/><rect x="30" y="38" width="7" height="22"/><rect x="66" y="38" width="7" height="22"/></g>
+<!-- kid goat -->
+<g transform="translate(560 268) scale(.6)"><path d="M10 40C10 25 25 18 50 18H95C108 18 115 10 118 0L124 2C122 12 126 18 132 22L140 30C142 36 136 40 130 38L120 34C116 46 112 52 108 56V82H100V58H40V82H32V58C18 56 10 50 10 40Z"/></g>
+</g>
+<g stroke="#0A2A20" stroke-width="3"><path d="M900 300V250M940 300V255M900 262H940M900 280H940"/></g>
+</svg>

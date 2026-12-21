@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" preserveAspectRatio="xMidYMid slice">
+<!-- Illustration (drawn for the app, not a photograph): the farm team -->
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#19324A"/><stop offset="1" stop-color="#0B3D2E"/></linearGradient>
+<radialGradient id="glow" cx=".75" cy=".55" r=".5"><stop offset="0" stop-color="#E9B949" stop-opacity=".35"/><stop offset="1" stop-color="#E9B949" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1000" height="400" fill="url(#bg)"/><rect width="1000" height="400" fill="url(#glow)"/>
+<path d="M420 400C520 330 640 320 760 330S940 340 1000 330V400Z" fill="#2D6A4F" opacity=".55"/>
+<g>
+<g transform="translate(640 150)"><circle cx="50" cy="40" r="36" fill="#E9B949"/><path d="M0 250C0 160 20 100 50 100S100 160 100 250Z" fill="#E9B949"/></g>
+<g transform="translate(760 110)"><circle cx="60" cy="48" r="44" fill="#FFFFFF"/><path d="M0 290C0 190 25 120 60 120S120 190 120 290Z" fill="#FFFFFF"/></g>
+<g transform="translate(895 150)"><circle cx="50" cy="40" r="36" fill="#3FA77A"/><path d="M0 250C0 160 20 100 50 100S100 160 100 250Z" fill="#3FA77A"/></g>
+<g transform="translate(540 190)" opacity=".6"><circle cx="40" cy="32" r="28" fill="#8FCFAE"/><path d="M0 210C0 140 15 85 40 85S80 140 80 210Z" fill="#8FCFAE"/></g>
+</g>
+</svg>
