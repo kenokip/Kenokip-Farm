@@ -16694,8 +16694,27 @@
   // with a clear message; the server is what refuses, not this prompt.
   var sessionAuthTimeS = null;
   var MAX_SESSION_S = 12*3600;
+  // Firebase adds this device's push token to every call when notifications
+  // are allowed. In 10.14.1's prebuilt functions script that lookup is
+  // `try{ return messaging.getToken() }catch(e){}` without `await`, so a
+  // failed lookup (no firebase-messaging-sw.js, offline push service, ...)
+  // escaped and failed EVERY call, the 2-step sign-in check included.
+  // Wrap it so a failed lookup only leaves the token off, as intended.
+  function guardMessagingToken(fns){
+    try{
+      var cp = fns._delegate && fns._delegate.contextProvider;
+      if(!cp || typeof cp.getMessagingToken!=='function' || cp.__kfGuarded) return;
+      var origGet = cp.getMessagingToken.bind(cp);
+      cp.getMessagingToken = function(){
+        try{ return Promise.resolve(origGet()).catch(function(){ return undefined; }); }
+        catch(e){ return Promise.resolve(undefined); }
+      };
+      cp.__kfGuarded = true;
+    }catch(e){ /* unknown SDK shape: leave it as it is */ }
+  }
   function patchFunctionsInstance(fns){
     if(!fns || fns.__kfStepUp || typeof fns.httpsCallable!=='function') return fns;
+    guardMessagingToken(fns);
     var orig = fns.httpsCallable.bind(fns);
     fns.httpsCallable = function(name, opts){
       var call = orig(name, opts);
