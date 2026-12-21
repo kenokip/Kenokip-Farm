@@ -34,6 +34,7 @@ allOk = run('Test copy (staging) safety (unit)', process.execPath, ['unit/stagin
 allOk = run('2-step sign-in (unit)', process.execPath, ['unit/mfa.test.js'], __dirname) && allOk;
 allOk = run('Account security (unit)', process.execPath, ['unit/accountsec.test.js'], __dirname) && allOk;
 allOk = run('App Check switch (unit)', process.execPath, ['unit/appcheck.test.js'], __dirname) && allOk;
+allOk = run('Push token guard (unit)', process.execPath, ['unit/msgguard.test.js'], __dirname) && allOk;
 allOk = run('Backup scope (unit)', process.execPath, ['unit/backupscope.test.js'], __dirname) && allOk;
 allOk = run('Employee directory (unit)', process.execPath, ['unit/staffdir.test.js'], __dirname) && allOk;
 allOk = run('Staff ID badges (unit)', process.execPath, ['unit/badges.test.js'], __dirname) && allOk;
