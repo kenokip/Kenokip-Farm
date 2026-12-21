@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v58';
+  var APP_VERSION = 'v59';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1701,6 +1701,26 @@
   var SIDE_TAB_ICONS = [[/account|profile|you/i,'team'],[/security|protect|lock|mfa|2-step|password/i,'shield'],[/backup|data|restore|export/i,'inventory'],
     [/rule|policy/i,'reports'],[/hour|time|shift|schedule|calendar/i,'calendar'],[/vaccin|health/i,'health'],[/currenc|money|pay|finance|salar/i,'income'],
     [/categor/i,'expenses'],[/language|appearance|theme|display/i,'settings'],[/farm|sector/i,'dashboard'],[/sensor|device/i,'sensors'],[/notif|alert|message/i,'messages']];
+  // People and businesses in tables get an initials avatar (drawn by CSS
+  // from a data attribute, so the cell's own text is unchanged).
+  function decorateNameColumns(root){
+    if(!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll('table'), function(tb){
+      var th = tb.querySelector('thead th');
+      if(!th || !/^(name|customer|supplier|employee|buyer|person|staff|member|who)\b/i.test((th.textContent||'').trim())) return;
+      tb.classList.add('has-avatars');
+      Array.prototype.forEach.call(tb.querySelectorAll('tbody tr > td:first-child'), function(td){
+        var txt = (td.textContent||'').trim();
+        if(!txt || txt==='—' || td.colSpan>1) return;
+        var words = txt.replace(/[^A-Za-z0-9\u00C0-\u024F ]+/g,' ').trim().split(/\s+/).filter(Boolean);
+        if(!words.length) return;
+        var ini = (words[0][0] + (words.length>1 ? words[1][0] : (words[0][1]||''))).toUpperCase();
+        var h = 0; for(var i=0;i<txt.length;i++) h = (h*31 + txt.charCodeAt(i)) % 360;
+        td.setAttribute('data-initials', ini);
+        td.style.setProperty('--av-h', String(h));
+      });
+    });
+  }
   function decorateSideTabs(bar){
     Array.prototype.forEach.call(bar.querySelectorAll('.card-tab'), function(b){
       if(b.querySelector('.ct-ico')) return;
@@ -1790,6 +1810,7 @@
     // filled, coloured cards (same figures, same data).
     var firstStats = document.querySelector('#panel .grid.stats');
     if(firstStats) firstStats.classList.add('stats-hero');
+    decorateNameColumns(document.getElementById('panel'));
     var firstKpis = document.querySelector('#panel .kpi-grid');
     if(firstKpis) firstKpis.classList.add('stats-hero');
     // Pages with many sections (Settings) list them down the side on wide
@@ -14624,10 +14645,23 @@
   }
   function financePanel(){
     if(!canSeeFinance()) return '<div class="empty">'+ICONS.empty+'<div>Finance isn\'t available for your account.</div></div>';
-    if(!financePortalUnlocked) return financePortalGateHTML();
+    if(!financePortalUnlocked) return financeGateFrame(financePortalGateHTML());
     if(currentView('finance')==='statement') return moneyCrossNavHTML('finance') + financeStatementPageHTML();
     maybeAutoCheckPaybillBalance();
     return moneyCrossNavHTML('finance') + financePanelInner();
+  }
+  // The locked Finance screen: a vault-style brand panel beside the
+  // unchanged unlock form. Nothing here reveals any figure.
+  function financeGateFrame(inner){
+    return '<div class="fin-gate">'+
+      '<aside class="fin-gate-art" aria-hidden="true">'+
+        '<div class="fin-gate-kicker">'+ICONS.shield+'<span>Protected area</span></div>'+
+        '<h3>Farm finance, kept safe.</h3>'+
+        '<p>Balances, M-Pesa payouts and statements open only after a second check that belongs to you.</p>'+
+        '<ul><li>Finance password + authenticator code, or fingerprint + your own PIN</li><li>Repeated wrong attempts lock the portal</li><li>Locks itself after 2 minutes idle</li></ul>'+
+      '</aside>'+
+      '<div class="fin-gate-form">'+inner+'</div>'+
+    '</div>';
   }
   function financePanelInner(){
     var f = financeState();

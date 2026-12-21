@@ -2596,3 +2596,42 @@ tr:hover td .row-actions{ opacity:1; }
   .dash-sector .dash-sector-media{ display:none; }
   .dash-sector-count{ font-size:24px; }
 }
+
+/* Locked Finance screen: vault-style brand panel + the unlock form. */
+.fin-gate{ display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:0; max-width:980px; width:100%; margin:8px auto 0; border-radius:26px; overflow:hidden; background:var(--surface); box-shadow:var(--shadow-lg); border:1px solid var(--border-soft); }
+.fin-gate-art{ position:relative; color:#fff; padding:40px 36px; min-height:440px; display:flex; flex-direction:column; justify-content:flex-end; gap:12px;
+  background:linear-gradient(180deg, rgba(11,61,46,.15) 0%, rgba(11,61,46,.88) 62%, #0B3D2E 100%), url("images/hero/finance.svg") 70% 20%/cover no-repeat, #0B3D2E; }
+.fin-gate-kicker{ display:inline-flex; align-items:center; gap:8px; align-self:flex-start; padding:6px 12px; border-radius:999px; background:rgba(233,185,73,.18); color:var(--gold); font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
+.fin-gate-kicker svg{ width:15px; height:15px; }
+.fin-gate-art h3{ color:#fff; font-size:30px; line-height:1.1; margin:4px 0 0; }
+.fin-gate-art p{ margin:0; color:rgba(255,255,255,.85); max-width:380px; }
+.fin-gate-art ul{ margin:6px 0 0; padding:0; list-style:none; display:grid; gap:8px; font-size:13.5px; color:rgba(255,255,255,.9); }
+.fin-gate-art li{ display:flex; gap:10px; align-items:flex-start; }
+.fin-gate-art li::before{ content:""; flex:none; width:8px; height:8px; margin-top:6px; border-radius:50%; background:var(--gold); box-shadow:0 0 0 4px rgba(233,185,73,.18); }
+.fin-gate-form{ padding:28px; display:flex; align-items:center; }
+.fin-gate-form > .card{ max-width:none !important; width:100%; margin:0 !important; border:none; box-shadow:none; padding:4px; background:transparent; }
+@media (max-width: 860px){
+  .fin-gate{ grid-template-columns:1fr; border-radius:20px; }
+  .fin-gate-art{ min-height:0; padding:24px 20px; }
+  .fin-gate-art h3{ font-size:22px; }
+  .fin-gate-art ul{ display:none; }
+  .fin-gate-form{ padding:16px; }
+}
+
+/* PIN screen: the farm's hens behind a soft forest veil. */
+.quickpin-fullscreen{ background:#0B2B22; }
+.quickpin-fullscreen::before{ opacity:1; background:
+  radial-gradient(ellipse at 50% 45%, rgba(11,61,46,.35) 0%, rgba(8,36,28,.82) 62%, rgba(6,28,22,.94) 100%),
+  url("images/hero/hens-field.webp") center/cover no-repeat;
+  filter:saturate(1.05); }
+.quickpin-fullscreen .quickpin-scene-hen{ display:none; }
+.quickpin-fullscreen .quickpin-card{ background:rgba(11,45,35,.72); border:1px solid rgba(233,185,73,.28); backdrop-filter:blur(14px) saturate(1.2); -webkit-backdrop-filter:blur(14px) saturate(1.2); box-shadow:0 30px 70px -30px rgba(0,0,0,.8); }
+
+/* Initials avatars in name columns. */
+table.has-avatars td[data-initials]{ white-space:nowrap; }
+table.has-avatars td[data-initials]::before{ content:attr(data-initials); display:inline-grid; place-items:center; width:32px; height:32px; margin-right:10px; vertical-align:middle; border-radius:50%;
+  font:800 12px/1 var(--font-sans); letter-spacing:.02em;
+  background:hsl(var(--av-h, 150) 48% 90%); color:hsl(var(--av-h, 150) 52% 26%); box-shadow:inset 0 0 0 1px hsl(var(--av-h, 150) 40% 78%); }
+:root[data-theme="dark"] table.has-avatars td[data-initials]::before{ background:hsl(var(--av-h, 150) 30% 22%); color:hsl(var(--av-h, 150) 60% 80%); box-shadow:inset 0 0 0 1px hsl(var(--av-h, 150) 30% 32%); }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) table.has-avatars td[data-initials]::before{ background:hsl(var(--av-h, 150) 30% 22%); color:hsl(var(--av-h, 150) 60% 80%); box-shadow:inset 0 0 0 1px hsl(var(--av-h, 150) 30% 32%); } }
+.fin-gate-art{ background-position:center, 92% 30%; }
