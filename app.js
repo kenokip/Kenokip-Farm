@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v57';
+  var APP_VERSION = 'v58';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -609,6 +609,20 @@
     var p = devicePrefs(); if(v==null) delete p[k]; else p[k] = v;
     try{ localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify(p)); }catch(e){}
   }
+  // Light / dark appearance: a personal, per-device choice kept with the
+  // other device preferences. 'system' follows the phone or computer.
+  // index.html applies the same value before the first paint, so there is
+  // no flash of the wrong theme on load.
+  function themePref(){ var t = devicePrefs().theme; return (t==='light' || t==='dark') ? t : 'system'; }
+  function isDarkNow(){
+    var a = document.documentElement.getAttribute('data-theme');
+    return a==='dark' || (a!=='light' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+  }
+  function applyThemePref(){
+    var root = document.documentElement, t = themePref();
+    if(t==='system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+  }
+  applyThemePref();
   function dispCur(){
     var st = state.settings || {}, p = devicePrefs().displayCurrency;
     return (p && st.currencies && st.currencies[p]) ? p : st.displayCurrency;
@@ -1062,8 +1076,36 @@
   // — a fixed colour for tiles whose meaning has a natural colour (money
   // in = green, money out = orange…). Tiles without one still get a
   // colour, cycled by position (see .grid.stats in styles.css).
+  // Every summary tile gets a matching line icon and colour, chosen from
+  // what its label is about (eggs, feed, money in, money out, people…).
+  // Purely visual: the label, value and sub-line are exactly what the page
+  // passed in. A leading emoji in the label is dropped in favour of the
+  // icon, so all tiles share one icon style.
+  var STAT_ICON_RULES = [
+    [/deficit|loss|money out|expense|deduction|spent|cost|owed|unpaid/, 'expenses', 'orange'],
+    [/money in|income|sales|revenue|profit|paid|balance|salary|payroll|pay\b|net pay/, 'income', 'green'],
+    [/feed/, 'feed', 'earth'],
+    [/egg/, 'eggs', 'amber'],
+    [/milk|lactation|bottle|calv|calf|calves/, 'drop', 'blue'],
+    [/mortality|died|death/, 'skull', 'red'],
+    [/health|vaccin|treat|sick/, 'health', 'red'],
+    [/bird|flock|hen|layer|laying|rooster|chick/, 'flock', 'amber'],
+    [/customer|buyer/, 'sales', 'teal'],
+    [/supplier|purchase/, 'cart', 'earth'],
+    [/employee|team|staff|hired|application|position|progress/, 'team', 'navy'],
+    [/weight/, 'production', 'purple'],
+    [/upcoming|next|last|interval|month|date|day|age/, 'calendar', 'purple'],
+    [/services|breeding|mating/, 'breeding', 'pink']
+  ];
+  function statIconFor(label){
+    var plain = String(label||'').replace(/<[^>]*>/g,'').toLowerCase();
+    for(var i=0;i<STAT_ICON_RULES.length;i++){ if(STAT_ICON_RULES[i][0].test(plain)) return STAT_ICON_RULES[i]; }
+    return [null, 'reports', 'green'];
+  }
   function statTile(label,value,sub,tone){
-    return '<div class="stat-tile'+(tone?' tone-'+tone:'')+'"><div class="stat-label">'+label+'</div><div class="stat-value num">'+value+'</div>'+(sub||'')+'</div>';
+    label = String(label==null?'':label).replace(/^(?:[\u2190-\u2BFF\u2600-\u27BF\uFE0F\u200D]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|\uD83E[\uDC00-\uDFFF])+\s*/, '');
+    var ic = statIconFor(label), t = tone || ic[2];
+    return '<div class="stat-tile has-ico tone-'+t+'"><div class="stat-head"><div class="stat-label">'+label+'</div><span class="stat-ico" aria-hidden="true">'+(NAV_ICONS[ic[1]]||NAV_ICONS.reports)+'</span></div><div class="stat-value num">'+value+'</div>'+(sub||'')+'</div>';
   }
   function deltaBadge(cur,prev,invert){
     if(prev===0 && cur===0) return '<span class="stat-delta flat">No change</span>';
@@ -1188,6 +1230,11 @@
     syringe: lineIcon('<path d="M18 2l4 4M17 7l3-3M19 9 8.7 19.3a2.4 2.4 0 0 1-3.4 0l-.6-.6a2.4 2.4 0 0 1 0-3.4L15 5"/><path d="M9 11l4 4M5 19l-3 3M14 4l6 6"/>')
   };
 
+  var THEME_ICONS = {
+    light: lineIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+    dark: lineIcon('<path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/>'),
+    system: lineIcon('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>')
+  };
   // Sidebar structure. Section keys are unchanged from before (so every
   // saved preference, permission rule and deep link still works); only
   // the grouping, labels and icons changed. `heading` rows are small
@@ -1351,7 +1398,8 @@
       '</div>'+
       '<nav aria-label="Main"><ul class="nav-list">'+desktopHtml+'</ul></nav>'+
       (currentUser ? kemAiRailCardHTML() : '')+
-      '<div class="rail-foot">'+accountFootHTML()+'<div class="sync-chip" id="sync-chip">'+syncChipHTML()+'</div></div>';
+      '<div class="rail-foot">'+accountFootHTML()+'<div class="rail-foot-row"><div class="sync-chip" id="sync-chip">'+syncChipHTML()+'</div>'+
+        '<button type="button" class="rail-theme" data-action="toggle-theme" aria-label="'+(isDarkNow()?'Switch to light theme':'Switch to dark theme')+'" title="'+(isDarkNow()?'Light theme':'Dark theme')+'">'+(isDarkNow()?THEME_ICONS.light:THEME_ICONS.dark)+'</button></div></div>';
 
     // ---- Phone bottom tab bar: Home, the animals, Health, Money and
     // "More" (opens the full sidebar as a drawer). Tapping a group jumps
@@ -1557,8 +1605,8 @@
   // One consistent brand colour for the phone status bar on every page
   // (forest green), matching the single palette in styles.css.
   var ZONE_STATUS_BAR = { // phone status-bar colour per zone: [light, dark]
-    home:['#1B4332','#0E1813'], poultry:['#1B4332','#0E1813'], cattle:['#1B4332','#0E1813'],
-    crops:['#1B4332','#0E1813'], money:['#1B4332','#0E1813'], team:['#1B4332','#0E1813'] };
+    home:['#0B3D2E','#0C1210'], poultry:['#0B3D2E','#0C1210'], cattle:['#0B3D2E','#0C1210'],
+    crops:['#0B3D2E','#0C1210'], money:['#0B3D2E','#0C1210'], team:['#0B3D2E','#0C1210'] };
   function currentThemeZone(sectionKey){
     var z = ZONE_OF_SECTION[sectionKey];
     if(z) return z;
@@ -1705,6 +1753,10 @@
     // attribute is all it takes to recolor the whole page.
     var mainEl = document.getElementById('main-content');
     if(mainEl) mainEl.setAttribute('data-section', ui.section);
+    // Sector accent colour (poultry amber, dairy blue, horses brown…), read
+    // by the stylesheet for icon chips and the sidebar.
+    var secKey = (ui.sector || '').replace(/^livestock-/, '');
+    if(document.documentElement.getAttribute('data-sector')!==secKey) document.documentElement.setAttribute('data-sector', secKey);
     applyThemeZone(currentThemeZone(ui.section));
     var sceneEl = document.getElementById('page-scene');
     if(sceneEl) sceneEl.innerHTML = pageSceneHTML(ui.section);
@@ -2099,7 +2151,7 @@
   function kpiHTML(o){
     var tag = o.nav ? 'button type="button" data-action="nav:'+o.nav+'"' : 'div';
     var close = o.nav ? 'button' : 'div';
-    return '<'+tag+' class="kpi">'+
+    return '<'+tag+' class="kpi kpi-'+(o.tone||'green')+'">'+
       '<div class="kpi-top"><span class="kpi-label">'+esc(o.label)+'</span><span class="kpi-ico '+(o.tone||'')+'">'+o.icon+'</span></div>'+
       '<div class="kpi-value">'+o.value+(o.unit?'<small>'+esc(o.unit)+'</small>':'')+'</div>'+
       '<div class="kpi-foot">'+(o.foot||'')+'</div>'+
@@ -9515,6 +9567,7 @@
         '<button class="btn '+(lang==='sw'?'primary':'')+'" data-action="set-language:sw">Kiswahili</button>'+
       '</div>'+
     '</div>'+
+    appearanceCardHTML()+
     '<div class="card">'+
       '<div class="card-title"><h3>Currencies</h3><span class="hint">Rates are set by you — there\'s no internet access to fetch live rates.</span></div>'+
       '<div class="table-wrap"><table><thead><tr><th>Code</th><th>Symbol</th><th class="num">Rate (per 1 KES)</th><th class="num">Decimals</th><th></th></tr></thead><tbody>'+currRows+'</tbody></table></div>'+
@@ -9549,10 +9602,23 @@
         '<button class="btn '+(lang==='sw'?'primary':'')+'" data-action="set-language:sw">Kiswahili</button>'+
       '</div>'+
     '</div>'+
+    appearanceCardHTML()+
     introSettingsCardHTML()+
     '<div class="card"><div class="card-title"><h3>About this app</h3></div>'+
       '<div class="kv-row"><span>Version</span><span class="num">'+APP_VERSION+'</span></div>'+
     '</div>';
+  }
+  function appearanceCardHTML(){
+    var cur = themePref();
+    function opt(k, label, icon){
+      return '<button type="button" class="theme-opt'+(cur===k?' active':'')+'" data-action="set-theme:'+k+'" aria-pressed="'+(cur===k?'true':'false')+'">'+
+        '<span class="theme-swatch theme-swatch-'+k+'" aria-hidden="true"><i></i><i></i><i></i></span>'+
+        '<span class="theme-opt-label">'+icon+label+'</span></button>';
+    }
+    return '<div class="card"><div class="card-title"><h3>Appearance</h3><span class="hint">Saved on this device only</span></div>'+
+      '<div class="theme-opts" role="group" aria-label="Theme">'+
+        opt('system', 'Match device', THEME_ICONS.system)+opt('light', 'Light', THEME_ICONS.light)+opt('dark', 'Dark', THEME_ICONS.dark)+
+      '</div></div>';
   }
   function currencyFormHtml(code){
     var c = code ? state.settings.currencies[code] : null;
@@ -10061,13 +10127,26 @@
     return '<picture><source media="(max-width: 900px)" srcset="images/'+base+'-sm.webp" type="image/webp">'+
       '<img src="images/'+base+'.jpg" alt="'+esc(alt)+'" style="object-position:'+pos+'" decoding="async"'+(priority?' fetchpriority="high"':' loading="eager"')+'></picture>';
   }
+  // Sign-in screen, left side: a brand panel over a real farm photo — the
+  // logo, the slogan, what the platform covers, and the founder. Nothing
+  // here is a statistic, so nothing can be out of date or invented.
   function authGatePhotoPanelHtml(){
-    return '<aside class="auth-photo-panel" aria-label="Kenokip Farm">'+
-      '<figure class="auth-photo auth-photo-founder">'+authPhotoHtml('portraitHalf', 'Enock Kiplangat, founder of Kenokip Farm', '50% 18%', true)+
-        '<figcaption class="auth-founder"><span class="auth-founder-tag">Founder</span><strong>Enock Kiplangat</strong><span>Founder, Kenokip Farm</span></figcaption>'+
-      '</figure>'+
-      '<figure class="auth-photo auth-photo-farm">'+authPhotoHtml('heroHalf', 'Hens in the poultry house at Kenokip Farm', '50% 45%', false)+
-        '<blockquote class="auth-quote"><span class="auth-quote-mark" aria-hidden="true">“</span><p>Built Kenokip Farm to keep track of my own flock, eggs, and finances — properly, every day.</p><cite>Enock Kiplangat</cite></blockquote>'+
+    var areas = [['poultry','Poultry'],['dairy','Dairy cattle'],['horses','Horses'],['goats','Goats & sheep'],['finance','Finance'],['team','Team']];
+    return '<aside class="auth-photo-panel auth-brand-panel" aria-label="Kenokip Farm">'+
+      '<div class="auth-brand-bg" aria-hidden="true">'+authPhotoHtml('heroHalf', '', '50% 45%', true)+'</div>'+
+      '<div class="auth-brand-top">'+
+        '<img class="auth-brand-crest" src="'+esc(brandLogoSrc())+'" alt="" width="52" height="52">'+
+        '<div><strong>'+esc(profileName())+'</strong><span>Farm management platform</span></div>'+
+      '</div>'+
+      '<div class="auth-brand-mid">'+
+        '<p class="auth-brand-kicker">Kericho County · Kenya</p>'+
+        '<h2 class="auth-brand-slogan">Empowering Innovation with <em>Golden Ideas.</em></h2>'+
+        '<p class="auth-brand-text">Livestock, production, sales, money and people, kept in one secure place for the whole team.</p>'+
+        '<ul class="auth-brand-areas">'+areas.map(function(a){ return '<li class="area-'+a[0]+'"><i aria-hidden="true"></i>'+esc(a[1])+'</li>'; }).join('')+'</ul>'+
+      '</div>'+
+      '<figure class="auth-brand-founder">'+
+        '<picture><source media="(max-width: 900px)" srcset="images/portraitHalf-sm.webp" type="image/webp"><img src="images/portraitHalf.jpg" alt="Enock Kiplangat, founder of Kenokip Farm" style="object-position:50% 18%" loading="eager" decoding="async"></picture>'+
+        '<figcaption><blockquote>Built Kenokip Farm to keep track of my own flock, eggs, and finances — properly, every day.</blockquote><cite><strong>Enock Kiplangat</strong> · Founder</cite></figcaption>'+
       '</figure>'+
     '</aside>';
   }
@@ -17718,6 +17797,12 @@
         // else changes only their own device.
         if(isAdminLevel() && !readOnly){ setDevicePref('language', null); mutate(function(s){ s.settings.language = (a1==='sw') ? 'sw' : 'en'; }); }
         else { setDevicePref('language', (a1==='sw') ? 'sw' : 'en'); render(); }
+        break;
+      case 'set-theme':
+        setDevicePref('theme', (a1==='light' || a1==='dark') ? a1 : null); applyThemePref(); render();
+        break;
+      case 'toggle-theme':
+        setDevicePref('theme', isDarkNow() ? 'light' : 'dark'); applyThemePref(); render();
         break;
       case 'export-backup': doExportBackup(); break;
       case 'export-report-csv': exportReportCSV(getRange(ui.periods.reports)); break;
