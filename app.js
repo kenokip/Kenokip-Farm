@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v58';
+  var APP_VERSION = 'v59';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1697,6 +1697,39 @@
     if(active && active.scrollIntoView && bar.scrollWidth>bar.clientWidth){ bar.scrollLeft = Math.max(0, active.offsetLeft - 16); }
   }
   var cardTabsCurrent = null;
+  // An icon for each side-menu entry, picked from its label.
+  var SIDE_TAB_ICONS = [[/account|profile|you/i,'team'],[/security|protect|lock|mfa|2-step|password/i,'shield'],[/backup|data|restore|export/i,'inventory'],
+    [/rule|policy/i,'reports'],[/hour|time|shift|schedule|calendar/i,'calendar'],[/vaccin|health/i,'health'],[/currenc|money|pay|finance|salar/i,'income'],
+    [/categor/i,'expenses'],[/language|appearance|theme|display/i,'settings'],[/farm|sector/i,'dashboard'],[/sensor|device/i,'sensors'],[/notif|alert|message/i,'messages']];
+  // People and businesses in tables get an initials avatar (drawn by CSS
+  // from a data attribute, so the cell's own text is unchanged).
+  function decorateNameColumns(root){
+    if(!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll('table'), function(tb){
+      var th = tb.querySelector('thead th');
+      if(!th || !/^(name|customer|supplier|employee|buyer|person|staff|member|who)\b/i.test((th.textContent||'').trim())) return;
+      tb.classList.add('has-avatars');
+      Array.prototype.forEach.call(tb.querySelectorAll('tbody tr > td:first-child'), function(td){
+        var txt = (td.textContent||'').trim();
+        if(!txt || txt==='—' || td.colSpan>1) return;
+        var words = txt.replace(/[^A-Za-z0-9\u00C0-\u024F ]+/g,' ').trim().split(/\s+/).filter(Boolean);
+        if(!words.length) return;
+        var ini = (words[0][0] + (words.length>1 ? words[1][0] : (words[0][1]||''))).toUpperCase();
+        var h = 0; for(var i=0;i<txt.length;i++) h = (h*31 + txt.charCodeAt(i)) % 360;
+        td.setAttribute('data-initials', ini);
+        td.style.setProperty('--av-h', String(h));
+      });
+    });
+  }
+  function decorateSideTabs(bar){
+    Array.prototype.forEach.call(bar.querySelectorAll('.card-tab'), function(b){
+      if(b.querySelector('.ct-ico')) return;
+      var lbl = b.textContent, key = 'settings';
+      for(var i=0;i<SIDE_TAB_ICONS.length;i++){ if(SIDE_TAB_ICONS[i][0].test(lbl)){ key = SIDE_TAB_ICONS[i][1]; break; } }
+      var svg = (key==='shield' ? ICONS.shield : NAV_ICONS[key]) || NAV_ICONS.settings || '';
+      if(svg) b.insertAdjacentHTML('afterbegin', '<span class="ct-ico" aria-hidden="true">'+svg+'</span>');
+    });
+  }
 
   function hideBootSplash(){
     var b = document.getElementById('boot-splash'); if(!b || b.classList.contains('out')) return;
@@ -1706,6 +1739,8 @@
     setTimeout(hideBootSplash, 120);
     updateAuthGate();
     applyThemeZone('home');
+    var topReset = document.getElementById('topbar');
+    if(topReset) topReset.classList.remove('has-hero');
     if(farmSetupPending()){
       setAppChromeHidden(true);
       var mainElSetup = document.getElementById('main-content');
@@ -1760,13 +1795,30 @@
     applyThemeZone(currentThemeZone(ui.section));
     var sceneEl = document.getElementById('page-scene');
     if(sceneEl) sceneEl.innerHTML = pageSceneHTML(ui.section);
-    document.getElementById('topbar').innerHTML = navControlsHTML() + sec.topbar();
+    var topEl = document.getElementById('topbar');
+    topEl.innerHTML = navControlsHTML() + sec.topbar();
+    var heroImg = guestLocked(ui.section) ? null : pageHeroImage(ui.section);
+    topEl.classList.toggle('has-hero', !!heroImg);
+    topEl.style.setProperty('--hero', heroImg ? 'url("images/hero/'+heroImg+'")' : 'none');
     // A playing farm video (About page) would restart every time a sync
     // re-renders the panel — keep the same <video> element instead. Swapping
     // it back in within the same task means the browser never pauses it.
     var keepVideo = document.getElementById('farm-video');
     document.getElementById('panel').innerHTML = '<div id="global-banner">'+bannerHTML()+'</div>' + sec.panel();
     applyCardTabs();
+    // The first row of number tiles on a page is its headline: shown as
+    // filled, coloured cards (same figures, same data).
+    var firstStats = document.querySelector('#panel .grid.stats');
+    if(firstStats) firstStats.classList.add('stats-hero');
+    decorateNameColumns(document.getElementById('panel'));
+    var firstKpis = document.querySelector('#panel .kpi-grid');
+    if(firstKpis) firstKpis.classList.add('stats-hero');
+    // Pages with many sections (Settings) list them down the side on wide
+    // screens instead of in one long row.
+    var ctBar = document.querySelector('#panel > .card-tabs');
+    var panelEl = document.getElementById('panel');
+    panelEl.classList.toggle('ct-side', !!(ctBar && ctBar.children.length>=6));
+    if(ctBar && ctBar.children.length>=6) decorateSideTabs(ctBar);
     if(ui.section==='sensors') bindSensorCharts();
     var freshVideo = document.getElementById('farm-video');
     if(keepVideo && freshVideo && keepVideo !== freshVideo) freshVideo.replaceWith(keepVideo);
@@ -1777,6 +1829,30 @@
   // each section feels visually like "its own place" (money for
   // Expenses/Income/Finance, hens/cocks/chicks for Flock, and so on)
   // without competing with the actual page content on top of it.
+  // Header photograph for each page (images/hero/). Photos are Kenokip
+  // Farm's own; the .svg files are drawn illustrations for subjects the
+  // farm has no photo of yet (money, vet care, goats/sheep, team, settings).
+  var PAGE_HERO = {
+    flock:'poultry.webp', eggs:'eggs.webp', feed:'feed.webp', health:'health.svg',
+    production:'hens-field.webp', inventory:'mash.webp', sensors:'hens.webp', crops:'landscape.webp',
+    reports:'pasture.webp', customers:'egg-trays.webp', suppliers:'feed.webp',
+    expenses:'finance.svg', income:'finance.svg', finance:'finance.svg', payroll:'finance.svg', mypay:'finance.svg',
+    team:'team.svg', directory:'team.svg', attendance:'team.svg', leave:'team.svg', duties:'team.svg', performance:'team.svg',
+    careers:'poultry.webp', about:'farm.webp', contact:'landscape.webp', settings:'settings.svg'
+  };
+  function pageHeroImage(key){
+    var sp = (ui.sector || '').replace(/^livestock-/, '');
+    if(key==='sector') return null;   // sector dashboards have their own photo hero
+    if(key==='livestock'){
+      if(sp==='cattle') return 'cattle.webp';
+      if(sp==='horses') return 'horses.webp';
+      if(sp==='goatsheep') return 'goats.svg';
+      return 'pasture.webp';
+    }
+    if(key==='breeding') return sp==='cattle' ? 'calves.webp' : sp==='horses' ? 'foals.webp' : sp==='goatsheep' ? 'goats.svg' : 'chicks.webp';
+    if(key==='production' && sp==='cattle') return 'cattle.webp';
+    return PAGE_HERO[key] || null;
+  }
   function sceneIcon(svg, style){ return '<div class="page-scene-icon" style="'+style+'">'+svg+'</div>'; }
   function pageSceneHTML(key){
     var defs = {
@@ -2182,8 +2258,11 @@
     return '<section class="dash-hero" id="overview-greeting" style="--hero-img:url(\''+FARM_PHOTOS.banners.farmhouse+'\')">'+
       '<div class="dash-hero-main">'+brandLogoHtml('dash-hero-emblem', {alt:profileName()+' logo'})+
       '<div><div class="dash-date">'+NAV_ICONS.calendar.replace('<svg','<svg width="14" height="14"')+esc(todayLong)+'</div>'+
-        '<h2>'+info.greeting+(who?', '+esc(who):'')+'</h2><p>'+info.note+'</p></div></div>'+
-      (actions.length ? '<div class="dash-hero-actions">'+actions.join('')+'</div>' : '')+
+        '<h2>'+info.greeting+(who?', '+esc(who):'')+'</h2><p>'+info.note+'</p>'+
+        (actions.length ? '<div class="dash-hero-actions">'+actions.join('')+'</div>' : '')+'</div></div>'+
+      '<div class="dash-clock" aria-hidden="true"><span class="dash-clock-day">'+esc(fmtDate(new Date(), {weekday:'short', day:'numeric', month:'short', year:'numeric'}))+'</span>'+
+        '<span class="dash-clock-time num">'+esc(new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}))+'</span>'+
+        '<span class="dash-clock-tag">'+esc(profileName())+'</span></div>'+
     '</section>';
   }
   // Kept for the once-a-minute greeting refresh (see the setInterval near
@@ -6878,10 +6957,10 @@
   // Swap in a real photo later the same one-line way described in
   // HOW-TO-SECTOR-SWITCHER.md for cattle.
   var LIVESTOCK_SECTOR_THEME = {
-    cattle:    {from:'#1D5C3D', to:'#2F7D4F'}, // pasture green (unchanged from the old combined sector)
-    goatsheep: {from:'#7A3B1E', to:'#A6572E'}, // rust / terracotta
+    cattle:    {from:'#1F4E7A', to:'#2F6FB0'}, // dairy blue
+    goatsheep: {from:'#4E3672', to:'#7656A3'}, // goats & sheep purple
     pigs:      {from:'#8B3A4B', to:'#B5566B'}, // dusty rose
-    rabbits:   {from:'#5B3A6B', to:'#7D5590'}, // violet / plum
+    rabbits:   {from:'#1F5F5B', to:'#2F8A84'}, // teal (purple belongs to goats & sheep)
     horses:    {from:'#5C3A28', to:'#7A4F35'}  // chestnut brown
   };
   function availableSectors(){
@@ -6987,16 +7066,28 @@
     if(!currentUser) return '';
     var sectors = availableSectors();
     if(sectors.length < 2) return '';
+    // Live head-count for each sector (same figures as its own dashboard).
+    var totalAnimals = 0;
+    function countFor(key){
+      var ent = sectorEnt(key);
+      if(!ent || ent==='crops') return null;
+      var n = entPopulation(ent) || 0; totalAnimals += n;
+      var sp = ent==='poultry' ? null : livestockSpecies(ent);
+      var noun = ent==='poultry' ? (n===1?'bird':'birds') : (sp ? (n===1 ? sp.singular : sp.plural) : 'animals');
+      return '<span class="dash-sector-count num">'+n.toLocaleString()+'<small>'+esc(noun||'')+'</small></span>';
+    }
     function card(key, label, sub, icon, image, theme, action, current){
       var style = '--sec-from:'+theme.from+';--sec-to:'+theme.to+';';
+      var count = key==='all' ? '<span class="dash-sector-count num" data-total-animals>'+'</span>' : countFor(key);
       return '<button type="button" class="dash-sector'+(current?' current':'')+'" style="'+style+'" data-action="'+action+'"'+(current?' aria-current="true"':'')+'>'+
         '<span class="dash-sector-media">'+(image ? '<img src="'+image+'" alt="" loading="lazy" decoding="async">' : '<span class="dash-sector-icon">'+icon+'</span>')+'</span>'+
-        '<span class="dash-sector-text"><span class="dash-sector-label">'+esc(label)+'</span><span class="dash-sector-sub">'+sub+'</span></span>'+
+        '<span class="dash-sector-text"><span class="dash-sector-label">'+esc(label)+'</span>'+(count||'')+'<span class="dash-sector-sub">'+sub+'</span></span>'+
         (current ? '<span class="dash-sector-badge">'+ICONS.check+'<span>Current</span></span>' : '<span class="dash-sector-go">'+ICONS.chevronRight+'</span>')+
       '</button>';
     }
-    var cards = card('all', 'Whole farm', 'Every sector in the menu', NAV_ICONS.dashboard, null, {from:'#1B4332', to:'#2D6A4F'}, 'sector-all', !ui.sector) +
-      sectors.map(function(s){ return card(s.key, s.label, s.sub, s.icon, s.image, s.theme, 'select-sector:'+s.key, ui.sector===s.key); }).join('');
+    var secCards = sectors.map(function(s){ return card(s.key, s.label, s.sub, s.icon, s.image, s.theme, 'select-sector:'+s.key, ui.sector===s.key); }).join('');
+    var cards = card('all', 'Whole farm', 'All animals, every sector', NAV_ICONS.dashboard, null, {from:'#0B3D2E', to:'#167A56'}, 'sector-all', !ui.sector)
+      .replace('<span class="dash-sector-count num" data-total-animals></span>', '<span class="dash-sector-count num">'+totalAnimals.toLocaleString()+'<small>'+(totalAnimals===1?'animal':'animals')+'</small></span>') + secCards;
     var manage = isAdminLevel() ? '<button type="button" class="linklike" data-action="reopen-farm-setup">+ Add or change sectors</button>' : '';
     return '<section class="card dash-sectors" id="dash-sectors" aria-labelledby="dash-sectors-title">'+
       '<div class="card-title"><div><h3 id="dash-sectors-title">Farm sectors</h3><span class="hint">Open a sector to get its own dashboard, menu and figures. Finance, Reports and Team stay available in every sector.</span></div>'+manage+'</div>'+
@@ -14554,10 +14645,23 @@
   }
   function financePanel(){
     if(!canSeeFinance()) return '<div class="empty">'+ICONS.empty+'<div>Finance isn\'t available for your account.</div></div>';
-    if(!financePortalUnlocked) return financePortalGateHTML();
+    if(!financePortalUnlocked) return financeGateFrame(financePortalGateHTML());
     if(currentView('finance')==='statement') return moneyCrossNavHTML('finance') + financeStatementPageHTML();
     maybeAutoCheckPaybillBalance();
     return moneyCrossNavHTML('finance') + financePanelInner();
+  }
+  // The locked Finance screen: a vault-style brand panel beside the
+  // unchanged unlock form. Nothing here reveals any figure.
+  function financeGateFrame(inner){
+    return '<div class="fin-gate">'+
+      '<aside class="fin-gate-art" aria-hidden="true">'+
+        '<div class="fin-gate-kicker">'+ICONS.shield+'<span>Protected area</span></div>'+
+        '<h3>Farm finance, kept safe.</h3>'+
+        '<p>Balances, M-Pesa payouts and statements open only after a second check that belongs to you.</p>'+
+        '<ul><li>Finance password + authenticator code, or fingerprint + your own PIN</li><li>Repeated wrong attempts lock the portal</li><li>Locks itself after 2 minutes idle</li></ul>'+
+      '</aside>'+
+      '<div class="fin-gate-form">'+inner+'</div>'+
+    '</div>';
   }
   function financePanelInner(){
     var f = financeState();
