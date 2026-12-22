@@ -36,9 +36,38 @@ const { claimOnce, scheduleKey } = require('./once');
 const logger = require('firebase-functions/logger');
 const { hashPassword, verifyPassword } = require('./cryptoHelpers');
 const { sendUrgentPush } = require('./push');
+const Cal = require('./calendarCore');
 
 const MAX_FAILS = 3;
 const DOB_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Birthday preferences, chosen by each person (Settings → Your account) and
+// kept next to the date of birth in privateProfiles/{uid}:
+//   bdayVisibility  'team'    colleagues see the day and month in the
+//                             upcoming-birthdays list and on the calendar
+//                   'day'     (default — what the app always did) colleagues
+//                             are only told on the day itself
+//                   'private' colleagues are never told; only the person
+//                             gets their own birthday greeting
+//   bdayGreeting    'celebrate' (default) full celebration with confetti
+//                   'quiet'   a birthday banner, no animation
+//                   'off'     no birthday greeting at all
+//   bdayShowPhoto   false hides their photo from birthday announcements
+//   notifyCalendar  false: no phone notifications for holidays and farm events
+// The YEAR of birth never leaves this file except to its owner and, behind
+// the Birthday PIN, the administrator (getTeamBirthdays).
+const VISIBILITY = ['team', 'day', 'private'];
+const GREETINGS = ['celebrate', 'quiet', 'off'];
+function bdayPrefs(p) {
+  p = p || {};
+  return {
+    visibility: VISIBILITY.includes(p.bdayVisibility) ? p.bdayVisibility : 'day',
+    greeting: GREETINGS.includes(p.bdayGreeting) ? p.bdayGreeting : 'celebrate',
+    showPhoto: p.bdayShowPhoto !== false,
+    notifyCalendar: p.notifyCalendar !== false,
+  };
+}
+function monthDayOf(dob) { return DOB_RE.test(String(dob || '')) ? String(dob).slice(5) : null; }
 
 // Signed in AND part of the farm team. A login that exists in Firebase
 // Auth but was never given a team role (e.g. a self-registered account)
@@ -219,7 +248,37 @@ module.exports = function (admin, db) {
     const auth = requireAuth(request);
     const snap = await PROFILE_REF(auth.uid).get();
     const data = snap.exists ? snap.data() : {};
-    return { ok: true, dob: data.dob || null };
+    return { ok: true, dob: data.dob || null, prefs: bdayPrefs(data) };
+  });
+
+  // Your own birthday preferences (see bdayPrefs above). The administrator
+  // may also set them for someone else, e.g. when adding a team member who
+  // asked not to be announced.
+  const setBirthdayPrefs = onCall({ region: 'us-central1' }, async (request) => {
+    const auth = requireAuth(request);
+    const d = request.data || {};
+    let uid = auth.uid;
+    if (d.uid && d.uid !== auth.uid) {
+      requireTrueAdmin(request);
+      uid = String(d.uid);
+    }
+    const update = {};
+    if (d.visibility !== undefined) {
+      if (!VISIBILITY.includes(d.visibility)) throw new HttpsError('invalid-argument', 'Choose who can see your birthday.');
+      update.bdayVisibility = d.visibility;
+    }
+    if (d.greeting !== undefined) {
+      if (!GREETINGS.includes(d.greeting)) throw new HttpsError('invalid-argument', 'Choose how you would like to be greeted.');
+      update.bdayGreeting = d.greeting;
+    }
+    if (d.showPhoto !== undefined) update.bdayShowPhoto = !!d.showPhoto;
+    if (d.notifyCalendar !== undefined) update.notifyCalendar = !!d.notifyCalendar;
+    if (!Object.keys(update).length) throw new HttpsError('invalid-argument', 'Nothing to change.');
+    update.prefsUpdatedBy = auth.uid;
+    update.prefsUpdatedAt = admin.firestore.FieldValue.serverTimestamp();
+    await PROFILE_REF(uid).set(update, { merge: true });
+    const snap = await PROFILE_REF(uid).get();
+    return { ok: true, prefs: bdayPrefs(snap.data()) };
   });
 
   // Any signed-in account sets/updates their OWN date of birth.
@@ -271,6 +330,112 @@ module.exports = function (admin, db) {
   });
 
   // -----------------------------------------------------------------------
+  // Team celebrations — what any team member's app needs to show birthdays,
+  // without ever handing out a year or a full date of birth:
+  //   today     everyone whose birthday it is today in the farm's time zone,
+  //             unless they chose 'private' (the day is announced anyway)
+  //   team      day-and-month of people who chose 'team' visibility
+  //   me        the caller's own day-and-month and preferences
+  // Photos are left out for anyone who turned them off. Departments come
+  // from staffProfiles, which most roles can't read directly.
+  // -----------------------------------------------------------------------
+  async function farmCalendarSettings() {
+    try {
+      const snap = await db.collection('farms').doc('kenokip').get();
+      const st = (snap.exists && snap.data().settings) || {};
+      return st.calendar || {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function farmTz(cal) { return Cal.validTimeZone(cal.timezone || '') ? cal.timezone : Cal.DEFAULT_TZ; }
+
+  const getTeamCelebrations = onCall({ region: 'us-central1' }, async (request) => {
+    const auth = requireAuth(request);
+    const [profilesSnap, usersSnap, staffSnap, cal] = await Promise.all([
+      db.collection('privateProfiles').get(),
+      db.collection('users').get(),
+      db.collection('staffProfiles').get(),
+      farmCalendarSettings(),
+    ]);
+    const today = Cal.todayIn(farmTz(cal));
+    const users = {};
+    usersSnap.forEach((doc) => { users[doc.id] = doc.data() || {}; });
+    const depts = {};
+    staffSnap.forEach((doc) => { depts[doc.id] = (doc.data() || {}).department || ''; });
+    const todayList = [], team = [];
+    let me = { md: null, prefs: bdayPrefs({}) };
+    profilesSnap.forEach((doc) => {
+      const p = doc.data() || {};
+      const u = users[doc.id];
+      const mdv = monthDayOf(p.dob);
+      const prefs = bdayPrefs(p);
+      if (doc.id === auth.uid) me = { md: mdv, prefs };
+      if (!u || u.disabled || !mdv) return;
+      const card = {
+        uid: doc.id,
+        name: u.name || (u.email ? u.email.split('@')[0] : 'A team member'),
+        department: depts[doc.id] || '',
+        photoURL: prefs.showPhoto && u.photoURL ? u.photoURL : null,
+      };
+      if (Cal.birthdayOn(mdv, today) && prefs.visibility !== 'private') todayList.push(card);
+      if (prefs.visibility === 'team') team.push(Object.assign({ md: mdv }, card));
+    });
+    return { ok: true, today, todayBirthdays: todayList, teamBirthdays: team, me };
+  });
+
+  // A birthday wish from one colleague to another. Only on the day itself,
+  // only to someone whose birthday is announced, at most one per sender
+  // per person per day (the message id is fixed for that day, so a second
+  // tap can't send it twice). It arrives in their Messages like any other
+  // message, marked as a birthday wish.
+  const sendBirthdayWish = onCall({ region: 'us-central1' }, async (request) => {
+    const auth = requireAuth(request);
+    const d = request.data || {};
+    const to = String(d.to || '');
+    const body = String(d.message || '').trim().slice(0, 500);
+    if (!to) throw new HttpsError('invalid-argument', 'Choose who to wish a happy birthday.');
+    if (to === auth.uid) throw new HttpsError('invalid-argument', 'You can\'t send yourself a birthday wish.');
+    if (!body) throw new HttpsError('invalid-argument', 'Write or choose a message first.');
+    const [profSnap, toSnap, fromSnap, cal] = await Promise.all([
+      PROFILE_REF(to).get(), db.collection('users').doc(to).get(), db.collection('users').doc(auth.uid).get(), farmCalendarSettings(),
+    ]);
+    if (!toSnap.exists) throw new HttpsError('not-found', 'That team member\'s account no longer exists.');
+    const p = profSnap.exists ? profSnap.data() : {};
+    const today = Cal.todayIn(farmTz(cal));
+    if (!Cal.birthdayOn(monthDayOf(p.dob), today) || bdayPrefs(p).visibility === 'private') {
+      throw new HttpsError('failed-precondition', 'Birthday wishes can only be sent on the day itself.');
+    }
+    const fromData = fromSnap.exists ? fromSnap.data() : {};
+    const toData = toSnap.data() || {};
+    const fromName = fromData.name || (auth.token.email ? auth.token.email.split('@')[0] : 'A colleague');
+    const ref = db.collection('messages').doc('bdaywish_' + today + '_' + auth.uid + '_' + to);
+    try {
+      await ref.create({
+        fromUid: auth.uid,
+        fromLabel: fromName,
+        toUid: to,
+        toLabel: toData.name || 'You',
+        body,
+        urgency: 'normal',
+        kind: 'birthday-greeting',
+        day: today,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        readBy: [],
+      });
+    } catch (e) {
+      if (e && (e.code === 6 || /already exists/i.test(String(e.message)))) {
+        throw new HttpsError('already-exists', 'You\'ve already sent ' + (toData.name || 'them') + ' a birthday wish today.');
+      }
+      throw e;
+    }
+    try {
+      await sendUrgentPush(admin, db, [to], '🎂 ' + fromName + ' sent you a birthday wish', body, { urgency: 'normal', kind: 'birthday-greeting' });
+    } catch (e) { logger.error('birthday wish push failed (non-fatal)', e); }
+    return { ok: true };
+  });
+
+  // -----------------------------------------------------------------------
   // Birthday reminders + the birthday itself.
   //
   // Two very different kinds of "telling" happen here, on purpose:
@@ -287,14 +452,7 @@ module.exports = function (admin, db) {
   //     actual date on file (see getTeamBirthdays above).
   // -----------------------------------------------------------------------
 
-  function nairobiMonthDay(iso) {
-    return iso.slice(5); // 'YYYY-MM-DD' -> 'MM-DD', good enough for a same-month/day match
-  }
-  function addDaysISO(iso, n) {
-    const d = new Date(iso + 'T12:00:00Z');
-    d.setUTCDate(d.getUTCDate() + n);
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(d);
-  }
+  function addDaysISO(iso, n) { return Cal.addDays(iso, n); }
 
   // Writes one message + push. `toUid` is either a specific account or
   // 'all' (a broadcast, same shape notifyHatch already uses in roles.js);
@@ -330,10 +488,11 @@ module.exports = function (admin, db) {
   }
 
   async function runBirthdayCheck() {
-    const [profilesSnap, usersSnap, adminUids] = await Promise.all([
+    const [profilesSnap, usersSnap, adminUids, cal] = await Promise.all([
       db.collection('privateProfiles').get(),
       db.collection('users').get(),
       findAdminUids(),
+      farmCalendarSettings(),
     ]);
 
     const namesByUid = {};
@@ -344,49 +503,126 @@ module.exports = function (admin, db) {
       allUids.push(doc.id);
     });
 
-    const todayISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date());
-    const in7ISO = addDaysISO(todayISO, 7);
-    const todayMD = nairobiMonthDay(todayISO);
-    const in7MD = nairobiMonthDay(in7ISO);
+    // Dates are worked out in the farm's time zone (Settings → Calendar),
+    // Africa/Nairobi unless the owner changed it, with the same calendar
+    // file the app uses (29 February birthdays fall on 28 February in other
+    // years). The administrators' heads-up comes `birthdayLeadDays` ahead
+    // (7 unless changed); colleagues can be told the day before about
+    // people who chose to share their birthday with the team.
+    const todayISO = Cal.todayIn(farmTz(cal));
+    const lead = Math.min(30, Math.max(1, parseInt(cal.birthdayLeadDays, 10) || 7));
+    const leadISO = addDaysISO(todayISO, lead);
+    const tomorrowISO = addDaysISO(todayISO, 1);
 
     const todayUids = [];
+    const announceUids = [];
+    const greetUids = [];
     const upcomingNames = [];
+    const tomorrowTeam = [];
     profilesSnap.forEach((doc) => {
-      const dob = doc.data().dob;
-      if (!dob || !DOB_RE.test(dob)) return;
-      const md = nairobiMonthDay(dob);
-      if (md === todayMD) todayUids.push(doc.id);
-      else if (md === in7MD) upcomingNames.push(namesByUid[doc.id] || 'A team member');
+      const p = doc.data() || {};
+      const md = monthDayOf(p.dob);
+      if (!md || namesByUid[doc.id] === undefined) return;
+      const prefs = bdayPrefs(p);
+      if (Cal.birthdayOn(md, todayISO)) {
+        todayUids.push(doc.id);
+        if (prefs.greeting !== 'off') greetUids.push(doc.id);
+        if (prefs.visibility !== 'private') announceUids.push(doc.id);
+      } else {
+        if (Cal.birthdayOn(md, leadISO)) upcomingNames.push(namesByUid[doc.id] || 'A team member');
+        if (cal.teamDayBefore !== false && prefs.visibility === 'team' && Cal.birthdayOn(md, tomorrowISO)) tomorrowTeam.push(doc.id);
+      }
     });
 
     // Private heads-up, administrator only — one message per admin account,
     // never a broadcast.
     if (upcomingNames.length && adminUids.length) {
+      const when = lead === 1 ? 'tomorrow' : 'in ' + lead + ' days';
       const body = upcomingNames.length === 1
-        ? upcomingNames[0] + "'s birthday is in 7 days."
-        : 'Birthdays in 7 days: ' + upcomingNames.join(', ') + '.';
+        ? upcomingNames[0] + "'s birthday is " + when + '.'
+        : 'Birthdays ' + when + ': ' + upcomingNames.join(', ') + '.';
       await Promise.all(adminUids.map((uid) => sendSystemMessage(uid, 'You', body, 'birthday-upcoming', [uid])));
     }
 
+    // Colleagues who shared their birthday with the team: a reminder the
+    // day before, to everyone else (not to them).
+    if (tomorrowTeam.length) {
+      const names = tomorrowTeam.map((uid) => namesByUid[uid] || 'A team member');
+      const body = names.length === 1 ? 'Tomorrow is ' + names[0] + "'s birthday. 🎈" : 'Tomorrow is the birthday of ' + names.join(' and ') + '. 🎈';
+      const targets = allUids.filter((uid) => tomorrowTeam.indexOf(uid) === -1 && adminUids.indexOf(uid) === -1);
+      await Promise.all(targets.map((uid) => sendSystemMessage(uid, 'You', body, 'birthday-upcoming', [uid])));
+    }
+
     if (todayUids.length) {
-      // A personal congratulations from the company to each birthday person.
-      await Promise.all(todayUids.map((uid) => {
+      // A personal congratulations from the company to each birthday person
+      // (unless they turned birthday greetings off). The owner can word it
+      // in Settings → Calendar; {name} becomes the person's name.
+      const tpl = typeof cal.birthdayMessage === 'string' && cal.birthdayMessage.trim()
+        ? cal.birthdayMessage.trim().slice(0, 400)
+        : '🎉 Happy Birthday, {name}! Wishing you a wonderful day and a great year ahead — from all of us at Kenokip Farm.';
+      await Promise.all(greetUids.map((uid) => {
         const name = namesByUid[uid] || 'there';
-        const body = '🎉 Happy Birthday, ' + name + '! Wishing you a wonderful day and a great year ahead — from all of us at Kenokip Farm.';
+        const body = tpl.split('{name}').join(name);
         return sendSystemMessage(uid, 'You', body, 'birthday-wish', [uid]);
       }));
+    }
+
+    if (announceUids.length) {
 
       // ...and a heads-up to everyone else so they can wish that person
       // well too — skipped as a push for the birthday person(s) themselves
       // (they just got their own message above) but still written as a
       // normal 'all' broadcast, so it's there in their inbox like anyone
       // else's if they open Messages.
-      const names = todayUids.map((uid) => namesByUid[uid] || 'A team member');
+      const names = announceUids.map((uid) => namesByUid[uid] || 'A team member');
       const announceBody = names.length === 1
         ? 'Today is ' + names[0] + "'s birthday! Stop by and wish them a happy birthday. 🎂"
         : 'Today is the birthday of ' + names.join(' and ') + '! Wish them a happy birthday. 🎂';
       const pushTargets = allUids.filter((uid) => todayUids.indexOf(uid) === -1);
+      // A single 'all' broadcast reaches everyone's inbox, including anyone
+      // celebrating privately; they are simply not named in it.
       await sendSystemMessage('all', 'Everyone', announceBody, 'birthday-announcement', pushTargets);
+    }
+  }
+
+  // Holidays and farm events: a phone notification only (no inbox message,
+  // so nobody's Messages fill up), sent `holidayLeadDays` before a public
+  // holiday (1 unless changed; 0 turns it off) and before each farm event
+  // by the number of days set on that event. Anyone who turned calendar
+  // notifications off in Settings → Your account is skipped. The app
+  // shows the same reminders in its notification list.
+  async function runCalendarReminders() {
+    const [usersSnap, profilesSnap, farmSnap] = await Promise.all([
+      db.collection('users').get(),
+      db.collection('privateProfiles').get(),
+      db.collection('farms').doc('kenokip').get(),
+    ]);
+    const farm = farmSnap.exists ? farmSnap.data() : {};
+    const cal = (farm.settings && farm.settings.calendar) || {};
+    const today = Cal.todayIn(farmTz(cal));
+    const optedOut = {};
+    profilesSnap.forEach((doc) => { if (bdayPrefs(doc.data()).notifyCalendar === false) optedOut[doc.id] = true; });
+    const targets = [];
+    usersSnap.forEach((doc) => { const u = doc.data() || {}; if (!u.disabled && !optedOut[doc.id]) targets.push(doc.id); });
+    if (!targets.length) return;
+
+    const lead = cal.holidayLeadDays === undefined ? 1 : Math.min(14, Math.max(0, parseInt(cal.holidayLeadDays, 10) || 0));
+    if (lead > 0) {
+      const day = addDaysISO(today, lead);
+      const hols = Cal.occasionsOn(day, cal).filter((h) => h.kind === 'public' || h.kind === 'company');
+      for (const h of hols) {
+        const when = lead === 1 ? 'tomorrow' : 'in ' + lead + ' days';
+        const body = h.name + ' is ' + when + (h.estimated ? ' (expected date — confirmed nearer the time)' : '') + '.';
+        await sendUrgentPush(admin, db, targets, '📅 ' + h.name, body, { urgency: 'normal', kind: 'calendar' });
+      }
+    }
+    const events = Array.isArray(farm.farmEvents) ? farm.farmEvents : [];
+    for (const ev of events) {
+      if (!ev || !ev.date || !ev.title || ev.deleted) continue;
+      const days = parseInt(ev.remindDays, 10);
+      if (!(days >= 0) || addDaysISO(today, days) !== ev.date) continue;
+      const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in ' + days + ' days';
+      await sendUrgentPush(admin, db, targets, '📅 ' + String(ev.title).slice(0, 80), String(ev.title).slice(0, 80) + ' is ' + when + '.', { urgency: 'normal', kind: 'calendar' });
     }
   }
 
@@ -402,6 +638,11 @@ module.exports = function (admin, db) {
       } catch (e) {
         logger.error('birthdayReminder failed', e);
       }
+      try {
+        await runCalendarReminders();
+      } catch (e) {
+        logger.error('calendar reminders failed', e);
+      }
     }
   );
 
@@ -415,6 +656,12 @@ module.exports = function (admin, db) {
       setStaffDob,
       getTeamBirthdays,
       birthdayReminder,
+      setBirthdayPrefs,
+      getTeamCelebrations,
+      sendBirthdayWish,
     },
+    // For tests.
+    _runBirthdayCheck: runBirthdayCheck,
+    _runCalendarReminders: runCalendarReminders,
   };
 };
