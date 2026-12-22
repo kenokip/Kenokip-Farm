@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v60';
+  var APP_VERSION = 'v61';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1842,8 +1842,8 @@
     [/crop|harvest|plant|field/i, 'crops', 'leaf'],
     [/inventory|stock|supplies|store/i, 'inventory', 'teal'],
     [/payroll|salar|payslip|wage/i, 'payroll', 'gold'],
-    [/expense|spend|cost|bill/i, 'expenses', 'coral'],
     [/income|revenue/i, 'income', 'emerald'],
+    [/expense|spend|cost|bill/i, 'expenses', 'coral'],
     [/sale|sold|customer|buyer|invoice|credit|owed|debt/i, 'sales', 'gold'],
     [/m-?pesa|bank|cash|balance|finance|money|payment|transaction|account|profit/i, 'finance', 'emerald'],
     [/security|password|sign-?in|2-step|two-step|authenticat|access|lock|device|session|pin\b/i, 'shield', 'forest'],
@@ -2346,8 +2346,37 @@
     return '<div class="chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(series.map(function(s){return s.label;}).join(' and '))+' chart">'+g+'</svg></div>';
   }
   // points: [{label, value}]
-  function areaChartSVG(points, color, fmt, unitLabel){
-    var W = 640, H = 200, padL = 40, padB = 24, padT = 12, padR = 10;
+  // Paired bars in the same unit on one axis (e.g. income and expenses
+  // per day or per week). series: [{key, label, color}].
+  function pairedBarChartSVG(points, series, fmt){
+    var W = 760, H = 230, padL = 52, padB = 26, padT = 14, padR = 10;
+    var vals = [0]; points.forEach(function(p){ series.forEach(function(sr){ vals.push(p[sr.key]||0); }); });
+    var max = niceMax(Math.max.apply(null, vals));
+    var plotW = W-padL-padR, plotH = H-padT-padB, n = Math.max(1, points.length);
+    var slot = plotW/n, gap = 2, barW = Math.max(3, Math.min(26, (slot*0.7 - gap)/series.length));
+    function Y(v){ return padT + plotH - plotH*v/max; }
+    var g = '';
+    for(var t=0;t<=4;t++){
+      var y = padT + plotH - (plotH*t/4);
+      g += '<line class="gridline" x1="'+padL+'" x2="'+(W-padR)+'" y1="'+y+'" y2="'+y+'"/><text class="axis-label" x="'+(padL-8)+'" y="'+(y+4)+'" text-anchor="end">'+shortNum(max*t/4)+'</text>';
+    }
+    var every = Math.max(1, Math.ceil(points.length/8));
+    points.forEach(function(p,i){
+      var cx = padL + slot*i + slot/2, groupW = barW*series.length + gap*(series.length-1), x0 = cx - groupW/2;
+      series.forEach(function(sr, k){
+        var v = p[sr.key]||0, y = Y(v), h = padT+plotH-y;
+        if(h>0){
+          var x = x0 + k*(barW+gap), r = Math.min(4, barW/2, h);
+          g += '<path d="M'+x.toFixed(1)+' '+(padT+plotH)+' V'+(y+r).toFixed(1)+' Q'+x.toFixed(1)+' '+y.toFixed(1)+' '+(x+r).toFixed(1)+' '+y.toFixed(1)+' H'+(x+barW-r).toFixed(1)+' Q'+(x+barW).toFixed(1)+' '+y.toFixed(1)+' '+(x+barW).toFixed(1)+' '+(y+r).toFixed(1)+' V'+(padT+plotH)+' Z" fill="'+sr.color+'"/>';
+        }
+      });
+      g += '<rect class="hit" x="'+(padL+slot*i).toFixed(1)+'" y="'+padT+'" width="'+slot.toFixed(1)+'" height="'+plotH+'"'+chartTipAttr(p.label, series.map(function(sr){ return sr.label+': '+fmt(p[sr.key]||0); }))+'/>';
+      if(i%every===0 || i===points.length-1) g += '<text class="axis-label" x="'+cx.toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle">'+esc(p.short||p.label)+'</text>';
+    });
+    return '<div class="chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(series.map(function(sr){ return sr.label; }).join(' and '))+' per period">'+g+'</svg></div>';
+  }
+  function areaChartSVG(points, color, fmt, unitLabel, size){
+    var W = (size && size.W) || 640, H = (size && size.H) || 200, padL = 40, padB = 24, padT = 12, padR = 10;
     var max = niceMax(Math.max.apply(null, [0].concat(points.map(function(p){ return p.value; }))));
     var plotW = W-padL-padR, plotH = H-padT-padB, n = points.length;
     function X(i){ return padL + (n<=1 ? plotW/2 : plotW*i/(n-1)); }
@@ -2632,16 +2661,190 @@
     items.sort(function(a,b){ return a.date<b.date?1:(a.date>b.date?-1:0); });
     return items;
   }
-  function dashActivityCardHTML(){
-    var items = farmActivity().slice(0, 8);
-    var iconFor = { income:[NAV_ICONS.income,''], expense:[NAV_ICONS.expenses,'out'], egg:[NAV_ICONS.eggs,'gold'], flock:[NAV_ICONS.livestock,''] };
-    var rows = items.map(function(it){
-      var ic = iconFor[it.type] || iconFor.flock;
-      return '<div class="feed-item"><span class="feed-ico '+ic[1]+'">'+ic[0]+'</span><div><div class="feed-text">'+esc(it.text)+'</div><div class="feed-when">'+fmtDate(parseISO(it.date))+'</div></div></div>';
-    }).join('');
-    return '<div class="card"><div class="card-title"><h3>'+ICONS.history+'Recent farm activity</h3></div>'+
-      (rows ? '<div class="feed-list">'+rows+'</div>' : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded yet — your latest entries will appear here.</div></div>')+'</div>';
+  // ---- Recent activities: the latest entries across the farm, each with
+  // a coloured icon for its kind. Built only from saved records and only
+  // from parts of the farm this person may open; money entries only for
+  // people who can see finance.
+  var ACTIVITY_KINDS = {
+    egg:['eggs','amber','Eggs'], flock:['flock','amber','Poultry'], herd:['livestock','blue','Livestock'],
+    milk:['drop','blue','Milk'], breeding:['breeding','violet','Breeding'], health:['health','coral','Health'],
+    loss:['skull','coral','Loss'], feed:['feed','leaf','Feed'], stock:['inventory','teal','Stock'],
+    sale:['sales','gold','Sale'], income:['income','emerald','Income'], expense:['expenses','coral','Expense']
+  };
+  var ACTIVITY_FILTERS = {
+    all:null, animals:['flock','herd','breeding','loss','sale'], production:['egg','milk','feed','stock'],
+    health:['health','loss'], money:['income','expense']
+  };
+  function recentActivityItems(){
+    var out = [], today = todayISO();
+    function add(date, kind, text){ if(date && date<=today) out.push({date:date, kind:kind, text:text}); }
+    if(sectionAllowed('eggs')){
+      (state.eggs||[]).forEach(function(e){ add(e.date, 'egg', 'Collected '+(e.total||0).toLocaleString()+' eggs'); });
+      (state.eggLosses||[]).forEach(function(x){ add(x.date, x.reason==='sold'?'sale':'loss', (x.reason==='sold'?'Sold ':'Lost ')+x.count+' egg'+(x.count>1?'s':'')+(x.reason==='sold'?'':' ('+eggLossReasonLabel(x.reason)+')')); });
+    }
+    if(sectionAllowed('flock')){
+      (state.broodings||[]).forEach(function(b){
+        add(b.dateStarted, 'breeding', 'Started brooding '+b.eggsGiven+' egg'+(b.eggsGiven>1?'s':''));
+        if(b.status==='hatched') add(b.resolvedDate||b.dateStarted, 'breeding', 'Hatched '+b.chicksAdded+' chick'+(b.chicksAdded===1?'':'s'));
+      });
+      (state.flock||[]).forEach(function(b){
+        if(!b.resex) add(b.dateAdded, 'flock', 'Added '+b.count+' '+genderLabel(b.gender)+(b.count>1?'s':''));
+        (b.removals||[]).forEach(function(r){
+          if(r.reason==='resexed') return;
+          var kind = r.reason==='sold' ? 'sale' : ((r.reason==='died'||r.reason==='predator') ? 'loss' : 'flock');
+          var verb = r.reason==='sold'?'Sold':(r.reason==='died'?'Lost':(r.reason==='predator'?'Lost to a predator':(r.reason==='consumed'?'Used':(r.reason==='culled'?'Culled':'Removed'))));
+          add(r.date, kind, verb+' '+r.count+' bird'+(r.count>1?'s':''));
+        });
+      });
+    }
+    if(sectionAllowed('livestock')){
+      LIVESTOCK_SPECIES.forEach(function(sp){
+        var d = lsRO(sp.key);
+        (d.herd||[]).forEach(function(b){
+          add(b.dateAdded, 'herd', 'Added '+b.count+' '+(b.count===1?sp.singular:sp.plural)+' ('+sp.label+')');
+          (b.removals||[]).forEach(function(r){
+            var kind = r.reason==='sold' ? 'sale' : (r.reason==='died' ? 'loss' : 'herd');
+            add(r.date, kind, livestockReasonLabel(r.reason)+' '+r.count+' '+(r.count===1?sp.singular:sp.plural)+' ('+sp.label+')');
+          });
+        });
+        (d.calvings||[]).forEach(function(c){ var dam = (d.animals||[]).find(function(a){ return a.id===c.damId; }); add(c.date, 'breeding', (dam?cattleName(dam):'A cow')+' calved'); });
+        (d.breedings||[]).forEach(function(b){
+          add(b.date, 'breeding', 'Mating recorded ('+(b.female||sp.label)+')');
+          if(b.outcome==='born' && b.bornDate) add(b.bornDate, 'breeding', (b.bornCount||0)+' '+sp.plural+' born');
+        });
+        if(sp.hasJournal) (d.journal||[]).slice(-40).forEach(function(j){
+          add(j.date, sp.journalUnit==='Litres' ? 'milk' : 'egg', 'Recorded '+(Number(j.quantity)||0).toLocaleString()+' '+sp.journalUnit.toLowerCase()+' of '+sp.journalLabel.toLowerCase()+' ('+sp.label+')');
+        });
+      });
+    }
+    if(sectionAllowed('health')) (state.healthRecords||[]).forEach(function(h){ add(h.date, 'health', healthTypeLabel(h.type)+': '+h.title); });
+    if(sectionAllowed('feed')) (state.feedLogs||[]).forEach(function(f){ add(f.date, 'feed', 'Fed '+(f.quantityKg||0).toFixed(1)+' kg of '+f.feedType); });
+    if(sectionAllowed('inventory')) (state.inventory||[]).forEach(function(it){ (it.movements||[]).slice(-5).forEach(function(mv){ add(mv.date, 'stock', (mv.delta<0?'Used ':'Stocked ')+Math.abs(mv.delta)+' '+(it.unit||'')+' of '+it.name); }); });
+    // Money entries: only what the database already lets this person read
+    // (the same records the earlier activity list showed).
+    (state.incomes||[]).forEach(function(e){ add(e.date, 'income', 'Received '+fmtMoney(e.amount)+' from '+e.category); });
+    (state.expenses||[]).forEach(function(e){ add(e.date, 'expense', 'Spent '+fmtMoney(e.amount)+' on '+e.category); });
+    out.sort(function(a,b){ return a.date<b.date?1:(a.date>b.date?-1:0); });
+    return out;
   }
+  function relDayLabel(iso){
+    var n = Math.round((parseISO(todayISO()) - parseISO(iso))/86400000);
+    if(n<=0) return 'Today';
+    if(n===1) return 'Yesterday';
+    if(n<7) return n+' days ago';
+    return fmtDate(parseISO(iso));
+  }
+  function dashActivityCardHTML(){
+    var all = recentActivityItems(), f = ui.actFilter || 'all';
+    var moneyOK = all.some(function(i){ return i.kind==='income' || i.kind==='expense'; });
+    if(f==='money' && !moneyOK) f = 'all';
+    var allowed = ACTIVITY_FILTERS[f];
+    var items = allowed ? all.filter(function(i){ return allowed.indexOf(i.kind)!==-1; }) : all;
+    var shown = items.slice(0, ui.actMore ? 25 : 8);
+    var chips = [['all','All'],['animals','Animals'],['production','Production'],['health','Health']].concat(moneyOK ? [['money','Money']] : [])
+      .map(function(c){ return '<button type="button" class="act-chip'+(f===c[0]?' active':'')+'" data-action="dash-act-filter:'+c[0]+'" aria-pressed="'+(f===c[0])+'">'+c[1]+'</button>'; }).join('');
+    var rows = shown.map(function(it){
+      var k = ACTIVITY_KINDS[it.kind] || ACTIVITY_KINDS.flock;
+      return '<li class="act-item"><span class="act-ico tone-'+k[1]+'" aria-hidden="true">'+(NAV_ICONS[k[0]] || NAV_ICONS.flock)+'</span>'+
+        '<span class="act-text"><span class="act-what">'+esc(it.text)+'</span><span class="act-kind">'+esc(k[2])+'</span></span>'+
+        '<span class="act-when">'+esc(relDayLabel(it.date))+'</span></li>';
+    }).join('');
+    var more = items.length>8 ? '<button type="button" class="link-more" data-action="dash-act-more">'+(ui.actMore ? 'Show fewer' : 'Show more')+' '+NAV_ICONS.arrowRight+'</button>' : '';
+    return '<div class="card dash-activity"><div class="card-title"><h3>Recent activities</h3><span class="hint">'+items.length.toLocaleString()+' recorded</span></div>'+
+      '<div class="act-chips" role="group" aria-label="Filter activities">'+chips+'</div>'+
+      (rows ? '<ul class="act-list">'+rows+'</ul>' : '<div class="empty">'+ICONS.empty+'<div>Nothing recorded here yet. Your latest entries will appear as you log them.</div></div>')+
+      (more ? '<div class="act-foot">'+more+'</div>' : '')+'</div>';
+  }
+  function rangeButtonsHTML(action, cur){
+    return '<div class="segmented perf-range" role="group" aria-label="Time range">'+[7,30,90].map(function(n){
+      return '<button type="button" class="'+(cur===n?'active':'')+'" data-action="'+action+':'+n+'" aria-pressed="'+(cur===n)+'">'+n+' days</button>'; }).join('')+'</div>';
+  }
+  // Day-by-day buckets for 7 or 30 days; week-by-week for 90.
+  function chartBuckets(days, weeklyFrom){
+    var end = todayISO(), start = addDaysISO(end, -(days-1)), out = [];
+    var step = days>(weeklyFrom||45) ? 7 : 1;
+    for(var d=start; d<=end; d=addDaysISO(d, step)){
+      var e = addDaysISO(d, step-1); if(e>end) e = end;
+      out.push({s:d, e:e,
+        label: step===1 ? fmtDate(parseISO(d), {weekday:'short', day:'numeric', month:'short'}) : fmtDate(parseISO(d), {day:'numeric', month:'short'})+' to '+fmtDate(parseISO(e), {day:'numeric', month:'short'}),
+        short: step===1 ? dashDayLabel(d) : fmtDate(parseISO(d), {day:'numeric', month:'short'})});
+    }
+    return {start:start, end:end, prevStart:addDaysISO(start, -days), prevEnd:addDaysISO(start, -1), step:step, buckets:out};
+  }
+  // ---- Farm performance: eggs, milk and feed over the same days, one
+  // small chart each (different units, so each keeps its own scale).
+  function dashPerformanceCardHTML(){
+    var days = ui.perfDays || 30, cb = chartBuckets(days);
+    var series = [];
+    if(sectionEnabledByFarmSetup('eggs') || (state.eggs||[]).length) series.push({key:'eggs', label:'Eggs collected', unit:'eggs', tone:'amber', fn:function(a,b){ return sumEggs(a,b); }, nav:'eggs'});
+    if((lsRO('cattle').journal||[]).length) series.push({key:'milk', label:'Milk recorded', unit:'L', tone:'blue', fn:milkLitresInRange, nav:'production'});
+    if(sectionAllowed('feed') && (state.feedLogs||[]).length) series.push({key:'feed', label:'Feed used', unit:'kg', tone:'leaf', fn:totalFeedKg, nav:'feed'});
+    if(!series.length) return '';
+    function fmtV(v, unit){ var r = Math.round(v*10)/10; return r.toLocaleString()+(unit==='eggs'?'':' '+unit); }
+    var panels = series.map(function(sr){
+      var pts = cb.buckets.map(function(b){ return {label:b.label, short:b.short, value:sr.fn(b.s, b.e)}; });
+      var total = sr.fn(cb.start, cb.end), prev = sr.fn(cb.prevStart, cb.prevEnd);
+      return '<div class="perf-panel tone-'+sr.tone+'">'+
+        '<div class="perf-head"><span class="perf-dot" aria-hidden="true"></span><span class="perf-name">'+esc(sr.label)+'</span>'+
+          (sectionAllowed(sr.nav) ? '<button type="button" class="perf-open" data-action="nav:'+sr.nav+'" aria-label="Open '+esc(sr.label)+'">'+NAV_ICONS.arrowRight+'</button>' : '')+'</div>'+
+        '<div class="perf-figs"><span class="perf-total">'+fmtV(total, sr.unit)+'</span>'+(sr.unit==='eggs'?'<span class="perf-unit">eggs</span>':'')+'</div>'+
+        '<div class="perf-sub">'+trendHTML(total, prev)+'<span>vs previous '+days+' days</span></div>'+
+        areaChartSVG(pts, 'var(--perf-line)', function(v){ return (Math.round(v*10)/10).toLocaleString(); }, sr.unit==='L'?'litres':sr.unit, {W:420, H:190})+
+      '</div>';
+    }).join('');
+    var table = '<details class="perf-table"><summary>See the numbers</summary><div class="table-wrap"><table><thead><tr><th>'+(cb.step===1?'Day':'Week')+'</th>'+
+      series.map(function(sr){ return '<th class="num">'+esc(sr.label)+'</th>'; }).join('')+'</tr></thead><tbody>'+
+      cb.buckets.slice().reverse().map(function(b){ return '<tr><td>'+esc(b.label)+'</td>'+series.map(function(sr){ return '<td class="num">'+fmtV(sr.fn(b.s, b.e), sr.unit)+'</td>'; }).join('')+'</tr>'; }).join('')+
+      '</tbody></table></div></details>';
+    return '<div class="card dash-performance"><div class="card-title"><h3>Farm performance</h3>'+rangeButtonsHTML('dash-perf', days)+'</div>'+
+      '<p class="hint perf-note">Last '+days+' days, from your logs'+(cb.step>1?', week by week':'')+'. Each chart has its own scale because eggs, litres and kilograms are counted differently.</p>'+
+      '<div class="perf-grid perf-n'+series.length+'">'+panels+'</div>'+table+'</div>';
+  }
+  // ---- Finance page: farm income vs expenses over time. Amounts follow
+  // the page's own privacy switch: nothing is drawn until they're revealed.
+  function financeMoneyChartCardHTML(revealed){
+    var days = ui.finDays || 30, cb = chartBuckets(days, 7);
+    var head = '<div class="card-title"><h3>Income vs expenses</h3>'+rangeButtonsHTML('fin-chart', days)+'</div>';
+    if(!revealed) return '<div class="card fin-chart">'+head+'<div class="fin-chart-masked">'+ICONS.eye+'<div><b>Amounts are hidden.</b> Tap the eye on the balance card to reveal them and see this chart.</div></div></div>';
+    var inc = sumMoney(state.incomes, cb.start, cb.end), exp = sumMoney(state.expenses, cb.start, cb.end);
+    var pinc = sumMoney(state.incomes, cb.prevStart, cb.prevEnd), pexp = sumMoney(state.expenses, cb.prevStart, cb.prevEnd);
+    var pts = cb.buckets.map(function(b){ return {label:b.label, short:b.short, inc:sumMoney(state.incomes, b.s, b.e), exp:sumMoney(state.expenses, b.s, b.e)}; });
+    var series = [{key:'inc', label:'Income', color:'var(--fin-in)'}, {key:'exp', label:'Expenses', color:'var(--fin-out)'}];
+    var net = inc-exp, pnet = pinc-pexp;
+    var legend = '<div class="fin-legend">'+
+      '<div class="fin-leg"><span class="fin-swatch in" aria-hidden="true"></span><span class="fin-leg-name">Income</span><b>'+fmtMoney(inc)+'</b>'+trendHTML(inc, pinc)+'</div>'+
+      '<div class="fin-leg"><span class="fin-swatch out" aria-hidden="true"></span><span class="fin-leg-name">Expenses</span><b>'+fmtMoney(exp)+'</b>'+trendHTML(exp, pexp, true)+'</div>'+
+      '<div class="fin-leg net"><span class="fin-leg-name">'+(net>=0?'Profit':'Loss')+'</span><b class="'+(net>=0?'val-good':'val-bad')+'">'+fmtMoney(Math.abs(net))+'</b>'+trendHTML(net, pnet)+'</div>'+
+    '</div>';
+    var table = '<details class="perf-table"><summary>See the numbers</summary><div class="table-wrap"><table><thead><tr><th>'+(cb.step===1?'Day':'Week')+'</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Net</th></tr></thead><tbody>'+
+      pts.slice().reverse().map(function(p){ return '<tr><td>'+esc(p.label)+'</td><td class="num">'+fmtMoney(p.inc)+'</td><td class="num">'+fmtMoney(p.exp)+'</td><td class="num">'+(p.inc-p.exp<0?'−':'')+fmtMoney(Math.abs(p.inc-p.exp))+'</td></tr>'; }).join('')+
+      '</tbody></table></div></details>';
+    return '<div class="card fin-chart">'+head+
+      '<p class="hint perf-note">Farm income and expenses recorded in the app, last '+days+' days'+(cb.step>1?', week by week':'')+'. Compared with the '+days+' days before.</p>'+
+      legend+pairedBarChartSVG(pts, series, function(v){ return fmtMoney(v); })+table+'</div>';
+  }
+  // ---- Finance page: what the farm produced in the same period, next to
+  // what it cost to feed. Money lines follow the privacy switch.
+  function financeProductionCardHTML(revealed){
+    var days = ui.finDays || 30, cb = chartBuckets(days);
+    var eggs = sumEggs(cb.start, cb.end), milk = milkLitresInRange(cb.start, cb.end);
+    var feedKg = totalFeedKg(cb.start, cb.end), feedCost = totalFeedCost(cb.start, cb.end);
+    var showEggs = sectionEnabledByFarmSetup('eggs') || (state.eggs||[]).length, showMilk = (lsRO('cattle').journal||[]).length>0;
+    var money = function(v){ return revealed ? fmtMoney(v) : maskMoneyDisplay(v); };
+    var items = [];
+    if(showEggs) items.push(['eggs','amber','Eggs collected', eggs.toLocaleString(), trendHTML(eggs, sumEggs(cb.prevStart, cb.prevEnd))]);
+    if(showMilk) items.push(['drop','blue','Milk recorded', (Math.round(milk*10)/10).toLocaleString()+' L', trendHTML(milk, milkLitresInRange(cb.prevStart, cb.prevEnd))]);
+    items.push(['feed','leaf','Feed used', (Math.round(feedKg*10)/10).toLocaleString()+' kg', trendHTML(feedKg, totalFeedKg(cb.prevStart, cb.prevEnd))]);
+    items.push(['expenses','coral','Feed cost', money(feedCost), '']);
+    if(showEggs && eggs>0 && feedCost>0) items.push(['reports','indigo','Feed cost per egg', money(feedCost/eggs), '<span class="hint">feed cost ÷ eggs</span>']);
+    if(showMilk && milk>0 && feedCost>0 && !showEggs) items.push(['reports','indigo','Feed cost per litre', money(feedCost/milk), '']);
+    return '<div class="card fin-prod"><div class="card-title"><h3>Production this period</h3><span class="hint">Last '+days+' days</span></div>'+
+      '<div class="fin-prod-grid">'+items.map(function(it){
+        return '<div class="fin-prod-item"><span class="act-ico tone-'+it[1]+'" aria-hidden="true">'+(NAV_ICONS[it[0]]||'')+'</span>'+
+          '<div><div class="fin-prod-label">'+esc(it[2])+'</div><div class="fin-prod-val">'+it[3]+'</div>'+(it[4]?'<div class="fin-prod-trend">'+it[4]+'</div>':'')+'</div></div>';
+      }).join('')+'</div></div>';
+  }
+
   function dashRowHTML(cards){
     cards = cards.filter(Boolean);
     if(!cards.length) return '';
@@ -3106,20 +3309,22 @@
     }
     // Lay the remaining cards out in rows, skipping any that don't apply
     // to this farm or this person's role.
-    var money = dashMoneyCardHTML(), production = dashProductionCardHTML(), feed = dashFeedCardHTML();
-    var row2 = money ? [money, production] : [production, feed];
-    var row3 = money ? [dashBalancesCardHTML() || feed, dashTasksCardHTML(), dashActivityCardHTML()] : [dashTasksCardHTML(), dashActivityCardHTML()];
-    if(money && dashBalancesCardHTML()) row2.push(feed);
+    var money = dashMoneyCardHTML(), feed = dashFeedCardHTML();
+    var performance = dashPerformanceCardHTML() || dashProductionCardHTML();
+    var row2 = money ? [money, dashBalancesCardHTML(), feed] : [feed];
+    var row3 = [dashActivityCardHTML(), dashTasksCardHTML()];
     var teamCard = dashTeamCardHTML();
-    if(teamCard) row3.unshift(teamCard);
+    if(teamCard) row3.push(teamCard);
     var isEmpty = totalAnimals===0 && state.eggs.length===0 && state.expenses.length===0 && state.incomes.length===0;
     return dashHeroHTML() + dashSectorsHTML() +
       (isEmpty ? '<div class="banner good">Welcome! Start by adding your animals — open <strong>&nbsp;Poultry&nbsp;</strong> or <strong>&nbsp;Livestock&nbsp;</strong> in the menu — then log production, feed and money as you go.</div>' : '') +
       dashAlertsHTML() +
       sensorOverviewTileHTML() +
       '<div class="kpi-grid">'+kpis.join('')+'</div>'+
+      performance+
+      dashRowHTML(row3)+
       '<div class="dash-row">'+dashAnimalsCardHTML(groups)+dashPopulationDonutHTML(groups)+'</div>'+
-      dashRowHTML(row2)+dashRowHTML(row3)+
+      dashRowHTML(row2)+
       farmAssetsOverviewCardHTML()+
       kemAiInsightsCardHTML();
   }
@@ -14927,6 +15132,9 @@
       statTile('📥 In this month', (revealed?fmtMoney(inThisMonth):maskMoneyDisplay(inThisMonth)), '<span class="hint">'+esc(r.label)+'</span>', 'blue')+
       statTile('📤 Out this month', (revealed?fmtMoney(outThisMonth):maskMoneyDisplay(outThisMonth)), '<span class="hint">'+esc(r.label)+'</span>', 'orange')+
     '</div>'+
+    // Kept in one wrapper so they stay on the Overview tab beside the
+    // balance instead of becoming tabs of their own.
+    '<div class="fin-insights">'+financeMoneyChartCardHTML(revealed)+financeProductionCardHTML(revealed)+'</div>'+
     '<div class="card statement-cta"><div><h3 style="margin:0">📄 Statements</h3><div class="hint">See money in and out for a week, a month, 3 months, a year, or everything — and download it as a PDF or Excel file.</div></div>'+
       '<button class="btn primary" data-action="view-select:finance:statement">View statements →</button></div>'+
     mpesaToolsCardHTML()+
@@ -17455,6 +17663,10 @@
       case 'nav-back': goBack(); break;
       case 'nav-home': goToSection(guestHomeSection()); break;
       case 'period': ui.periods[a1] = a2; render(); break;
+      case 'dash-perf': ui.perfDays = parseInt(a1,10) || 30; render(); break;
+      case 'fin-chart': ui.finDays = parseInt(a1,10) || 30; render(); break;
+      case 'dash-act-filter': ui.actFilter = a1 || 'all'; ui.actMore = false; render(); break;
+      case 'dash-act-more': ui.actMore = !ui.actMore; render(); break;
       case 'pager-prev': setPageFor(a1, pageFor(a1)-1); render(); break;
       case 'pager-next': setPageFor(a1, pageFor(a1)+1); render(); break;
       case 'card-tab': {
