@@ -31,6 +31,7 @@ async function boot(browser, who){
   r = await rail(); const txt = await p.textContent('#panel');
   ok(r.includes('Poultry dashboard') && r.includes('Flock & batches') && r.includes('Egg production') && r.includes('Whole farm') && !/Dairy Cattle|Goats/.test(r), 'Poultry menu shows only poultry pages plus shared ones');
   ok(txt.includes("Here's your poultry production overview") && txt.includes('Birds on the farm') && txt.includes('Eggs today') && txt.includes('Hatching'), 'Poultry dashboard: greeting and poultry figures');
+  await p.waitForTimeout(1000); // headline figures count up to their value the first time a page opens
   const birds = await p.evaluate(() => { const k=[...document.querySelectorAll('.kpi')].find(x=>x.textContent.includes('Birds on the farm')); return k && k.querySelector('.kpi-value').textContent; });
   const pop = await p.evaluate(() => (window.__fakeDocs['farms/kenokip'].flock||[]).reduce((a,b)=>a+b.count-(b.removals||[]).filter(r=>r.reason!=='resexed').reduce((x,y)=>x+y.count,0),0));
   ok(birds && Number(birds.replace(/,/g,''))===pop, 'bird count matches the flock records ('+birds+')');

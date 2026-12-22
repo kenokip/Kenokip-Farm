@@ -2,7 +2,7 @@
 // Minimal cache-first app shell so Chrome will treat this as an installable,
 // offline-capable PWA. Bump CACHE_NAME whenever you replace these files on
 // the server so returning visitors pick up the update instead of a stale copy.
-var CACHE_NAME = 'kenokip-farm-v140';
+var CACHE_NAME = 'kenokip-farm-v141';
 var APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ var APP_SHELL = [
   './farm.config.js',
   './js/qrcode-lib.js',
   './js/calendar-core.js',
+  './js/fx.js',
   './manifest.webmanifest',
   './brand/kenokip-app-icon.png',
   './brand/kenokip-app-icon-192.webp',
