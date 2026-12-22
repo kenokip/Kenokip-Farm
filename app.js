@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v59';
+  var APP_VERSION = 'v60';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1241,7 +1241,7 @@
   // captions that only show above at least one visible item.
   var NAV_GROUPS = [
     {key:'overview', label:'Dashboard', icon:NAV_ICONS.dashboard},
-    {heading:'Farm'},
+    {heading:'Livestock Operations'},
     {key:'poultry-group', label:'Poultry', icon:NAV_ICONS.poultry, children:[
       {key:'flock', label:'Flock & batches', icon:NAV_ICONS.flock},
       {key:'eggs', label:'Egg production', icon:NAV_ICONS.eggs},
@@ -1249,26 +1249,27 @@
     ]},
     {key:'livestock', label:'Livestock', icon:NAV_ICONS.livestock},
     {key:'crops', label:'Crops', icon:NAV_ICONS.crops},
+    {heading:'Farm Management'},
     {key:'health', label:'Animal Health', icon:NAV_ICONS.health},
     {key:'breeding', label:'Breeding & Reproduction', icon:NAV_ICONS.breeding},
-    {key:'production', label:'Production', icon:NAV_ICONS.production},
+    {key:'production', label:'Production Management', icon:NAV_ICONS.production},
     {key:'stock-group', label:'Feed & Inventory', icon:NAV_ICONS.feed, children:[
       {key:'feed', label:'Feed', icon:NAV_ICONS.feed},
       {key:'inventory', label:'Inventory', icon:NAV_ICONS.inventory}
     ]},
-    {heading:'Business'},
+    {heading:'Business & Finance'},
     {key:'customers', label:'Sales & Customers', icon:NAV_ICONS.sales},
-    {key:'suppliers', label:'Suppliers & Purchases', icon:NAV_ICONS.cart},
-    {key:'money-group', label:'Expenses & Income', icon:NAV_ICONS.money, children:[
+    {key:'suppliers', label:'Suppliers & Procurement', icon:NAV_ICONS.cart},
+    {key:'money-group', label:'Finance & Accounting', icon:NAV_ICONS.money, children:[
       {key:'income', label:'Income', icon:NAV_ICONS.income},
       {key:'expenses', label:'Expenses', icon:NAV_ICONS.expenses},
       {key:'finance', label:'Finance & M-Pesa', icon:NAV_ICONS.finance},
       {key:'payroll', label:'Salaries & Payroll', icon:NAV_ICONS.payroll}
     ]},
     {key:'reports', label:'Reports & Analytics', icon:NAV_ICONS.reports},
-    {heading:'Team'},
+    {heading:'People & Workforce'},
     {key:'mypay', label:'Salary & Benefits', icon:NAV_ICONS.payroll},
-    {key:'team-group', label:'Team', icon:NAV_ICONS.team, children:[
+    {key:'team-group', label:'Team & Workforce', icon:NAV_ICONS.team, children:[
       {key:'team', label:'Manage team', icon:NAV_ICONS.team},
       {key:'directory', label:'Team directory', icon:NAV_ICONS.directory},
       {key:'attendance', label:'Attendance', icon:NAV_ICONS.calendar},
@@ -1278,11 +1279,45 @@
       {key:'messages', label:'Messages', icon:NAV_ICONS.messages},
       {key:'signoffs', label:'Pending signatures', icon:NAV_ICONS.signoffs}
     ]},
+    {key:'careers', label:'Careers & Recruitment', icon:NAV_ICONS.careers},
+    {heading:'Administration'},
     {key:'about', label:'About the farm', icon:NAV_ICONS.about},
-    {key:'careers', label:'Careers', icon:NAV_ICONS.careers},
     {key:'contact', label:'Contact us', icon:NAV_ICONS.contact},
-    {key:'settings', label:'Settings', icon:NAV_ICONS.settings}
+    {key:'settings', label:'Farm Settings', icon:NAV_ICONS.settings}
   ];
+  // Visual identity per module: a colour pair used by the sidebar icon
+  // chip, the page-title badge and the small category label above each
+  // page title. Purely presentational.
+  var NAV_TONE = {
+    overview:'gold', sector:'gold', switch:'silver',
+    'poultry-group':'amber', flock:'amber', eggs:'amber', sensors:'amber',
+    livestock:'blue', crops:'leaf', health:'coral', breeding:'violet',
+    production:'emerald', 'stock-group':'leaf', feed:'leaf', inventory:'teal',
+    customers:'gold', suppliers:'teal', 'money-group':'emerald', income:'emerald',
+    expenses:'coral', finance:'emerald', payroll:'gold', reports:'indigo',
+    mypay:'gold', 'team-group':'indigo', team:'indigo', directory:'blue', attendance:'teal',
+    duties:'amber', leave:'violet', performance:'indigo', messages:'blue', signoffs:'violet',
+    careers:'amber', about:'emerald', contact:'blue', settings:'silver', trash:'silver'
+  };
+  var SECTOR_TONE = { poultry:'amber', crops:'leaf', 'livestock-cattle':'blue', 'livestock-horses':'brown',
+    'livestock-goatsheep':'violet', 'livestock-pigs':'pink', 'livestock-rabbits':'teal' };
+  // Small square photos (the farm's own) for the main animal sectors.
+  var NAV_THUMB = { poultry:'images/icons-hensIcon.jpg', 'livestock-cattle':'images/icons-cattleIcon.jpg',
+    'livestock-horses':'images/icons-horseIcon.jpg', 'poultry-group':'images/icons-hensIcon.jpg' };
+  // Which group heading a page sits under — shown as the small label
+  // above its title.
+  var PAGE_GROUP = {
+    overview:'Farm overview', sector:'Livestock Operations', flock:'Livestock Operations · Poultry', eggs:'Livestock Operations · Poultry',
+    sensors:'Livestock Operations · Poultry', livestock:'Livestock Operations', crops:'Livestock Operations',
+    health:'Farm Management', breeding:'Farm Management', production:'Farm Management', feed:'Farm Management · Feed & Inventory',
+    inventory:'Farm Management · Feed & Inventory', customers:'Business & Finance', suppliers:'Business & Finance',
+    income:'Business & Finance · Finance & Accounting', expenses:'Business & Finance · Finance & Accounting',
+    finance:'Business & Finance · Finance & Accounting', payroll:'Business & Finance · Finance & Accounting',
+    reports:'Business & Finance', mypay:'People & Workforce', team:'People & Workforce', directory:'People & Workforce',
+    attendance:'People & Workforce', duties:'People & Workforce', leave:'People & Workforce', performance:'People & Workforce',
+    messages:'People & Workforce', signoffs:'People & Workforce', careers:'People & Workforce',
+    about:'Administration', contact:'Administration', settings:'Administration', trash:'Administration'
+  };
   // Phone bottom bar: a short list of the most-used destinations plus
   // "More", which slides the full sidebar in as a drawer.
   function mobilePrimaryNav(){
@@ -1359,6 +1394,12 @@
       return t('title.'+item.key, item.label);
     }
     function navIcon(item){ return item.icon; }
+    function navTone(item){ return ' tone-'+((item.sectorKey && SECTOR_TONE[item.sectorKey]) || NAV_TONE[item.key] || 'emerald'); }
+    function navIcoHtml(item){
+      var thumb = NAV_THUMB[item.sectorKey || item.key] || (item.key==='livestock' && ui.sector ? NAV_THUMB[ui.sector] : null);
+      return thumb ? '<span class="nav-ico nav-thumb"><img src="'+thumb+'" alt="" loading="lazy" decoding="async"></span>' : '<span class="nav-ico">'+navIcon(item)+'</span>';
+    }
+    var NAV_CHEV = '<svg class="nav-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
     function lockHtml(key){ return guestLocked(key) ? '<span class="nav-lock" title="Sign in to view">'+LOCK_SVG+'</span>' : ''; }
     function groupLocked(g){ return !currentUser && g.children.every(function(c){ return guestLocked(c.key); }); }
     // Which group is open: the one holding the current page whenever the
@@ -1372,10 +1413,10 @@
       if(g.heading!==undefined) return '<li class="nav-section-label">'+esc(t('nav.'+g.heading.toLowerCase(), g.heading))+'</li>';
       if(!g.children){
         var gAct = !g.action && ui.section===g.key;
-        return '<li><button class="nav-item '+(gAct?'active':'')+(g.cls?' '+g.cls:'')+(guestLocked(g.key)?' nav-locked':'')+'" data-nav-section="'+g.key+'" data-action="'+(g.action||'nav:'+g.key)+'"'+(gAct?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(g)+'</span>'+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span>'+lockHtml(g.key)+'</button></li>';
+        return '<li><button class="nav-item '+(gAct?'active':'')+(g.cls?' '+g.cls:'')+(guestLocked(g.key)?' nav-locked':'')+navTone(g)+'" data-nav-section="'+g.key+'" data-action="'+(g.action||'nav:'+g.key)+'"'+(gAct?' aria-current="page"':'')+'>'+navIcoHtml(g)+badgeHtml(badgeFor(g.key))+'<span class="nav-label">'+esc(navT(g))+'</span>'+lockHtml(g.key)+(g.chev?NAV_CHEV:'')+'</button></li>';
       }
       var kidsHtml = g.children.map(function(c){
-        return '<li><button class="nav-item nav-item-sub '+(ui.section===c.key?'active':'')+(guestLocked(c.key)?' nav-locked':'')+'" data-nav-section="'+c.key+'" data-action="nav:'+c.key+'"'+(ui.section===c.key?' aria-current="page"':'')+'><span class="nav-ico">'+navIcon(c)+'</span>'+badgeHtml(badgeFor(c.key))+'<span class="nav-label">'+esc(navT(c))+'</span>'+lockHtml(c.key)+'</button></li>';
+        return '<li><button class="nav-item nav-item-sub '+(ui.section===c.key?'active':'')+(guestLocked(c.key)?' nav-locked':'')+navTone(c)+'" data-nav-section="'+c.key+'" data-action="nav:'+c.key+'"'+(ui.section===c.key?' aria-current="page"':'')+'>'+navIcoHtml(c)+badgeHtml(badgeFor(c.key))+'<span class="nav-label">'+esc(navT(c))+'</span>'+lockHtml(c.key)+'</button></li>';
       }).join('');
       // Collapsible group: only one open at a time. The group holding
       // the page you're on opens by itself; tap a header to toggle it.
@@ -1383,8 +1424,8 @@
       var open = navOpenGroup===g.key;
       var groupBadge = open ? 0 : g.children.reduce(function(a,c){ return a+badgeFor(c.key); }, 0);
       return '<li class="nav-group'+(open?' open':'')+(hasActive?' has-active':'')+'">'+
-        '<button type="button" class="nav-group-head'+(groupLocked(g)?' nav-locked':'')+'" data-action="nav-toggle-group:'+g.key+'" aria-expanded="'+(open?'true':'false')+'">'+
-          '<span class="nav-ico">'+g.icon+'</span>'+badgeHtml(groupBadge)+'<span class="nav-label">'+esc(navT(g))+'</span>'+(groupLocked(g)?'<span class="nav-lock" title="Sign in to view">'+LOCK_SVG+'</span>':'')+
+        '<button type="button" class="nav-group-head'+(groupLocked(g)?' nav-locked':'')+navTone(g)+'" data-action="nav-toggle-group:'+g.key+'" aria-expanded="'+(open?'true':'false')+'">'+
+          navIcoHtml(g)+badgeHtml(groupBadge)+'<span class="nav-label">'+esc(navT(g))+'</span>'+(groupLocked(g)?'<span class="nav-lock" title="Sign in to view">'+LOCK_SVG+'</span>':'')+
           '<svg class="nav-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'+
         '</button>'+
         '<div class="nav-sublist-wrap"><ul class="nav-sublist">'+kidsHtml+'</ul></div></li>';
@@ -1438,8 +1479,11 @@
   }
   function accountFootHTML(){
     if(currentUser){
-      return '<div style="margin-bottom:2px"><span class="role-pill '+(isAdminLevel()?'admin':'')+'">'+esc(roleLabel(currentUser))+'</span>'+
-        '<div class="hint" style="margin:6px 0 8px; word-break:break-all">'+esc(currentUser.email||'')+'</div>'+
+      var who = currentUser.displayName || (currentUser.email||'').split('@')[0] || 'You';
+      var ini = who.split(/[\s._-]+/).filter(Boolean).slice(0,2).map(function(w){ return w[0]; }).join('').toUpperCase() || '?';
+      return '<div style="margin-bottom:2px"><div class="rail-user"><span class="rail-avatar" aria-hidden="true">'+esc(ini)+'<i class="rail-online"></i></span>'+
+        '<span class="rail-user-text"><b>'+esc(who)+'</b><span class="role-pill '+(isAdminLevel()?'admin':'')+'">'+esc(roleLabel(currentUser))+'</span></span></div>'+
+        '<div class="hint rail-email" style="margin:6px 0 8px; word-break:break-all">'+esc(currentUser.email||'')+'</div>'+
         '<button class="btn ghost sm" data-action="signout" style="width:100%">'+t('btn.signout','Sign out')+'</button></div>';
     }
     if(guestMode){
@@ -1460,8 +1504,66 @@
       '<p class="hint">You\'re browsing as a guest. You can read about the farm, see open jobs and contact us. Farm records are for the Kenokip Farm team — sign in to see them.</p>'+
       '<button class="btn primary" data-action="guest-signin">'+t('btn.signin','Sign in')+'</button></div>';
   }
+  // Page titles and subtitles (English). Only the wording shown at the
+  // top of each page changes; what the page does stays the same. Pages
+  // whose subtitle depends on the person's role keep their own.
+  var PAGE_COPY = {
+    overview:{ title:'Farm Dashboard', sub:'Your whole farm at a glance: every sector, every figure, straight from your records' },
+    breeding:{ title:'Breeding &amp; Reproduction', sub:'Matings, pregnancies, hatching and births across every species on the farm' },
+    production:{ title:'Production Management', sub:'Eggs, milk and other yields, with daily trends and totals' },
+    suppliers:{ title:'Suppliers &amp; Procurement', sub:'Who you buy from, what you bought and what you still owe' },
+    inventory:{ title:'Inventory &amp; Supplies', sub:'Medicines, vaccines, equipment and farm supplies in one register' },
+    flock:{ title:'Flock Management', sub:'Your birds by age and gender, batch by batch' },
+    eggs:{ title:'Egg Production', sub:'Daily collection, tallied up by day, week and month' },
+    feed:{ title:'Feed Management', sub:'Consumption, cost and feed-per-egg efficiency' },
+    crops:{ title:'Crop Production', sub:'Planting, harvest and sales, the essentials' },
+    sensors:{ title:'Poultry House Monitor', sub:'Live readings from the poultry house' },
+    health:{ title:'Animal Health', sub:'Vaccinations, deworming, treatments &amp; vet visits for every animal' },
+    reports:{ title:'Reports &amp; Analytics', sub:'Profit and loss, performance charts and printable summaries' },
+    expenses:{ title:'Farm Expenses', sub:'Everything the farm spends, sorted by category' },
+    income:{ title:'Farm Income', sub:'Money coming in, sorted by category' },
+    customers:{ title:'Sales &amp; Customer Management', sub:'Track farm sales, manage customer relationships and follow up outstanding payments' },
+    payroll:{ title:'Salaries &amp; Payroll' },
+    mypay:{ title:'Salary &amp; Benefits' },
+    careers:{ title:'Careers &amp; Recruitment' },
+    contact:{ title:'Contact Us' },
+    finance:{ title:'Finance &amp; M-Pesa', sub:'The poultry business account, with M-Pesa payments and balances' },
+    about:{ title:'About Kenokip Farm', sub:'The story behind the farm' },
+    settings:{ title:'Farm Administration', sub:'Farm setup, currencies, categories, backups and your account', signedIn:true },
+    trash:{ title:'Recycle Bin', sub:'Deleted records, recoverable for 30 days' },
+    team:{ title:'People &amp; Workforce', sub:'Team accounts, approvals, access and the activity log' },
+    messages:{ title:'Team Messages' },
+    signoffs:{ title:'Pending Signatures' },
+    directory:{ title:'Team Directory', sub:'Everyone on the farm, by department and role' },
+    attendance:{ title:'Attendance' },
+    leave:{ title:'Leave Management' },
+    duties:{ title:'Duties &amp; Tasks' },
+    performance:{ title:'Performance Reviews' }
+  };
+  var SECTOR_COPY = {
+    poultry:{ title:'Poultry Operations', sub:'Manage your flocks, egg production, feeding, breeding and daily poultry activities' },
+    'livestock-cattle':{ title:'Dairy Cattle Operations', sub:'Your herd, milk production, breeding, calving and calf feeding' },
+    'livestock-horses':{ title:'Horse Operations', sub:'Your horses and foals, breeding, sales and herd records' },
+    'livestock-goatsheep':{ title:'Goats &amp; Sheep Operations', sub:'Your flock of goats and sheep, breeding, sales and losses' },
+    crops:{ title:'Crop Operations', sub:'Planting, harvest and sales across your fields' }
+  };
   function topbarHTML(title,sub,right,icon){
-    return '<div style="display:flex; align-items:center; gap:14px">'+(icon?'<div class="pic-badge lg">'+icon+'</div>':'')+'<div><h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+bellHtml()+(right||'')+'</div>';
+    var sec = ui.section, en = uiLang()!=='sw', tone, kicker;
+    if(sec==='sector' && ui.sector){
+      var sc = SECTOR_COPY[ui.sector], sm = sectorMeta(ui.sector);
+      if(en && sc){ title = sc.title; sub = sc.sub; }
+      else if(en && sm){ title = esc(sectorPlainLabel(sm))+' Operations'; }
+      tone = SECTOR_TONE[ui.sector] || 'gold';
+      kicker = 'Livestock Operations';
+    } else {
+      var pc = en && PAGE_COPY[sec];
+      if(pc){ title = pc.title || title; if(pc.sub && (!pc.signedIn || currentUser)) sub = pc.sub; }
+      tone = NAV_TONE[sec] || 'emerald';
+      kicker = PAGE_GROUP[sec];
+      if(sec==='overview' && sectorMode() && !ui.sector) kicker = 'Whole farm';
+    }
+    return '<div class="tb-head">'+(icon?'<div class="pic-badge lg tb-badge tone-'+tone+'">'+icon+'</div>':'')+
+      '<div class="tb-text">'+(kicker && en ? '<div class="tb-kicker tone-'+tone+'">'+esc(kicker)+'</div>' : '')+'<h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+bellHtml()+(right||'')+'</div>';
   }
   function periodSegment(sectionKey){
     var cur = ui.periods[sectionKey];
@@ -1721,13 +1823,106 @@
       });
     });
   }
+  // Card section headings get a small coloured icon chip matched to
+  // what the section is about (eggs amber, health coral, money emerald…).
+  var SECTION_HEAD_RULES = [
+    [/your account|profile|your name|about you/i, 'team', 'indigo'],
+    [/farm rules|working hours|rules/i, 'calendar', 'teal'],
+    [/supplier|purchase|procure/i, 'cart', 'teal'],
+    [/egg/i, 'eggs', 'amber'],
+    [/milk|dairy|\bcows?\b|cattle|calf|calv|heifer|bull|\banimal/i, 'livestock', 'blue'],
+    [/\bpigs?\b|piglet|\bsow\b/i, 'livestock', 'pink'],
+    [/rabbit|\bkits?\b/i, 'livestock', 'teal'],
+    [/horse|foal|stable/i, 'livestock', 'brown'],
+    [/goat|sheep/i, 'livestock', 'violet'],
+    [/vaccin|treat|deworm|vet\b|vets\b|medic|health|sick|mortal|loss/i, 'health', 'coral'],
+    [/breed|mating|pregnan|hatch|birth|incubat/i, 'breeding', 'violet'],
+    [/flock|bird|chick|layer|broiler|\bhens?\b|poultry|batch|grower/i, 'flock', 'amber'],
+    [/feed/i, 'feed', 'leaf'],
+    [/crop|harvest|plant|field/i, 'crops', 'leaf'],
+    [/inventory|stock|supplies|store/i, 'inventory', 'teal'],
+    [/payroll|salar|payslip|wage/i, 'payroll', 'gold'],
+    [/expense|spend|cost|bill/i, 'expenses', 'coral'],
+    [/income|revenue/i, 'income', 'emerald'],
+    [/sale|sold|customer|buyer|invoice|credit|owed|debt/i, 'sales', 'gold'],
+    [/m-?pesa|bank|cash|balance|finance|money|payment|transaction|account|profit/i, 'finance', 'emerald'],
+    [/security|password|sign-?in|2-step|two-step|authenticat|access|lock|device|session|pin\b/i, 'shield', 'forest'],
+    [/backup|restore|export|import|recover/i, 'inventory', 'silver'],
+    [/setting|preference|currenc|categor|appearance|language|theme|setup|sector/i, 'settings', 'silver'],
+    [/team|staff|employee|people|member|department|directory|role/i, 'team', 'indigo'],
+    [/attendance|leave|calendar|upcoming|schedule|due|reminder|today/i, 'calendar', 'teal'],
+    [/message|notification|alert|announce/i, 'alert', 'blue'],
+    [/report|analytic|trend|performance|chart|summary|overview|figures|production|yield/i, 'reports', 'indigo'],
+    [/activity|recent|history|log\b|audit/i, 'calendar', 'blue']
+  ];
+  function decorateSectionHeads(root){
+    if(!root) return;
+    root.querySelectorAll('.card-title > h3').forEach(function(h){
+      if(h.querySelector('.sec-ico') || (h.firstElementChild && h.firstElementChild.tagName==='svg')) return;
+      var txt = h.textContent || '';
+      for(var i=0;i<SECTION_HEAD_RULES.length;i++){
+        var r = SECTION_HEAD_RULES[i];
+        if(r[0].test(txt)){
+          var svg = r[1]==='shield' ? ICONS.shield : NAV_ICONS[r[1]];
+          if(!svg) return;
+          var span = document.createElement('span');
+          span.className = 'sec-ico tone-'+r[2]; span.setAttribute('aria-hidden','true'); span.innerHTML = svg;
+          h.insertBefore(span, h.firstChild); h.classList.add('has-sec-ico');
+          return;
+        }
+      }
+    });
+  }
+  // Key money columns stand out: amounts still owed in amber, money
+  // received in emerald. Colour only; the numbers are untouched.
+  function decorateValueColumns(root){
+    if(!root) return;
+    root.querySelectorAll('table').forEach(function(tb){
+      if(tb.dataset.valCols) return; tb.dataset.valCols = '1';
+      var ths = tb.querySelectorAll('thead th'); if(!ths.length) return;
+      var cols = [];
+      ths.forEach(function(th, i){
+        var t = (th.textContent||'').toLowerCase();
+        if(/still owes|owed|outstanding|unpaid|balance due/.test(t)) cols.push([i,'val-owed']);
+        else if(/total spent|income|revenue|received|amount paid/.test(t)) cols.push([i,'val-in']);
+      });
+      if(!cols.length) return;
+      tb.querySelectorAll('tbody tr').forEach(function(tr){
+        cols.forEach(function(c){
+          var td = tr.children[c[0]]; if(!td) return;
+          var txt = td.textContent||'';
+          if(/[1-9]/.test(txt.replace(/[^0-9]/g,''))) td.classList.add(c[1]);
+        });
+      });
+    });
+  }
+  // Form windows: the heading gets the same coloured chip as the
+  // matching page section (Register cow → blue, Add income → gold…).
+  function decorateModalHead(root){
+    var h = root && root.querySelector('.modal > .modal-head > h3');
+    if(!h || h.querySelector('.sec-ico')) return;
+    var txt = h.textContent || '';
+    for(var i=0;i<SECTION_HEAD_RULES.length;i++){
+      var r = SECTION_HEAD_RULES[i];
+      if(r[0].test(txt)){
+        var svg = r[1]==='shield' ? ICONS.shield : NAV_ICONS[r[1]];
+        if(!svg) return;
+        h.insertAdjacentHTML('afterbegin', '<span class="sec-ico tone-'+r[2]+'" aria-hidden="true">'+svg+'</span>');
+        h.classList.add('has-sec-ico');
+        h.closest('.modal').classList.add('modal-tone','tone-'+r[2]);
+        return;
+      }
+    }
+  }
   function decorateSideTabs(bar){
     Array.prototype.forEach.call(bar.querySelectorAll('.card-tab'), function(b){
       if(b.querySelector('.ct-ico')) return;
       var lbl = b.textContent, key = 'settings';
       for(var i=0;i<SIDE_TAB_ICONS.length;i++){ if(SIDE_TAB_ICONS[i][0].test(lbl)){ key = SIDE_TAB_ICONS[i][1]; break; } }
       var svg = (key==='shield' ? ICONS.shield : NAV_ICONS[key]) || NAV_ICONS.settings || '';
-      if(svg) b.insertAdjacentHTML('afterbegin', '<span class="ct-ico" aria-hidden="true">'+svg+'</span>');
+      var tone = 'emerald';
+      for(var j=0;j<SECTION_HEAD_RULES.length;j++){ if(SECTION_HEAD_RULES[j][0].test(lbl)){ tone = SECTION_HEAD_RULES[j][2]; break; } }
+      if(svg) b.insertAdjacentHTML('afterbegin', '<span class="ct-ico tone-'+tone+'" aria-hidden="true">'+svg+'</span>');
     });
   }
 
@@ -1811,6 +2006,8 @@
     var firstStats = document.querySelector('#panel .grid.stats');
     if(firstStats) firstStats.classList.add('stats-hero');
     decorateNameColumns(document.getElementById('panel'));
+    decorateSectionHeads(document.getElementById('panel'));
+    decorateValueColumns(document.getElementById('panel'));
     var firstKpis = document.querySelector('#panel .kpi-grid');
     if(firstKpis) firstKpis.classList.add('stats-hero');
     // Pages with many sections (Settings) list them down the side on wide
@@ -1929,7 +2126,7 @@
     'title.flock-group':'Kumbukumbu za Shamba', 'title.money-group':'Mapato na Matumizi', 'title.team-group':'Timu',
     'title.dashboard':'Dashibodi', 'title.poultry-group':'Kuku', 'title.livestock':'Mifugo', 'title.crops':'Mazao',
     'title.breeding':'Uzalishaji wa Mifugo', 'title.production':'Uzalishaji', 'title.stock-group':'Chakula na Bidhaa',
-    'title.inventory':'Bidhaa', 'title.sensors':'Banda la Kuku', 'nav.farm':'Shamba', 'nav.business':'Biashara', 'nav.team':'Timu',
+    'title.inventory':'Bidhaa', 'title.sensors':'Banda la Kuku', 'nav.farm':'Shamba', 'nav.business':'Biashara', 'nav.team':'Timu', 'nav.livestock operations':'Mifugo', 'nav.farm management':'Usimamizi wa Shamba', 'nav.business & finance':'Biashara na Fedha', 'nav.people & workforce':'Wafanyakazi', 'nav.administration':'Utawala',
     'greet.morning':'Habari za asubuhi', 'greet.morning.note':'Ni wakati wa kuangalia kundi na kukusanya mayai ya asubuhi.',
     'greet.afternoon':'Habari za mchana', 'greet.afternoon.note':'Tunatumaini siku inaendelea vizuri shambani.',
     'greet.evening':'Habari za jioni', 'greet.evening.note':'Kumaliza siku — kundi limefanyaje?',
@@ -2507,22 +2704,22 @@
   // then business and team as usual.
   function navGroupsForContext(){
     if(!sectorMode()) return NAV_GROUPS;
-    var bizAt = NAV_GROUPS.findIndex(function(g){ return g.heading==='Business'; });
+    var bizAt = NAV_GROUPS.findIndex(function(g){ return g.heading==='Business & Finance'; });
     var shared = NAV_GROUPS.slice(bizAt);
     var care = NAV_GROUPS.filter(function(g){ return ['health','breeding','production','stock-group'].indexOf(g.key)!==-1; });
     if(!ui.sector){
-      return [Object.assign({}, NAV_GROUPS[0], {label:'Whole farm'}), {heading:'Sectors'}]
-        .concat(availableSectors().map(function(s){ return {key:'sector', label:sectorPlainLabel(s), icon:sectorNavIcon(s), action:'select-sector:'+s.key, always:true}; }))
-        .concat([{heading:'Farm-wide'}], care, shared);
+      return [Object.assign({}, NAV_GROUPS[0], {label:'Whole farm'}), {heading:'Livestock Operations'}]
+        .concat(availableSectors().map(function(s){ return {key:'sector', label:sectorPlainLabel(s), icon:sectorNavIcon(s), action:'select-sector:'+s.key, always:true, sectorKey:s.key, chev:true}; }))
+        .concat([{heading:'Farm Management'}], care, shared);
     }
     var s = sectorMeta(ui.sector);
     var own = sectorOwnSections(ui.sector).map(function(k){ return navItemByKey(k); }).filter(Boolean);
     return [
       {key:'overview', label:'Whole farm', icon:NAV_ICONS.dashboard, action:'sector-all', always:true, cls:'nav-back-farm'},
-      {key:'sector', label:sectorPlainLabel(s)+' dashboard', icon:sectorNavIcon(s)},
+      {key:'sector', label:sectorPlainLabel(s)+' dashboard', icon:sectorNavIcon(s), sectorKey:s.key},
       {key:'switch', label:'Switch sector', icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>', action:'switch-sector', always:true},
       {heading:sectorPlainLabel(s)}
-    ].concat(own, [{heading:'Care & stock'}], care, shared);
+    ].concat(own, [{heading:'Farm Management'}], care, shared);
   }
   function sectorSwitchHtml(){
     var cur = ui.sector;
@@ -16268,6 +16465,7 @@
     // scoped to modal content (mostly static labels) rather than the
     // data-bearing panels (which can contain a farmer's own note text).
     root.innerHTML = '<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">'+swTranslateFragment(html)+'</div></div>';
+    decorateModalHead(root);
     var first = root.querySelector('input,select,textarea') || root.querySelector('button');
     if(first) first.focus();
   }
