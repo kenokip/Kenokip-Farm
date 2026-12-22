@@ -24,7 +24,7 @@ async function boot(browser, who){
   const o = await boot(browser, 'owner'), p = o.page;
   const rail = () => p.textContent('#rail'), section = () => p.evaluate(() => document.getElementById('main-content').getAttribute('data-section'));
   let r = await rail();
-  ok(r.includes('Sectors') && r.includes('Poultry') && r.includes('Dairy Cattle') && r.includes('Farm-wide'), 'Whole farm menu lists the sectors and farm-wide pages');
+  ok(r.includes('Livestock Operations') && r.includes('Poultry') && r.includes('Dairy Cattle') && r.includes('Farm Management'), 'Whole farm menu lists the sectors and farm-wide pages');
   ok(!r.includes('Flock & batches') && !r.includes('Egg production') && r.includes('Animal Health') && r.includes('Reports'), 'Whole farm menu hides sector-only pages, keeps shared ones');
   await p.click('#panel .dash-sector[data-action="select-sector:poultry"]'); await p.waitForTimeout(500);
   ok(await section()==='sector', 'choosing Poultry opens the Poultry dashboard');
@@ -61,7 +61,7 @@ async function boot(browser, who){
   ok(await p.evaluate(() => { const s = document.querySelector('[data-change="health-filter:group"]'); return !s || s.value==='cattle'; }), 'Animal Health opens filtered to cattle');
   // Back to whole farm; a poultry page opens the poultry workspace
   await o.act('sector-all'); await p.waitForTimeout(300);
-  ok(await section()==='overview' && (await rail()).includes('Sectors'), 'Whole farm returns the main menu');
+  ok(await section()==='overview' && (await rail()).includes('Livestock Operations'), 'Whole farm returns the main menu');
   await o.act('nav:eggs'); await p.waitForTimeout(300);
   ok((await rail()).includes('Poultry dashboard'), 'opening Eggs from the Whole farm enters the Poultry workspace');
   await o.act('open-notices'); await p.waitForTimeout(300);
