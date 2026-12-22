@@ -662,6 +662,25 @@ service cloud.firestore {
       allow read: if isAdminLevel();
       allow write: if false;
     }
+    // Automated reports (functions/reports.js). Settings, scheduler health
+    // and delivery history: owner / co-admin read; only Cloud Functions
+    // write. Delivery records hold a masked address and the outcome only —
+    // never report contents. Run markers are server-only.
+    match /meta/reportSettings {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /meta/reportStatus {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /reportDeliveries/{id} {
+      allow read: if isAdminLevel();
+      allow write: if false;
+    }
+    match /reportRuns/{id} {
+      allow read, write: if false;
+    }
     // Backup health (functions/farmsettings.js): last app backup and its
     // read-back check, last daily export, last morning check. Server-only.
     match /meta/backupStatus {

@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v63';
+  var APP_VERSION = 'v64';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -14015,7 +14015,229 @@
         '<p class="hint">Money figures are only included for the owner, co-admin and Financial Staff.</p>'+
         '<div class="modal-foot" style="justify-content:flex-start; flex-wrap:wrap"><button type="button" class="btn" data-action="summary-test:daily">Send me today\'s summary now</button><button type="button" class="btn" data-action="summary-test:weekly">Send me last week\'s</button>'+(owner?'<button class="btn primary" type="submit">Save</button>':'')+'</div>'+
       '</form></div>' : '';
-    return monthCard+entCard+perfCard+expCard+sumCard;
+    void sumCard; // replaced by Automated reports (old card kept out of the page)
+    return monthCard+entCard+perfCard+expCard+autoReportsHTML();
+  }
+  /* ============================= AUTOMATED REPORTS & EMAIL SETTINGS ============================= */
+  // Reports → Automated reports & email. Owner / co-admin only.
+  // Everything is checked again on the server (functions/reports.js):
+  //  - the sender identity and the owner's private daily / weekly reports:
+  //    owner only;
+  //  - the monthly team report: owner and co-administrator.
+  // Settings, scheduler health and delivery history are read here; only
+  // Cloud Functions write them. No mail password ever reaches the app.
+  var RS_SECTIONS = {
+    daily: [['overview','Daily farm overview'],['livestock','Livestock operations'],['feed','Feed & inventory'],['sales','Sales & customers'],['finance','Finance'],['team','Team & workforce'],['alerts','Alerts & recommendations']],
+    monthly: [['livestock','Livestock performance'],['production','Production'],['sales','Sales & customers'],['feed','Feed & inventory'],['finance','Major expenses & costs'],['activities','Completed activities'],['team','Workforce'],['challenges','Challenges'],['plans','Plans for next month']]
+  };
+  var RS_TIER = { full:'Full (owner & administrators)', manager:'Managers (no expenses or balances)', general:'Team (no money figures)' };
+  var rs = { settings:null, status:null, deliveries:[], team:null, teamLoading:false, started:false };
+  function rsDefaults(d){
+    d = d || {};
+    var id = Object.assign({ senderName:'Kenokip Farm', senderEmail:'info@kenokipfarm.co.ke', replyTo:'enock@kenokipfarm.co.ke', smtpHost:'', smtpPort:465 }, d.identity||{});
+    var daily = Object.assign({ enabled:true, time:'19:00', recipient:'enock@kenokipfarm.co.ke', pdf:true, sections:{} }, d.daily||{});
+    var monthly = Object.assign({ enabled:true, day:1, time:'08:00', pdf:true, recipients:null, sections:{} }, d.monthly||{});
+    var weekly = Object.assign({ enabled:false, time:'07:00', recipient:daily.recipient }, d.weekly||{});
+    return { identity:id, daily:daily, monthly:monthly, weekly:weekly, weeklyTeamDigest:d.weeklyTeamDigest===true, saved:!!d.updatedAtMs, updatedAtMs:d.updatedAtMs };
+  }
+  function ensureReportSettingsSync(){
+    if(rs.started || !db || !isAdminLevel()) return;
+    rs.started = true;
+    var again = function(){ rs.started = false; };
+    db.collection('meta').doc('reportSettings').onSnapshot(function(d){ rs.settings = d.exists ? d.data() : {}; if(ui.section==='reports') render(); }, again);
+    db.collection('meta').doc('reportStatus').onSnapshot(function(d){ rs.status = d.exists ? d.data() : {}; if(ui.section==='reports') render(); }, function(){});
+    db.collection('reportDeliveries').orderBy('atMs','desc').limit(60).onSnapshot(function(snap){
+      rs.deliveries = []; snap.forEach(function(x){ rs.deliveries.push(Object.assign({id:x.id}, x.data())); });
+      if(ui.section==='reports') render();
+    }, function(){});
+  }
+  function loadReportRecipients(force){
+    if((rs.team && !force) || rs.teamLoading || !(window.firebase && firebase.functions)) return;
+    rs.teamLoading = true;
+    firebase.functions().httpsCallable('getReportRecipients')({}).then(function(r){ rs.team = r.data || null; }).catch(function(){ rs.team = { error:true }; })
+      .then(function(){ rs.teamLoading = false; if(ui.section==='reports') render(); });
+  }
+  function rsWhen(ms){ return ms ? fmtDate(new Date(ms),{day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '—'; }
+  function rsPill(st){
+    var m = { accepted:['good','Accepted by mail server'], sending:['info','Sending'], failed:['warn','Failed — will retry'], 'failed-final':['bad','Failed'], skipped:['', 'Not sent'] }[st] || ['', st||'—'];
+    return '<span class="status '+m[0]+'">'+esc(m[1])+'</span>';
+  }
+  function rsChecks(kind, map, dis){
+    return '<div class="rs-checks">'+RS_SECTIONS[kind].map(function(s){ return '<label class="perm-check"><input type="checkbox" name="sec-'+s[0]+'" '+(map && map[s[0]]===false ? '' : 'checked')+dis+'> '+esc(s[1])+'</label>'; }).join('')+'</div>';
+  }
+  function rsTimeOpts(sel){ var o = []; for(var h=5; h<=22; h++){ ['00','30'].forEach(function(m){ var v = pad2(h)+':'+m; o.push('<option value="'+v+'" '+(v===sel?'selected':'')+'>'+to12(v)+'</option>'); }); } if(o.join('').indexOf('"'+sel+'"')===-1) o.unshift('<option value="'+esc(sel)+'" selected>'+esc(to12(sel))+'</option>'); return o.join(''); }
+  function autoReportsHTML(){
+    if(!isAdminLevel()) return '';
+    ensureReportSettingsSync();
+    loadReportRecipients(false);
+    var S = rsDefaults(rs.settings), owner = isAdmin(), dis = owner ? '' : ' disabled', st = rs.status || {}, chk = st.emailCheck;
+    // Scheduler health: it runs every 15 minutes.
+    var lastRun = st.lastRunAtMs || 0, stale = lastRun && Date.now() - lastRun > 60*60*1000;
+    var sched = !lastRun ? '<span class="status">Not running yet — the reportScheduler function has not been deployed</span>'
+      : (st.lastError && (st.lastErrorAtMs||0) >= (st.lastOkAtMs||0) ? '<span class="status bad">Last run failed: '+esc(st.lastError)+'</span>'
+      : (stale ? '<span class="status warn">Last ran '+rsWhen(lastRun)+' — more than an hour ago</span>' : '<span class="status good">Running · last check '+rsWhen(lastRun)+'</span>'));
+    var dnsRow = function(label, okv, txt){ return '<tr><td>'+label+'</td><td>'+(okv ? '<span class="status good">Found</span>' : '<span class="status bad">Not found</span>')+'</td><td class="hint" style="word-break:break-all">'+esc(txt||'')+'</td></tr>'; };
+    var check = chk ? '<div class="table-wrap" style="margin-top:8px"><table><tbody>'+
+        '<tr><td>Mailbox login</td><td>'+(chk.account.ok ? '<span class="status good">Working</span>' : '<span class="status bad">Failed</span>')+'</td><td class="hint">'+esc(chk.account.provider+' · '+(chk.account.account||'')+(chk.account.error ? ' · '+chk.account.error : ''))+'</td></tr>'+
+        '<tr><td>Sender matches login</td><td>'+(chk.account.senderMatchesAccount ? '<span class="status good">Yes</span>' : '<span class="status warn">No</span>')+'</td><td class="hint">'+(chk.account.senderMatchesAccount ? '' : 'The login must be allowed to send as '+esc(chk.account.sender)+' (a "send mail as" alias), or Gmail will replace the From address.')+'</td></tr>'+
+        '<tr><td>Mail host (MX)</td><td>'+(chk.domain.mx && chk.domain.mx.length ? '<span class="status good">'+esc(chk.domain.mailHost)+'</span>' : '<span class="status bad">None</span>')+'</td><td class="hint">'+esc((chk.domain.mx||[]).join(', '))+'</td></tr>'+
+        dnsRow('SPF', !!chk.domain.spf, chk.domain.spf)+dnsRow('DKIM', (chk.domain.dkim||[]).length, (chk.domain.dkim||[]).length ? 'selector: '+chk.domain.dkim.join(', ') : 'No key at the usual selectors — check your mail host\'s DKIM page')+dnsRow('DMARC', !!chk.domain.dmarc, chk.domain.dmarc)+
+        '</tbody></table></div>'+((chk.advice||[]).length ? '<ul class="rs-advice">'+chk.advice.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>' : '')+'<p class="hint">Checked '+rsWhen(chk.checkedAtMs)+'.</p>'
+      : '<p class="hint">Not checked yet. "Check email setup" signs in to the mailbox (without sending) and looks up SPF, DKIM and DMARC for '+esc(S.identity.senderEmail.split('@')[1])+'.</p>';
+    var identity = '<div class="rs-block" id="rs-identity"><div class="card-title"><h3>Email identity</h3><span class="hint">'+(owner?'Only you can change this':'Set by the farm owner')+'</span></div>'+
+      '<form data-form="rs-identity"><div class="field-grid">'+
+        '<div class="field-row"><label>Sender name</label><input class="field" name="senderName" value="'+esc(S.identity.senderName)+'" maxlength="60"'+dis+'></div>'+
+        '<div class="field-row"><label>Sender address</label><input class="field" type="email" name="senderEmail" value="'+esc(S.identity.senderEmail)+'"'+dis+'></div>'+
+        '<div class="field-row"><label>Reply-to (owner reports)</label><input class="field" type="email" name="replyTo" value="'+esc(S.identity.replyTo)+'"'+dis+'></div>'+
+        '<div class="field-row"><label>Mail server <em class="hint">(only if not Google)</em></label><input class="field" name="smtpHost" value="'+esc(S.identity.smtpHost||'')+'" placeholder="e.g. smtp.zoho.com — empty = Gmail"'+dis+'></div>'+
+        '<div class="field-row"><label>Port</label><select class="field" name="smtpPort"'+dis+'>'+[465,587].map(function(p){ return '<option '+(Number(S.identity.smtpPort)===p?'selected':'')+'>'+p+'</option>'; }).join('')+'</select></div>'+
+      '</div>'+
+      '<p class="hint">The mailbox login and password are kept in Firebase secrets on the server (GMAIL_USER / GMAIL_APP_PASSWORD), never in the app. Every automated farm email — reports, notifications, invites — is sent from this identity.</p>'+
+      '<div class="modal-foot" style="justify-content:flex-start; flex-wrap:wrap">'+(owner?'<button class="btn primary" type="submit">Save identity</button>':'')+'<button type="button" class="btn" data-action="rs-check">Check email setup</button><button type="button" class="btn ghost" data-action="send-test-email">Send me a plain test email</button></div></form>'+
+      '<h4 class="fp-sub">Delivery provider status</h4>'+check+'</div>';
+    var daily = owner ? '<div class="rs-block" id="rs-daily"><div class="card-title"><h3>Daily report</h3><span class="hint">Private to the owner</span></div>'+
+      '<form data-form="rs-daily">'+
+        '<label class="perm-check"><input type="checkbox" name="enabled" '+(S.daily.enabled?'checked':'')+'> <strong>Send the daily report</strong> — every evening, covering that farm day</label>'+
+        '<div class="field-grid" style="margin-top:10px"><div class="field-row"><label>Delivery time (Nairobi)</label><select class="field" name="time">'+rsTimeOpts(S.daily.time)+'</select></div>'+
+        '<div class="field-row"><label>Send to</label><input class="field" type="email" name="recipient" value="'+esc(S.daily.recipient)+'"></div></div>'+
+        '<label class="perm-check"><input type="checkbox" name="pdf" '+(S.daily.pdf?'checked':'')+'> Attach the full report as a PDF</label>'+
+        '<h4 class="fp-sub">Sections</h4>'+rsChecks('daily', S.daily.sections, '')+
+        '<div class="modal-foot" style="justify-content:flex-start; flex-wrap:wrap"><button class="btn primary" type="submit">Save daily report</button>'+
+        '<button type="button" class="btn" data-action="rs-preview:daily">Preview today</button><button type="button" class="btn" data-action="rs-test:daily">Send a test (sample data)</button><button type="button" class="btn ghost" data-action="rs-run:daily">Send today\'s report now</button></div>'+
+      '</form></div>' : '<div class="rs-block"><div class="card-title"><h3>Daily report</h3><span class="hint">Private to the owner</span></div><p class="hint">The daily report goes to the farm owner only. Only the owner can see or change it.</p></div>';
+    // Monthly recipients
+    var team = rs.team, recRows = '';
+    if(!team || team.error || !Array.isArray(team.team)){
+      recRows = '<p class="hint">'+(rs.teamLoading ? 'Loading the team…' : (team ? 'Could not load the team list — the report functions may not be deployed yet.' : ''))+'</p>';
+    } else {
+      var conf = S.monthly.recipients, tierOf = {};
+      (conf || []).forEach(function(r){ tierOf[r.uid] = r.tier; });
+      recRows = '<div class="table-wrap"><table class="rs-rec"><thead><tr><th>Send</th><th>Team member</th><th>Edition</th><th>Status</th></tr></thead><tbody>'+team.team.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).map(function(u){
+        var on = conf ? tierOf.hasOwnProperty(u.uid) : u.eligible;
+        var maxI = ['full','manager','general'].indexOf(u.maxTier);
+        var opts = '<option value="auto">Automatic by role — '+esc((RS_TIER[u.maxTier]||'').split(' (')[0]||'—')+'</option>'+['full','manager','general'].filter(function(t,i){ return maxI!==-1 && i>=maxI; }).map(function(t){ return '<option value="'+t+'" '+(tierOf[u.uid]===t?'selected':'')+'>'+esc(RS_TIER[t])+'</option>'; }).join('');
+        return '<tr><td><input type="checkbox" name="rec" value="'+esc(u.uid)+'" '+(on?'checked':'')+(u.eligible?'':' disabled')+' aria-label="Send to '+esc(u.name||'')+'"></td>'+
+          '<td><strong>'+esc(u.name||'—')+'</strong><div class="hint">'+esc(roleLabel({role:u.role, jobTitle:u.jobTitle}))+(u.email?' · '+esc(u.email):'')+'</div></td>'+
+          '<td><select class="field" name="tier-'+esc(u.uid)+'"'+(u.eligible?'':' disabled')+'>'+opts+'</select></td>'+
+          '<td>'+(u.eligible ? '<span class="status good">Can receive</span>' : '<span class="status">'+esc(u.reason)+'</span>')+'</td></tr>';
+      }).join('')+'</tbody></table></div>'+
+      '<p class="hint">'+(conf ? 'Only the ticked people get the monthly report.' : 'Not chosen yet: every active team member with an email address gets their edition. Tick or untick people and save to choose.')+' The edition can be lowered for a person, never raised above their role. Inactive staff and people without an email address are never sent anything.</p>';
+    }
+    var monthly = '<div class="rs-block" id="rs-monthly"><div class="card-title"><h3>Monthly team report</h3><span class="hint">Covers the whole previous calendar month</span></div>'+
+      '<form data-form="rs-monthly">'+
+        '<label class="perm-check"><input type="checkbox" name="enabled" '+(S.monthly.enabled?'checked':'')+'> <strong>Send the monthly report</strong> to the team</label>'+
+        '<div class="field-grid" style="margin-top:10px"><div class="field-row"><label>Day of the month</label><select class="field" name="day">'+[1,2,3,4,5].map(function(d){ return '<option value="'+d+'" '+(Number(S.monthly.day)===d?'selected':'')+'>'+d+(d===1?'st':d===2?'nd':d===3?'rd':'th')+'</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>Delivery time (Nairobi)</label><select class="field" name="time">'+rsTimeOpts(S.monthly.time)+'</select></div></div>'+
+        '<label class="perm-check"><input type="checkbox" name="pdf" '+(S.monthly.pdf?'checked':'')+'> Attach each person\'s edition as a PDF</label>'+
+        '<h4 class="fp-sub">Contents</h4>'+rsChecks('monthly', S.monthly.sections, '')+
+        '<h4 class="fp-sub">Who gets it <button type="button" class="btn sm ghost" data-action="rs-reload-team">Refresh</button></h4>'+recRows+
+        '<div class="modal-foot" style="justify-content:flex-start; flex-wrap:wrap"><button class="btn primary" type="submit">Save monthly report</button>'+
+          '<select class="field" id="rs-tier" style="width:auto">'+['full','manager','general'].map(function(t){ return '<option value="'+t+'">'+esc(RS_TIER[t].split(' (')[0])+' edition</option>'; }).join('')+'</select>'+
+          '<button type="button" class="btn" data-action="rs-preview:monthly">Preview last month</button><button type="button" class="btn" data-action="rs-test:monthly">Send me a test (sample data)</button><button type="button" class="btn ghost" data-action="rs-run:monthly">Send last month\'s report now</button></div>'+
+      '</form></div>';
+    var weekly = owner ? '<div class="rs-block" id="rs-weekly"><div class="card-title"><h3>Weekly report</h3><span class="hint">Optional · owner only</span></div>'+
+      '<form data-form="rs-weekly">'+
+        '<label class="perm-check"><input type="checkbox" name="enabled" '+(S.weekly.enabled?'checked':'')+'> Send me a weekly report every Monday (the Monday–Sunday just ended)</label>'+
+        '<div class="field-grid" style="margin-top:10px"><div class="field-row"><label>Delivery time (Nairobi)</label><select class="field" name="time">'+rsTimeOpts(S.weekly.time)+'</select></div>'+
+        '<div class="field-row"><label>Send to</label><input class="field" type="email" name="recipient" value="'+esc(S.weekly.recipient)+'"></div></div>'+
+        '<label class="perm-check"><input type="checkbox" name="teamDigest" '+(S.weeklyTeamDigest?'checked':'')+'> Also send the team the short Monday "eggs this week" notification (no money figures)</label>'+
+        '<p class="hint">The old weekly summary email to the whole team is replaced by the monthly report. It stops as soon as these settings are saved.</p>'+
+        '<div class="modal-foot" style="justify-content:flex-start"><button class="btn primary" type="submit">Save weekly report</button></div></form></div>' : '';
+    // Delivery history
+    var hist = rs.deliveries.filter(function(d){ return owner || (d.report === 'monthly'); }).slice(0, 40);
+    var REP = { daily:'Daily report', monthly:'Monthly report', weekly:'Weekly report' };
+    var histRows = hist.map(function(d){
+      var retry = d.status==='failed' && d.nextRetryAtMs ? 'Retry '+rsWhen(d.nextRetryAtMs)+' (attempt '+((d.attempts||1)+1)+' of 3)' : (d.attempts>1 ? d.attempts+' attempts' : '');
+      var canResend = !d.test && (d.report==='monthly' || owner) && (d.status==='accepted' || d.status==='failed-final');
+      return '<tr><td><strong>'+esc(REP[d.report]||d.report)+'</strong>'+(d.test?' <span class="pill">Test</span>':'')+(d.resent?' <span class="pill">Resent</span>':'')+(d.report==='monthly' && d.tier ? '<div class="hint">'+esc((RS_TIER[d.tier]||'').split(' (')[0])+' edition</div>':'')+'</td>'+
+        '<td>'+esc(d.periodLabel||d.periodKey||'')+'</td><td>'+esc(d.recipientName||'')+'<div class="hint">'+esc(d.to||'')+'</div></td><td>'+rsWhen(d.acceptedAtMs||d.atMs)+'</td>'+
+        '<td>'+rsPill(d.status)+(d.error?'<div class="hint" style="max-width:260px">'+esc(d.error)+'</div>':'')+(d.reason?'<div class="hint">'+esc(d.reason)+'</div>':'')+'</td><td class="hint">'+esc(retry)+'</td>'+
+        '<td>'+(canResend ? '<button class="btn sm" data-action="rs-resend:'+esc(d.report)+':'+esc(d.periodKey)+':'+esc(d.recipientUid||'')+'">Resend</button>' : '')+'</td></tr>';
+    }).join('');
+    var history = '<div class="rs-block" id="rs-history"><div class="card-title"><h3>Delivery history</h3><span>'+sched+'</span></div>'+
+      '<p class="hint" style="margin-top:-4px">"Accepted by mail server" means the mail server took the email for delivery. Final delivery and bounces are not reported back to the app — a bounce arrives in the '+esc(S.identity.senderEmail)+' inbox. Report contents are never stored here.</p>'+
+      '<div class="table-wrap">'+(histRows ? '<table><thead><tr><th>Report</th><th>Period</th><th>Recipient</th><th>Sent</th><th>Status</th><th>Retry</th><th></th></tr></thead><tbody>'+histRows+'</tbody></table>' : '<div class="empty">'+ICONS.empty+'<div>No reports sent yet.</div></div>')+'</div></div>';
+    // One card, so the Reports page shows it as a single "Automated reports" tab.
+    return '<div class="card rs-wrap" id="automated-reports"><div class="card-title"><h3>Automated Reports &amp; Email Settings</h3><span class="hint">All times are East Africa Time</span></div>'+
+      '<p class="hint" style="margin-top:-4px">Daily report: owner only · Monthly report: the team, in role-appropriate editions · Weekly report: optional, owner only.</p>'+
+      identity+daily+monthly+weekly+history+'</div>';
+  }
+  function rsCall(name, data, okMsg, after, btn){
+    if(!(window.firebase && firebase.functions)){ toast('You\'re offline — try again when you\'re connected.'); return; }
+    var label = btn ? btn.innerHTML : null; if(btn){ btn.disabled = true; btn.textContent = 'Working…'; }
+    return firebase.functions().httpsCallable(name)(data).then(function(r){
+      if(okMsg) toast(typeof okMsg==='function' ? okMsg(r.data||{}) : okMsg, {duration:6000});
+      if(after) after(r.data||{});
+    }).catch(function(err){
+      var c = err && err.code;
+      toast(c==='functions/not-found' || c==='not-found' ? 'The report functions are not deployed yet.' : ((err && err.message && !/^internal$/i.test(err.message)) ? err.message : 'Could not complete that — check your connection and try again.'), {duration:7000});
+    }).then(function(){ if(btn && document.body.contains(btn)){ btn.disabled = false; btn.innerHTML = label; } });
+  }
+  function rsResultText(d){
+    var r = d.results || [], acc = r.filter(function(x){ return x==='accepted'; }).length, dup = r.filter(function(x){ return x==='duplicate'; }).length, bad = r.filter(function(x){ return /failed/.test(x); }).length;
+    return d.period+': '+acc+' accepted'+(dup?' · '+dup+' already sent (use Resend to send again)':'')+(bad?' · '+bad+' failed — see Delivery history':'')+(d.skipped?' · '+d.skipped+' left out':'')+'.';
+  }
+  function rsPreview(kind, btn){
+    var tier = (document.getElementById('rs-tier')||{}).value || 'full';
+    rsCall('previewReport', { kind:kind, tier:tier, pdf:true }, null, function(d){
+      openModal('<div class="modal-head"><h3>'+(kind==='monthly'?'Monthly report — '+esc((RS_TIER[tier]||'').split(' (')[0])+' edition':'Daily report')+' · '+esc(d.period||'')+'</h3><button class="icon-btn" data-action="close-modal" aria-label="Close">'+ICONS.close+'</button></div>'+
+        '<p class="hint">Preview with the real farm figures. Nothing has been sent.</p>'+
+        '<iframe class="rs-preview" sandbox="" title="Report preview" srcdoc="'+esc(d.html||'')+'"></iframe>'+
+        '<div class="modal-foot">'+(d.pdfBase64 ? '<button class="btn primary" data-action="rs-pdf">'+ICONS.download+' Download PDF</button>' : '')+'<button class="btn ghost" data-action="close-modal">Close</button></div>');
+      rs.lastPdf = d.pdfBase64 ? { b64:d.pdfBase64, name:'Kenokip-Farm-'+kind+'-report.pdf' } : null;
+    }, btn);
+  }
+  function rsDownloadPdf(){
+    if(!rs.lastPdf) return;
+    var bin = atob(rs.lastPdf.b64), arr = new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
+    downloadBlob(new Blob([arr], {type:'application/pdf'}), rs.lastPdf.name);
+  }
+  function rsSections(form, kind){ var m = {}; RS_SECTIONS[kind].forEach(function(s){ var el = form.elements['sec-'+s[0]]; m[s[0]] = !!(el && el.checked); }); return m; }
+  function rsSubmit(name, form){
+    var f = form.elements, btn = form.querySelector('button[type="submit"]');
+    if(name==='rs-identity'){
+      if(!isAdmin()){ toast('Only the farm owner can change the sender identity.'); return true; }
+      rsCall('saveReportSettings', { identity:{ senderName:f.senderName.value, senderEmail:f.senderEmail.value, replyTo:f.replyTo.value, smtpHost:f.smtpHost.value, smtpPort:Number(f.smtpPort.value) } }, 'Email identity saved. Run "Check email setup" to confirm the mailbox can send as '+f.senderEmail.value+'.', null, btn);
+      return true;
+    }
+    if(name==='rs-daily'){
+      rsCall('saveReportSettings', { daily:{ enabled:f.enabled.checked, time:f.time.value, recipient:f.recipient.value, pdf:f.pdf.checked, sections:rsSections(form,'daily') } }, 'Daily report saved.', null, btn);
+      return true;
+    }
+    if(name==='rs-weekly'){
+      rsCall('saveReportSettings', { weekly:{ enabled:f.enabled.checked, time:f.time.value, recipient:f.recipient.value }, weeklyTeamDigest:f.teamDigest.checked }, 'Weekly report saved.', null, btn);
+      return true;
+    }
+    if(name==='rs-monthly'){
+      var recips = null;
+      if(rs.team && Array.isArray(rs.team.team)){
+        recips = Array.prototype.slice.call(form.querySelectorAll('input[name="rec"]:checked')).map(function(x){ var t = form.elements['tier-'+x.value]; return { uid:x.value, tier:(t && t.value) || 'auto' }; });
+      }
+      var data = { monthly:{ enabled:f.enabled.checked, day:Number(f.day.value), time:f.time.value, pdf:f.pdf.checked, sections:rsSections(form,'monthly') } };
+      if(recips) data.monthly.recipients = recips; else if(rs.settings && rs.settings.monthly) data.monthly.recipients = rs.settings.monthly.recipients;
+      rsCall('saveReportSettings', data, 'Monthly report saved'+(recips ? ' · '+recips.length+' recipient'+(recips.length===1?'':'s') : '')+'.', function(){ loadReportRecipients(true); }, btn);
+      return true;
+    }
+    return false;
+  }
+  function rsAction(a, a1, a2, a3, btn){
+    if(a==='rs-check'){ rsCall('checkEmailSetup', {}, function(d){ return d.account && d.account.ok ? 'Mailbox login works. See the provider status table.' : 'The mailbox login failed — see the provider status table.'; }, null, btn); return true; }
+    if(a==='rs-test'){ var tier = (document.getElementById('rs-tier')||{}).value || 'full'; rsCall('sendTestReport', { kind:a1, tier:tier }, function(d){ return d.status==='accepted' ? 'Test report accepted by the mail server for '+d.to+'. Check the inbox (and Spam).' : 'The test could not be sent ('+d.status+') — see Delivery history.'; }, null, btn); return true; }
+    if(a==='rs-run'){
+      var go = function(){ rsCall('runReportNow', { kind:a1 }, rsResultText, null, btn); };
+      if(a1==='monthly') confirmModal('Send last month\'s report to everyone on the list now? People who already received it are skipped.', go); else go();
+      return true;
+    }
+    if(a==='rs-resend'){
+      var data = { kind:a1, period:a2, resend:true }; if(a3) data.uid = a3;
+      confirmModal('Send this report again'+(a3?' to this person':'')+'?', function(){ rsCall('runReportNow', data, rsResultText, null, btn); });
+      return true;
+    }
+    if(a==='rs-preview'){ rsPreview(a1, btn); return true; }
+    if(a==='rs-pdf'){ rsDownloadPdf(); return true; }
+    if(a==='rs-reload-team'){ loadReportRecipients(true); return true; }
+    return false;
   }
   // ---- Exports ----
   function exportDatasets(){
@@ -18421,6 +18643,7 @@
     var verb = parts[0], a1 = parts[1], a2 = parts[2], a3 = parts[3];
     if(FARM_RECORD_DELETES[verb] && !canDeleteRecords()){ toast('Only '+({owner:'the farm owner', admins:'the owner and co-administrator', supervisors:'the owner, co-administrator and supervisors'})[(securitySettings&&securitySettings.deleteWho)||'everyone']+' can delete records (Settings → Team security).'); return; }
     if(/^(delete-|restore-|empty-trash|cattle-calf-weaned)/.test(verb)) markActivity(verb, a1 ? 'record '+a1 : '');
+    if(/^rs-/.test(verb) && rsAction(verb, a1, a2, a3, document.activeElement && document.activeElement.closest ? document.activeElement.closest('button') : null)) return;
     switch(verb){
       case 'nav': closeNavDrawer(); goToSection(a1); break;
       case 'intro-replay': closeNavDrawer(); playIntro(true); break;
@@ -20702,6 +20925,7 @@
         function(d){ return '📣 Sent to '+d.people+' '+(d.people===1?'person':'people')+(d.emailed?' · '+d.emailed+' emailed':'')+'.'; }, function(){ closeModal(); }, form.querySelector('button[type="submit"]'));
       return;
     }
+    if(/^rs-/.test(name) && rsSubmit(name, form)) return;
     if(name==='summary-settings'){
       if(!isAdmin()){ toast('Only the farm owner can change the summary email.'); return; }
       var ssRec = Array.prototype.slice.call(form.querySelectorAll('input[name="recipients"]:checked')).map(function(x){ return x.value; });

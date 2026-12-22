@@ -3249,3 +3249,14 @@ html.motion-off .rail .nav-item:hover, html.motion-off .kpi:hover, html.motion-o
   .auth-fx{ display:none; }
   .rail .nav-item:hover, .rail .nav-item:hover .nav-ico, .kpi:hover, .stat-tile:hover, .dir-card:hover, .dash-sector:hover, .cel-today:hover{ transform:none !important; }
 }
+
+/* ---- Automated reports & email settings (Reports page) ---- */
+.rs-checks{ display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:4px 14px; }
+.rs-rec td{ vertical-align:middle; }
+.rs-rec select.field{ min-width:180px; }
+.rs-preview{ width:100%; height:min(70vh,760px); border:1px solid var(--border,#e3e8e4); border-radius:10px; background:#fff; }
+@media (max-width:640px){ .rs-rec select.field{ min-width:0; width:100%; } }
+.rs-wrap .rs-block{ border-top:1px solid var(--border,#e3e8e4); padding-top:16px; margin-top:16px; }
+.rs-wrap .rs-block > .card-title h3{ font-size:1.02rem; }
+.rs-advice{ margin:8px 0 0; padding-left:18px; font-size:.86rem; color:var(--text-2,#4b5a51); } .rs-advice li{ margin:3px 0; }
+.rs-wrap .card-title{ flex-wrap:wrap; gap:6px 12px; } .rs-wrap .card-title .status, .rs-wrap td .status{ white-space:normal; max-width:100%; }

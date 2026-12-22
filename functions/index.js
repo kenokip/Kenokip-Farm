@@ -72,6 +72,7 @@ Object.assign(exports, require('./sensors')(admin, db, platform.helpers).trigger
 const payrollMod = require('./payroll')(admin, db, platform.helpers);
 Object.assign(exports, require('./careers')(admin, db, platform.helpers).triggers);
 Object.assign(exports, require('./notices')(admin, db, platform.helpers).triggers);
+Object.assign(exports, require('./reports')(admin, db, platform.helpers).triggers);
 const farmSettings = require('./farmsettings')(admin, db, platform.helpers);
 Object.assign(exports, farmSettings.triggers);
 // Full restore from a backup (every collection, never deletes) — see restore.js.

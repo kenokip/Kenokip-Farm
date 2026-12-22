@@ -235,22 +235,55 @@ module.exports = function (admin, db) {
   }
   function brandHtml(html, b) { return String(html || '').split('%%LOGOURL%%').join(esc(b.logoUrl)).split('%%FARM%%').join(esc(b.name)).split('%%PLACE%%').join(esc(b.place)).split('%%FOOT%%').join(esc(b.foot)); }
 
-  // Sends one email. Returns { status:'sent'|'skipped'|'failed', error? }.
-  // Never throws: callers decide what a failure means for them.
-  async function send(creds, to, tpl, type) {
+  // Sender identity (Settings → Automated reports & email): display name,
+  // From address, Reply-To and, for a mailbox that is not Gmail, the SMTP
+  // server. None of it is secret; the login and password stay in Firebase
+  // secrets (GMAIL_USER / GMAIL_APP_PASSWORD — for a non-Gmail mailbox these
+  // hold that mailbox's own login). Cached for 1 minute.
+  let ident = null, identAt = 0;
+  async function identity() {
+    if (ident && Date.now() - identAt < 60 * 1000) return ident;
+    let d = {};
+    try { const s = await db.collection('meta').doc('reportSettings').get(); if (s.exists) d = s.data(); } catch (e) {}
+    ident = Object.assign({}, require('./reportCore').withDefaults(d).identity, { saved: !!d.updatedAtMs }); identAt = Date.now();
+    return ident;
+  }
+  function transportFor(creds, id) {
+    const nodemailer = require('nodemailer');
+    const user = String(creds.user || '').trim(), pass = String(creds.pass || '').replace(/\s+/g, '');
+    if (id.smtpHost) return nodemailer.createTransport({ host: id.smtpHost, port: id.smtpPort, secure: id.smtpPort === 465, requireTLS: id.smtpPort !== 465, auth: { user, pass } });
+    return nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
+  }
+
+  // Sends one email. Returns { status:'sent'|'skipped'|'failed', error?,
+  // accepted?, response? }. 'sent' means the mail server ACCEPTED it for
+  // delivery — SMTP does not report final delivery or later bounces; those
+  // come back to the sender mailbox. Never throws.
+  async function send(creds, to, tpl, type, opts) {
+    opts = opts || {};
     const user = String(creds.user || '').trim();
     const pass = String(creds.pass || '').replace(/\s+/g, '');
     if (!user || !pass) {
-      await log({ type, to: maskEmail(to), status: 'skipped', error: 'Gmail is not set up (GMAIL_USER / GMAIL_APP_PASSWORD secrets missing).' });
+      await log({ type, to: maskEmail(to), status: 'skipped', error: 'Email is not set up (GMAIL_USER / GMAIL_APP_PASSWORD secrets missing).' });
       return { status: 'skipped', error: 'not-configured' };
     }
     try {
-      const nodemailer = require('nodemailer');
-      const transport = nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
-      const b = await brandInfo();
-      const info = await transport.sendMail({ from: '"' + b.name.replace(/["<>]/g, '') + '" <' + user + '>', to, subject: tpl.subject, html: brandHtml(tpl.html, b), text: tpl.text, replyTo: tpl.replyTo || user, attachments: tpl.attachments || undefined });
-      await log({ type, to: maskEmail(to), status: 'sent', messageId: String(info.messageId || '').slice(0, 120) });
-      return { status: 'sent' };
+      const b = await brandInfo(), id = await identity();
+      // Until the owner saves Automated reports settings, emails keep going
+      // out exactly as before (from the signed-in mailbox), so nothing
+      // changes for anyone during the change-over.
+      const fromAddr = (id.saved && id.senderEmail) || user;
+      const info = await transportFor(creds, id).sendMail({
+        from: '"' + (id.senderName || b.name).replace(/["<>]/g, '') + '" <' + fromAddr + '>', to, subject: tpl.subject, html: brandHtml(tpl.html, b), text: tpl.text,
+        replyTo: tpl.replyTo || (id.saved && id.replyTo) || fromAddr, attachments: tpl.attachments || undefined,
+        envelope: { from: user, to },
+        headers: opts.headers || undefined,
+      });
+      const accepted = (info.accepted || []).map(String), rejected = (info.rejected || []).map(String);
+      const ok = accepted.length > 0 && !rejected.length;
+      const response = String(info.response || '').slice(0, 160);
+      await log({ type, to: maskEmail(to), status: ok ? 'sent' : 'failed', accepted: ok, messageId: String(info.messageId || '').slice(0, 120), response, from: maskEmail(fromAddr), fromMismatch: fromAddr.toLowerCase() !== user.toLowerCase() || undefined, error: ok ? undefined : 'The mail server refused the recipient.' });
+      return ok ? { status: 'sent', accepted: true, response, messageId: info.messageId } : { status: 'failed', error: 'The mail server refused the recipient.', response };
     } catch (e) {
       const msg = String((e && (e.response || e.message)) || e).slice(0, 300);
       logger.error('email send failed', { type, msg });
@@ -259,5 +292,15 @@ module.exports = function (admin, db) {
     }
   }
 
-  return { send, templates, log, maskEmail, brandInfo, brandHtml };
+  // Checks the login against the mail server without sending anything.
+  async function verifyAccount(creds) {
+    const user = String(creds.user || '').trim(), pass = String(creds.pass || '').replace(/\s+/g, '');
+    const id = await identity();
+    const out = { configured: !!(user && pass), provider: id.smtpHost ? 'SMTP (' + id.smtpHost + ':' + id.smtpPort + ')' : 'Gmail / Google Workspace', account: maskEmail(user), sender: id.senderEmail, senderMatchesAccount: !!user && id.senderEmail.toLowerCase() === user.toLowerCase() };
+    if (!out.configured) return Object.assign(out, { ok: false, error: 'Login secrets are not set.' });
+    try { await transportFor(creds, id).verify(); out.ok = true; } catch (e) { out.ok = false; out.error = String((e && (e.response || e.message)) || e).slice(0, 200); }
+    return out;
+  }
+
+  return { send, templates, log, maskEmail, brandInfo, brandHtml, identity, verifyAccount, resetIdentityCache: function () { ident = null; } };
 };

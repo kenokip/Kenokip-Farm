@@ -40,7 +40,8 @@ allOk = run('Employee directory (unit)', process.execPath, ['unit/staffdir.test.
 allOk = run('Staff ID badges (unit)', process.execPath, ['unit/badges.test.js'], __dirname) && allOk;
 allOk = run('Function regions (unit)', process.execPath, ['unit/region.test.js'], __dirname) && allOk;
 allOk = run('Calendar and holidays (unit)', process.execPath, ['unit/calendar.test.js'], __dirname) && allOk;
-['saving','saving-reopen','features','animals','money-move','business','employees','directory','shifts','sectors','reports','pdf','devices','payments','staff-settings','recovery','mfa','stepup','badges','theme','calendar','fx'].forEach(function(n){
+allOk = run('Automated reports and email (unit)', process.execPath, ['unit/reports.test.js'], __dirname) && allOk;
+['saving','saving-reopen','features','animals','money-move','business','employees','directory','shifts','sectors','reports','pdf','devices','payments','staff-settings','recovery','mfa','stepup','badges','theme','calendar','fx','autoreports'].forEach(function(n){
   allOk = run('End-to-end: '+n, process.execPath, ['e2e/'+n+'.test.js'], __dirname) && allOk;
 });
 server.kill();
@@ -49,7 +50,7 @@ if(process.argv.indexOf('--rules')!==-1){
   ['firestore.rules','storage.rules'].forEach(function(f){ fs.copyFileSync(path.join(__dirname,'..',f), path.join(__dirname,'rules',f)); });
   const npx = process.platform==='win32' ? 'npx.cmd' : 'npx';
   allOk = run('Security rules + backend (emulator)', npx, ['firebase','emulators:exec','--only','firestore,storage,auth','--project','demo-kenokip',
-    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node staffdir.test.mjs && node hrtrig.test.mjs && node birthdays.test.mjs && node backup.test.mjs && node restore.test.mjs && node dr.test.mjs && node p1.test.mjs && node mfa.test.mjs && node resetmfa.test.cjs && node tools.test.cjs'], path.join(__dirname,'rules')) && allOk;
+    'node rules.test.mjs && node money.test.mjs && node hr.test.mjs && node staffdir.test.mjs && node hrtrig.test.mjs && node birthdays.test.mjs && node backup.test.mjs && node restore.test.mjs && node dr.test.mjs && node p1.test.mjs && node mfa.test.mjs && node reports.test.mjs && node resetmfa.test.cjs && node tools.test.cjs'], path.join(__dirname,'rules')) && allOk;
 }
 console.log(allOk ? '\nAll checks passed.' : '\nSome checks failed — see above.');
 process.exit(allOk ? 0 : 1);

@@ -48,6 +48,12 @@ module.exports = function (admin, db) {
     { schedule: '0 7 * * 1', timeZone: 'Africa/Nairobi', region: 'us-central1' },
     async (event) => {
       if (!(await claimOnce(db, scheduleKey('weeklyDigest', event)))) return;
+      // Once Automated reports are set up, this whole-team digest runs only
+      // if the owner turned it on there (weeklyTeamDigest).
+      try {
+        const rs = await db.collection('meta').doc('reportSettings').get();
+        if (rs.exists && rs.data().updatedAtMs && rs.data().weeklyTeamDigest !== true) { logger.info('weeklyDigest: off (Automated reports)'); return; }
+      } catch (e) {}
       try {
         const snap = await db.collection(FARM_COLLECTION).doc(FARM_DOC).get();
         if (!snap.exists) { logger.info('weeklyDigest: no farm document yet, skipping.'); return; }
@@ -69,8 +75,11 @@ module.exports = function (admin, db) {
           return;
         }
 
-        const body = 'This week: ' + eggs.toLocaleString() + ' eggs, ' + fmtKES(income) + ' income, ' + fmtKES(expenses) + ' expenses ('
-          + (net >= 0 ? '+' : '−') + fmtKES(Math.abs(net)) + ' net).';
+        // Goes to everyone on the team, so it carries no money figures
+        // (income, expenses and net are for the owner's reports only).
+        void income; void expenses; void net; void fmtKES;
+        if (!eggs) { logger.info('weeklyDigest: no eggs recorded, skipping.'); return; }
+        const body = 'This week the farm collected ' + eggs.toLocaleString() + ' eggs. Thank you, team!';
 
         const usersSnap = await db.collection('users').get();
         const allUids = usersSnap.docs.map(function (d) { return d.id; });

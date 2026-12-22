@@ -139,6 +139,12 @@ module.exports = function (admin, db, platform) {
   });
 
   // ---- Farm summary email ------------------------------------------------------
+  // The old daily / weekly summary emails stand down once the owner has saved
+  // Automated reports settings (reports.js); until then they keep working so
+  // nothing goes quiet during the change-over.
+  async function replacedByReports() {
+    try { const r = await db.collection('meta').doc('reportSettings').get(); return r.exists && !!r.data().updatedAtMs; } catch (e) { return false; }
+  }
   async function summarySettings() {
     const s = await db.collection('meta').doc('summarySettings').get();
     const d = s.exists ? s.data() : {};
@@ -203,10 +209,12 @@ module.exports = function (admin, db, platform) {
   });
   const dailySummary = onSchedule({ schedule: '30 19 * * *', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async (event) => {
     if (!(await claimOnce(db, scheduleKey('dailySummary', event)))) return;
+    if (await replacedByReports()) { logger.info('dailySummary: replaced by reportScheduler'); return; }
     try { const st = await summarySettings(); if (st.daily) { const r = await sendSummary('daily'); logger.info('daily summary', r.sent, '/', r.total); } } catch (e) { logger.error('dailySummary failed', e); }
   });
   const weeklySummary = onSchedule({ schedule: '20 7 * * 1', timeZone: 'Africa/Nairobi', region: 'us-central1', secrets: MAIL_SECRETS }, async (event) => {
     if (!(await claimOnce(db, scheduleKey('weeklySummary', event)))) return;
+    if (await replacedByReports()) { logger.info('weeklySummary: replaced by reportScheduler'); return; }
     try { const st = await summarySettings(); if (st.weekly) { const r = await sendSummary('weekly'); logger.info('weekly summary', r.sent, '/', r.total); } } catch (e) { logger.error('weeklySummary failed', e); }
   });
 
