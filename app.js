@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v61';
+  var APP_VERSION = 'v62';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1253,6 +1253,7 @@
     {key:'health', label:'Animal Health', icon:NAV_ICONS.health},
     {key:'breeding', label:'Breeding & Reproduction', icon:NAV_ICONS.breeding},
     {key:'production', label:'Production Management', icon:NAV_ICONS.production},
+    {key:'calendar', label:'Farm Calendar', icon:NAV_ICONS.calendar},
     {key:'stock-group', label:'Feed & Inventory', icon:NAV_ICONS.feed, children:[
       {key:'feed', label:'Feed', icon:NAV_ICONS.feed},
       {key:'inventory', label:'Inventory', icon:NAV_ICONS.inventory}
@@ -1292,7 +1293,7 @@
     overview:'gold', sector:'gold', switch:'silver',
     'poultry-group':'amber', flock:'amber', eggs:'amber', sensors:'amber',
     livestock:'blue', crops:'leaf', health:'coral', breeding:'violet',
-    production:'emerald', 'stock-group':'leaf', feed:'leaf', inventory:'teal',
+    production:'emerald', calendar:'teal', 'stock-group':'leaf', feed:'leaf', inventory:'teal',
     customers:'gold', suppliers:'teal', 'money-group':'emerald', income:'emerald',
     expenses:'coral', finance:'emerald', payroll:'gold', reports:'indigo',
     mypay:'gold', 'team-group':'indigo', team:'indigo', directory:'blue', attendance:'teal',
@@ -1309,7 +1310,7 @@
   var PAGE_GROUP = {
     overview:'Farm overview', sector:'Livestock Operations', flock:'Livestock Operations · Poultry', eggs:'Livestock Operations · Poultry',
     sensors:'Livestock Operations · Poultry', livestock:'Livestock Operations', crops:'Livestock Operations',
-    health:'Farm Management', breeding:'Farm Management', production:'Farm Management', feed:'Farm Management · Feed & Inventory',
+    health:'Farm Management', breeding:'Farm Management', production:'Farm Management', calendar:'Farm Management', feed:'Farm Management · Feed & Inventory',
     inventory:'Farm Management · Feed & Inventory', customers:'Business & Finance', suppliers:'Business & Finance',
     income:'Business & Finance · Finance & Accounting', expenses:'Business & Finance · Finance & Accounting',
     finance:'Business & Finance · Finance & Accounting', payroll:'Business & Finance · Finance & Accounting',
@@ -1481,7 +1482,9 @@
     if(currentUser){
       var who = currentUser.displayName || (currentUser.email||'').split('@')[0] || 'You';
       var ini = who.split(/[\s._-]+/).filter(Boolean).slice(0,2).map(function(w){ return w[0]; }).join('').toUpperCase() || '?';
-      return '<div style="margin-bottom:2px"><div class="rail-user"><span class="rail-avatar" aria-hidden="true">'+esc(ini)+'<i class="rail-online"></i></span>'+
+      var bday = myBirthdayToday();
+      return '<div style="margin-bottom:2px">'+(bday ? '<button type="button" class="rail-bday" data-action="bday-replay"><span aria-hidden="true">🎂</span> Happy birthday! <u>Replay</u></button>' : '')+
+        '<div class="rail-user'+(bday?' is-bday':'')+'"><span class="rail-avatar" aria-hidden="true">'+esc(ini)+'<i class="rail-online"></i></span>'+
         '<span class="rail-user-text"><b>'+esc(who)+'</b><span class="role-pill '+(isAdminLevel()?'admin':'')+'">'+esc(roleLabel(currentUser))+'</span></span></div>'+
         '<div class="hint rail-email" style="margin:6px 0 8px; word-break:break-all">'+esc(currentUser.email||'')+'</div>'+
         '<button class="btn ghost sm" data-action="signout" style="width:100%">'+t('btn.signout','Sign out')+'</button></div>';
@@ -1511,6 +1514,7 @@
     overview:{ title:'Farm Dashboard', sub:'Your whole farm at a glance: every sector, every figure, straight from your records' },
     breeding:{ title:'Breeding &amp; Reproduction', sub:'Matings, pregnancies, hatching and births across every species on the farm' },
     production:{ title:'Production Management', sub:'Eggs, milk and other yields, with daily trends and totals' },
+    calendar:{ title:'Farm Calendar', sub:'Holidays, birthdays, farm events, animal health and breeding dates in one place' },
     suppliers:{ title:'Suppliers &amp; Procurement', sub:'Who you buy from, what you bought and what you still owe' },
     inventory:{ title:'Inventory &amp; Supplies', sub:'Medicines, vaccines, equipment and farm supplies in one register' },
     flock:{ title:'Flock Management', sub:'Your birds by age and gender, batch by batch' },
@@ -1563,7 +1567,7 @@
       if(sec==='overview' && sectorMode() && !ui.sector) kicker = 'Whole farm';
     }
     return '<div class="tb-head">'+(icon?'<div class="pic-badge lg tb-badge tone-'+tone+'">'+icon+'</div>':'')+
-      '<div class="tb-text">'+(kicker && en ? '<div class="tb-kicker tone-'+tone+'">'+esc(kicker)+'</div>' : '')+'<h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+bellHtml()+(right||'')+'</div>';
+      '<div class="tb-text">'+(kicker && en ? '<div class="tb-kicker tone-'+tone+'">'+esc(kicker)+'</div>' : '')+'<h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+birthdayRibbonHTML()+holidayChipHTML()+bellHtml()+(right||'')+'</div>';
   }
   function periodSegment(sectionKey){
     var cur = ui.periods[sectionKey];
@@ -2471,9 +2475,640 @@
     return Object.assign({}, r, {endISO:end, prevEndISO:prevEnd});
   }
   function dashDayLabel(iso){ return fmtDate(parseISO(iso), {day:'numeric', month:'short'}); }
+  /* ============================= CALENDAR, OCCASIONS & BIRTHDAYS ============================= */
+  // The date engine is js/calendar-core.js (window.KFCal), shared with the
+  // Cloud Functions. Everything here works in the farm's own time zone
+  // (Settings → Calendar & celebrations; Africa/Nairobi by default), so a
+  // birthday or holiday starts at midnight on the farm, not on the phone.
+  //
+  // Birthdays never reach the app as full dates: getTeamCelebrations
+  // (functions/privacyGuard.js) sends today's birthdays, the day and month
+  // of people who chose to share theirs, and this person's own day and
+  // month with their preferences. Nothing here invents a birthday, a
+  // holiday or an event: every entry comes from the calendar engine, the
+  // farm's saved events, or records already in the app.
+  var Cal = window.KFCal || null;
+  var celeb = { loaded:false, loading:false, day:null, todayBirthdays:[], teamBirthdays:[], me:{ md:null, prefs:{visibility:'day', greeting:'celebrate', showPhoto:true, notifyCalendar:true} } };
+  function calCfg(){ return (state.settings && state.settings.calendar) || {}; }
+  function farmTZ(){ var tz = calCfg().timezone; return (Cal && tz && Cal.validTimeZone(tz)) ? tz : 'Africa/Nairobi'; }
+  function farmNow(){ return Cal ? Cal.nowIn(farmTZ()) : { iso: todayISO(), hour: new Date().getHours(), minute: new Date().getMinutes() }; }
+  function farmToday(){ return farmNow().iso; }
+  function calDecorations(){ return calCfg().decorations !== false; }
+  function reducedMotion(){ try{ return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(e){ return false; } }
+  function celebAnimations(){ return calCfg().animations !== false && !reducedMotion(); }
+  function mdLabel(monthDay){ var p = String(monthDay||'').split('-'); return p.length===2 ? fmtDate(new Date(2000, +p[0]-1, +p[1]), {day:'numeric', month:'long'}) : ''; }
+  function firstName(n){ return String(n||'').trim().split(/\s+/)[0] || ''; }
+
+  // Loaded once per sign-in and again when the farm's date changes. Kept
+  // for the day in this tab's session storage (day and month only), so
+  // moving between pages never asks the server again.
+  function celebCacheKey(){ return currentUser ? 'kf-celeb:'+currentUser.uid : null; }
+  function refreshCelebrations(force){
+    if(!currentUser || !Cal || celeb.loading) return;
+    var day = farmToday(), key = celebCacheKey();
+    if(!force){
+      try{
+        var c = JSON.parse(sessionStorage.getItem(key)||'null');
+        if(c && c.day===day){ Object.assign(celeb, c, {loaded:true}); afterCelebrationsLoaded(); return; }
+      }catch(e){}
+    }
+    celeb.loading = true;
+    firebase.functions().httpsCallable('getTeamCelebrations')().then(function(res){
+      var d = res.data || {};
+      celeb.day = day;
+      celeb.todayBirthdays = Array.isArray(d.todayBirthdays) ? d.todayBirthdays : [];
+      celeb.teamBirthdays = Array.isArray(d.teamBirthdays) ? d.teamBirthdays : [];
+      if(d.me) celeb.me = { md: d.me.md || null, prefs: Object.assign({}, celeb.me.prefs, d.me.prefs || {}) };
+      try{ sessionStorage.setItem(key, JSON.stringify({day:celeb.day, todayBirthdays:celeb.todayBirthdays, teamBirthdays:celeb.teamBirthdays, me:celeb.me})); }catch(e){}
+    }).catch(function(){
+      // Server not updated yet, or offline: fall back to this person's own
+      // birthday (getMyDob, already used by Settings) and nobody else's.
+      celeb.day = day;
+      if(myDob) celeb.me.md = String(myDob).slice(5);
+    }).then(function(){
+      celeb.loading = false; celeb.loaded = true;
+      afterCelebrationsLoaded();
+      render();
+    });
+  }
+  function myBirthdayToday(){
+    return !!(currentUser && Cal && celeb.me.md && celeb.me.prefs.greeting!=='off' && Cal.birthdayOn(celeb.me.md, farmToday()));
+  }
+  function colleaguesBirthdayToday(){
+    var me = currentUser ? currentUser.uid : null;
+    return (celeb.day===farmToday() ? celeb.todayBirthdays : []).filter(function(p){ return p.uid!==me; });
+  }
+  // The birthday celebration plays once per app session on the day (a new
+  // session — reopening the app, a new sign-in — plays it again), never on
+  // page changes. It can always be replayed from the ribbon.
+  function afterCelebrationsLoaded(){
+    if(!myBirthdayToday() || celeb.me.prefs.greeting!=='celebrate') return;
+    var k = 'kf-bday-shown:'+currentUser.uid+':'+farmToday();
+    try{ if(sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); }catch(e){}
+    setTimeout(function(){ showBirthdayCelebration(true); }, 600);
+  }
+
+  // ---- What today is: the greeting and the occasions around it ----
+  var OCC_EMOJI = { newyear:'🎆', christmas:'🎄', national:'🇰🇪', easter:'🌸', eid:'🌙', labour:'🛠️', green:'🌿', water:'💧', gold:'🥚', love:'💝', violet:'💐', birthday:'🎂', company:'🏆' };
+  var SEASON_EMOJI = { rain:'🌧️', dry:'☀️', cool:'🌤️' };
+  function occasionsToday(){ return Cal ? Cal.occasionsOn(farmToday(), calCfg()) : []; }
+  function seasonNow(){ return Cal ? Cal.seasonFor(farmToday(), calCfg().seasons) : null; }
+  function upcomingOccasions(days){
+    if(!Cal) return [];
+    var t = farmToday();
+    return Cal.occasionsBetween(Cal.addDays(t, 1), Cal.addDays(t, days), calCfg());
+  }
+  function greetingNote(){
+    var notes = ["Welcome back to Kenokip Farm. Let's make today productive.", 'Here is how the farm is doing today.', 'Everything from the farm, in one place.'];
+    var t = farmNow();
+    var n = Cal ? Cal.diffDays(t.iso.slice(0,4)+'-01-01', t.iso) : 0;
+    return notes[n % notes.length];
+  }
+  // Priority: your birthday → a public holiday → a farm celebration → an
+  // awareness day → New Year's Eve → the season → the time of day.
+  // Anything else happening today goes in the secondary row, so two
+  // occasions never fight for the headline.
+  function occasionContext(){
+    var name = currentUser ? firstName(currentUser.name || roleLabel(currentUser)) : (guestMode ? 'Guest' : '');
+    var now = farmNow(), occ = occasionsToday();
+    var pub = occ.filter(function(h){ return h.kind==='public'; });
+    var comp = occ.filter(function(h){ return h.kind==='company'; });
+    var obs = occ.filter(function(h){ return h.kind==='observance'; });
+    var season = seasonNow(), festive = Cal ? Cal.festiveTheme(now.iso) : null;
+    var primary = null, used = null;
+    if(myBirthdayToday()){
+      primary = { kind:'birthday', theme:'birthday', emoji:'🎉', title:'Happy Birthday'+(name?', '+name:'')+'! 🎉',
+        note:'Today is your special day. Wishing you happiness, success and another wonderful year!' };
+    } else if(pub.length || comp.length || obs.length){
+      used = pub[0] || comp[0] || obs[0];
+      primary = { kind: used.kind==='company' ? 'company' : 'holiday', theme: used.theme, emoji: OCC_EMOJI[used.theme] || '🎉',
+        title: used.kind==='observance' ? used.name : used.greeting, note: used.message + (used.years ? ' ('+used.years+' years)' : ''), occasion: used };
+    } else if(now.iso.slice(5)==='12-31'){
+      var hrs = 24 - now.hour;
+      primary = { kind:'holiday', theme:'newyear', emoji:'🎆', title:"Happy New Year's Eve"+(name?', '+name:'')+'!',
+        note: hrs<=1 ? 'The new year is less than an hour away.' : 'About '+hrs+' hours to go until the new year. Thank you for everything this year.' };
+    } else if(festive==='christmas'){
+      primary = { kind:'season', theme:'christmas', emoji:'🎄', title:"Season's greetings"+(name?', '+name:'')+'!', note:'The festive season is here. Wishing you a joyful December from the Kenokip Farm family.' };
+    } else if(festive==='newyear'){
+      primary = { kind:'season', theme:'newyear', emoji:'🎆', title:'Happy New Year'+(name?', '+name:'')+'!', note:'Welcome to another year of growth, innovation and success.' };
+    } else if(season && season.day<=7){
+      primary = { kind:'season', theme:'season-'+season.type, emoji:SEASON_EMOJI[season.type]||'🌤️', title:'Welcome to the '+season.name.toLowerCase()+'!',
+        note:"Let's prepare our farm operations for the months ahead." };
+    }
+    var tg = greetingTimeInfo(new Date());
+    if(!primary){
+      primary = { kind:'time', theme:null, emoji:'', title: tg.greeting+(name?', '+name:'')+'!', note: greetingNote() };
+    }
+    // Secondary: everything else happening today, colleagues' birthdays,
+    // and what's coming in the next week.
+    var secondary = [];
+    if(primary.kind==='birthday') pub.concat(comp, obs).forEach(function(h){ secondary.push({ emoji:OCC_EMOJI[h.theme]||'📅', text:h.name+' today' }); });
+    else occ.filter(function(h){ return h!==used; }).forEach(function(h){ secondary.push({ emoji:OCC_EMOJI[h.theme]||'📅', text:h.name+' today' }); });
+    colleaguesBirthdayToday().forEach(function(p){ secondary.push({ emoji:'🎂', text:'Today we celebrate '+firstName(p.name), action:'bday-wish:'+p.uid }); });
+    upcomingOccasions(7).filter(function(h){ return h.kind==='public' || h.kind==='company'; }).slice(0, 2).forEach(function(h){
+      var d = Cal.diffDays(now.iso, h.date);
+      secondary.push({ emoji:OCC_EMOJI[h.theme]||'📅', text:h.name+(d===1?' tomorrow':' in '+d+' days')+(h.estimated?' (expected)':''), action:'nav:calendar' });
+    });
+    if(season && primary.kind!=='season') secondary.push({ emoji:SEASON_EMOJI[season.type]||'🌤️', text:season.name, action:'nav:calendar', muted:true });
+    return { primary:primary, secondary:secondary, season:season, festive:festive };
+  }
+  function occasionThemeClass(ctx){
+    if(!calDecorations()) return '';
+    var th = ctx.primary.theme || (ctx.festive ? ctx.festive : '');
+    var cls = th ? ' occ occ-'+th : '';
+    if(ctx.season) cls += ' season-'+ctx.season.type;
+    return cls;
+  }
+  function occasionDecorHTML(ctx){
+    if(!calDecorations()) return '';
+    var th = ctx.primary.theme || ctx.festive;
+    if(th==='christmas') return '<div class="occ-decor occ-lights" aria-hidden="true">'+new Array(15).join('<i></i>')+'</div>';
+    if(th==='newyear' || th==='birthday') return '<div class="occ-decor occ-sparkle" aria-hidden="true">'+new Array(13).join('<i></i>')+'</div>';
+    if(th==='national') return '<div class="occ-decor occ-flagband" aria-hidden="true"><i></i><i></i><i></i></div>';
+    return '';
+  }
+  function occasionChipsHTML(ctx){
+    if(!ctx.secondary.length) return '';
+    return '<div class="occ-chips">'+ctx.secondary.slice(0, 4).map(function(s){
+      var inner = '<span aria-hidden="true">'+s.emoji+'</span>'+esc(s.text);
+      return s.action ? '<button type="button" class="occ-chip'+(s.muted?' muted':'')+'" data-action="'+s.action+'">'+inner+'</button>' : '<span class="occ-chip'+(s.muted?' muted':'')+'">'+inner+'</span>';
+    }).join('')+'</div>';
+  }
+
+  // ---- Birthday ribbon: on every page, on your birthday ----
+  function birthdayRibbonHTML(){
+    if(!myBirthdayToday()) return '';
+    return '<button type="button" class="bday-chip" data-action="bday-replay" title="Replay your birthday celebration"><span aria-hidden="true">🎂</span><span class="bday-chip-text">Happy birthday!</span><span class="bday-chip-replay">Replay</span></button>';
+  }
+  function holidayChipHTML(){
+    if(!calDecorations() || myBirthdayToday()) return '';
+    var h = occasionsToday().filter(function(x){ return x.kind!=='observance'; })[0];
+    return h ? '<span class="occ-top-chip" title="'+esc(h.name)+'"><span aria-hidden="true">'+(OCC_EMOJI[h.theme]||'📅')+'</span><span class="occ-top-text">'+esc(h.name)+'</span></span>' : '';
+  }
+
+  // ---- The birthday celebration itself ----
+  function balloonSVG(fill, shine, x, y, s, delay){
+    return '<svg class="bb-balloon" style="left:'+x+'%;top:'+y+'%;width:'+s+'px;animation-delay:'+delay+'s" viewBox="0 0 60 92" aria-hidden="true">'+
+      '<defs><radialGradient id="bg'+x+'_'+y+'" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="'+shine+'"/><stop offset="1" stop-color="'+fill+'"/></radialGradient></defs>'+
+      '<path d="M30 2C14 2 3 15 3 31c0 18 15 33 27 37 12-4 27-19 27-37C57 15 46 2 30 2z" fill="url(#bg'+x+'_'+y+')"/>'+
+      '<path d="M27 68h6l-3 5z" fill="'+fill+'"/><path d="M30 73c-4 6 4 10 0 18" stroke="rgba(255,255,255,.55)" stroke-width="1" fill="none"/>'+
+      '<ellipse cx="20" cy="20" rx="5" ry="9" fill="rgba(255,255,255,.35)" transform="rotate(-20 20 20)"/></svg>';
+  }
+  function birthdayMessageText(){
+    var tpl = String(calCfg().birthdayAppMessage || '').trim();
+    var nm = firstName(currentUser && currentUser.name) || 'friend';
+    if(tpl) return tpl.split('{name}').join(nm);
+    return 'Today we celebrate you. Thank you for being part of the Kenokip Farm journey. May this new chapter bring happiness, success and great achievements!';
+  }
+  function wishesForMe(){
+    if(!currentUser) return [];
+    var day = farmToday();
+    return (messages||[]).filter(function(m){ return m.kind==='birthday-greeting' && m.toUid===currentUser.uid && (!m.day || m.day===day); });
+  }
+  function birthdayOverlayHTML(){
+    var u = currentUser || {}, mine = (celeb.todayBirthdays||[]).find(function(p){ return p.uid===u.uid; }) || {};
+    var nm = (u.name || mine.name || '').trim();
+    var photo = u.photoURL ? '<img class="bb-photo" src="'+esc(u.photoURL)+'" alt="">' : '<span class="bb-photo bb-initials" aria-hidden="true">'+esc((nm||'?').split(/\s+/).map(function(w){return w[0];}).slice(0,2).join('').toUpperCase())+'</span>';
+    var wishes = wishesForMe();
+    var wall = wishes.length ? '<div class="bb-wall"><div class="bb-wall-head">'+wishes.length+' birthday wish'+(wishes.length===1?'':'es')+' from the team</div><ul>'+
+      wishes.slice(0, 6).map(function(w){ return '<li><b>'+esc(w.fromLabel||'A colleague')+'</b><span>'+esc(w.body||'')+'</span></li>'; }).join('')+'</ul></div>' : '';
+    return '<div class="bb-card" role="document">'+
+      '<div class="bb-frame" aria-hidden="true"></div>'+
+      '<div class="bb-balloons left" aria-hidden="true">'+balloonSVG('#C9A13B','#F6DE8D',3,6,78,0)+balloonSVG('#1F7A64','#5FD0B0',10,30,58,.6)+balloonSVG('#E8D9BF','#FFF8EA',2,52,66,1.1)+balloonSVG('#C98A6E','#F2C3AC',9,72,52,.3)+'</div>'+
+      '<div class="bb-balloons right" aria-hidden="true">'+balloonSVG('#E8D9BF','#FFF8EA',84,5,66,.4)+balloonSVG('#C9A13B','#F6DE8D',88,34,72,1)+balloonSVG('#1F7A64','#5FD0B0',85,64,56,.7)+'</div>'+
+      '<div class="bb-body">'+photo+
+        '<div class="bb-kicker">Happy</div><h2 class="bb-title" id="bb-title">Birthday'+(nm?', <span>'+esc(firstName(nm))+'</span>':'')+'!</h2>'+
+        '<div class="bb-script">to you</div>'+
+        '<p class="bb-msg">'+esc(birthdayMessageText())+'</p>'+
+        '<p class="bb-from">With love from everyone at '+esc(profileName())+'</p>'+
+        wall+
+        '<div class="bb-actions"><button type="button" class="btn gold" data-action="bday-close" id="bb-close">Thank you! 🎉</button>'+
+          (celebAnimations() ? '<button type="button" class="btn ghost bb-replay" data-action="bday-confetti">More confetti</button>' : '')+'</div>'+
+      '</div></div>';
+  }
+  function showBirthdayCelebration(auto){
+    if(!currentUser) return;
+    closeBirthdayCelebration(true);
+    var ov = document.createElement('div');
+    ov.id = 'bday-overlay'; ov.className = 'bday-overlay'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true'); ov.setAttribute('aria-labelledby','bb-title');
+    ov.innerHTML = birthdayOverlayHTML();
+    ov.addEventListener('click', function(e){ if(e.target===ov) closeBirthdayCelebration(); });
+    document.body.appendChild(ov);
+    requestAnimationFrame(function(){ ov.classList.add('open'); });
+    var btn = document.getElementById('bb-close'); if(btn) try{ btn.focus({preventScroll:true}); }catch(e){}
+    if(celebAnimations() && (celeb.me.prefs.greeting==='celebrate' || !auto)) launchConfetti();
+  }
+  function closeBirthdayCelebration(instant){
+    var ov = document.getElementById('bday-overlay');
+    stopConfetti();
+    if(!ov) return;
+    if(instant){ ov.remove(); return; }
+    ov.classList.remove('open'); setTimeout(function(){ if(ov.parentNode) ov.remove(); }, 260);
+  }
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && document.getElementById('bday-overlay')) closeBirthdayCelebration(); });
+
+  // Confetti: one canvas, ~170 pieces, about six seconds, then it removes
+  // itself. Paused while the tab is hidden. Never runs when the device asks
+  // for reduced motion or the farm turned animations off.
+  var confettiRun = null;
+  function stopConfetti(){
+    if(!confettiRun) return;
+    cancelAnimationFrame(confettiRun.raf);
+    if(confettiRun.canvas.parentNode) confettiRun.canvas.remove();
+    confettiRun = null;
+  }
+  function launchConfetti(){
+    if(!celebAnimations()) return;
+    stopConfetti();
+    var cv = document.createElement('canvas');
+    cv.className = 'confetti-canvas'; cv.setAttribute('aria-hidden','true');
+    document.body.appendChild(cv);
+    var ctx = cv.getContext('2d'); if(!ctx){ cv.remove(); return; }
+    var dpr = Math.min(window.devicePixelRatio||1, 2), W = 0, H = 0;
+    function size(){ W = window.innerWidth; H = window.innerHeight; cv.width = W*dpr; cv.height = H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); }
+    size();
+    var colours = ['#D4A537','#F6CF5F','#0E7A5A','#3FBF94','#FFFFFF','#E9B8A3','#2D9C8A','#F4E3B5'];
+    var n = W < 600 ? 110 : 170, parts = [];
+    for(var i=0;i<n;i++){
+      parts.push({ x: Math.random()*W, y: -20 - Math.random()*H*0.6, vx: (Math.random()-0.5)*2.2, vy: 1.6+Math.random()*2.6,
+        r: Math.random()*Math.PI, vr: (Math.random()-0.5)*0.22, w: 6+Math.random()*7, h: 3+Math.random()*5,
+        c: colours[i%colours.length], shape: i%7===0 ? 'circle' : (i%5===0 ? 'ribbon' : 'rect'), sway: Math.random()*Math.PI*2 });
+    }
+    var start = performance.now(), last = start, DURATION = 6200;
+    confettiRun = { canvas: cv, raf: 0 };
+    function frame(t){
+      if(!confettiRun) return;
+      if(document.hidden){ last = t; confettiRun.raf = requestAnimationFrame(frame); return; }
+      var dt = Math.min(40, t-last)/16.7; last = t;
+      if(cv.width !== Math.round(window.innerWidth*dpr)) size();
+      var age = t-start, fade = age > DURATION-1200 ? Math.max(0, (DURATION-age)/1200) : 1;
+      ctx.clearRect(0,0,W,H);
+      ctx.globalAlpha = fade;
+      parts.forEach(function(p){
+        p.sway += 0.05*dt; p.vy = Math.min(p.vy + 0.035*dt, 5.5);
+        p.x += (p.vx + Math.sin(p.sway)*0.8)*dt; p.y += p.vy*dt; p.r += p.vr*dt;
+        if(p.y > H+20 && age < DURATION-2000){ p.y = -20; p.x = Math.random()*W; }
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c;
+        if(p.c==='#FFFFFF'){ ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 2; }
+        if(p.shape==='circle'){ ctx.beginPath(); ctx.arc(0,0,p.h*0.7,0,Math.PI*2); ctx.fill(); }
+        else if(p.shape==='ribbon'){ ctx.fillRect(-p.w, -1.2, p.w*2, 2.4); }
+        else ctx.fillRect(-p.w/2, -p.h/2, p.w, p.h*Math.abs(Math.cos(p.sway)) + 1);
+        ctx.restore();
+      });
+      if(age < DURATION) confettiRun.raf = requestAnimationFrame(frame);
+      else stopConfetti();
+    }
+    confettiRun.raf = requestAnimationFrame(frame);
+  }
+
+  // ---- Birthday wishes (from colleagues, on the day) ----
+  var WISH_PRESETS = [
+    'Happy birthday! Wishing you a wonderful day and a great year ahead. 🎉',
+    'Happy birthday! Thank you for everything you do on the farm. 🎂',
+    'Wishing you health, happiness and success this year. Enjoy your day!',
+    'Happy birthday from the team! Have a brilliant day. 🎈',
+    'Hongera kwa siku yako ya kuzaliwa! Siku njema. 🎉'
+  ];
+  function birthdayWishModalHTML(toUid){
+    var p = (celeb.todayBirthdays||[]).find(function(x){ return x.uid===toUid; }) || {};
+    var nm = p.name || 'your colleague';
+    return '<div class="modal-head"><h3>🎂 Wish '+esc(firstName(nm))+' a happy birthday</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="birthday-wish"><input type="hidden" name="to" value="'+esc(toUid)+'">'+
+      '<div class="field-row"><label>Choose a message</label><div class="wish-presets">'+WISH_PRESETS.map(function(w, i){
+        return '<label class="wish-preset"><input type="radio" name="preset" value="'+i+'"'+(i===0?' checked':'')+'><span>'+esc(w)+'</span></label>';
+      }).join('')+'</div></div>'+
+      '<div class="field-row"><label>Or write your own (optional)</label><textarea class="field" name="message" maxlength="500" rows="3" placeholder="Your own words…"></textarea></div>'+
+      '<p class="hint">It arrives in '+esc(firstName(nm))+'\'s Messages, from you. One wish per person per day.</p>'+
+      '<div class="modal-foot"><button type="button" class="btn ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn gold">Send wish 🎉</button></div></form>';
+  }
+
+  // ---- Dashboard: celebrations card ----
+  function birthdayPersonHTML(p, big){
+    var av = p.photoURL ? '<img class="cel-av" src="'+esc(p.photoURL)+'" alt="" loading="lazy">' : '<span class="cel-av cel-ini" aria-hidden="true">'+esc((p.name||'?').split(/\s+/).map(function(w){return w[0];}).slice(0,2).join('').toUpperCase())+'</span>';
+    return av;
+  }
+  function upcomingBirthdays(days){
+    if(!Cal) return [];
+    var t = farmToday(), me = currentUser && currentUser.uid, out = [];
+    (celeb.teamBirthdays||[]).forEach(function(p){
+      var n = Cal.nextOccurrence(p.md, Cal.addDays(t, 1));
+      if(n && n.days < days) out.push(Object.assign({}, p, { date:n.iso, days:n.days+1, mine: p.uid===me }));
+    });
+    if(celeb.me.md && !out.some(function(p){ return p.mine; })){
+      var mn = Cal.nextOccurrence(celeb.me.md, Cal.addDays(t, 1));
+      if(mn && mn.days < days) out.push({ uid: me, name: (currentUser.name||'You'), md: celeb.me.md, date: mn.iso, days: mn.days+1, mine:true, photoURL: currentUser.photoURL||null });
+    }
+    return out.sort(function(a,b){ return a.date<b.date?-1:a.date>b.date?1:0; });
+  }
+  function kindLabel(h){ return h.kind==='public' ? 'Public holiday' : h.kind==='company' ? 'Farm celebration' : 'Awareness day'; }
+  function dashCelebrationsCardHTML(){
+    if(!currentUser || !Cal) return '';
+    var t = farmToday(), me = currentUser.uid;
+    var todays = (celeb.day===t ? celeb.todayBirthdays : []).slice();
+    if(myBirthdayToday() && !todays.some(function(p){ return p.uid===me; })) todays.unshift({ uid:me, name:currentUser.name||'You', photoURL:currentUser.photoURL||null, department:'' });
+    var todayHTML = todays.map(function(p){
+      var mine = p.uid===me, fn = firstName(p.name);
+      return '<div class="cel-today'+(mine?' mine':'')+'">'+birthdayPersonHTML(p, true)+
+        '<div class="cel-today-text"><div class="cel-today-kicker">🎂 Birthday today</div><div class="cel-today-name">'+(mine ? 'Happy birthday, '+esc(fn)+'!' : 'Today we celebrate '+esc(fn)+'!')+'</div>'+
+        '<div class="cel-today-sub">'+(mine ? 'The whole team is celebrating you today.' : 'Join us in wishing '+esc(fn)+' a wonderful birthday!')+(p.department?' · '+esc(p.department):'')+'</div></div>'+
+        (mine ? '<button type="button" class="btn sm gold" data-action="bday-replay">Replay 🎉</button>' : '<button type="button" class="btn sm gold" data-action="bday-wish:'+esc(p.uid)+'"'+(readOnly?' disabled':'')+'>Send wishes</button>')+
+      '</div>';
+    }).join('');
+    var ups = upcomingBirthdays(30).slice(0, 5);
+    var upHTML = ups.length ? '<div class="cel-sub-head">Upcoming birthdays</div><ul class="cel-list">'+ups.map(function(p){
+      return '<li>'+birthdayPersonHTML(p)+'<span class="cel-li-text"><b>'+esc(p.mine ? 'You' : p.name)+'</b><span>'+esc(mdLabel(p.md))+(p.department?' · '+esc(p.department):'')+'</span></span>'+
+        '<span class="cel-when">'+(p.days===1?'Tomorrow':'in '+p.days+' days')+'</span></li>';
+    }).join('')+'</ul>' : '';
+    var hols = upcomingOccasions(60).filter(function(h){ return h.kind!=='observance' || calCfg().showObservancesOnDashboard!==false; }).slice(0, 4);
+    var holHTML = hols.length ? '<div class="cel-sub-head">Coming up</div><ul class="cel-list">'+hols.map(function(h){
+      var d = Cal.diffDays(t, h.date);
+      return '<li><span class="cel-av cel-emoji tone-'+(h.kind==='public'?'emerald':h.kind==='company'?'gold':'teal')+'" aria-hidden="true">'+(OCC_EMOJI[h.theme]||'📅')+'</span>'+
+        '<span class="cel-li-text"><b>'+esc(h.name)+'</b><span>'+esc(fmtDate(parseISO(h.date), {weekday:'short', day:'numeric', month:'short'}))+' · '+kindLabel(h)+(h.estimated?' · expected':'')+'</span></span>'+
+        '<span class="cel-when">'+(d===1?'Tomorrow':'in '+d+' days')+'</span></li>';
+    }).join('')+'</ul>' : '';
+    var empty = !todayHTML && !upHTML && !holHTML ? '<div class="empty">'+ICONS.empty+'<div>No celebrations in the next few weeks.</div></div>' : '';
+    return '<div class="card dash-celebrations"><div class="card-title"><h3>Celebrations</h3><button type="button" class="linklike" data-action="nav:calendar">Open calendar '+NAV_ICONS.arrowRight+'</button></div>'+
+      todayHTML+upHTML+holHTML+empty+'</div>';
+  }
+  // ---- Dashboard: the season, with general farm reminders ----
+  function dashSeasonCardHTML(){
+    var s = seasonNow(); if(!s) return '';
+    var tips = (s.tips||[]).slice(0, 3);
+    return '<div class="card dash-season season-'+esc(s.type)+'"><div class="card-title"><h3>Season</h3><span class="hint">Day '+s.day+'</span></div>'+
+      '<div class="season-head"><span class="season-ico" aria-hidden="true">'+(SEASON_EMOJI[s.type]||'🌤️')+'</span><div><div class="season-name">'+esc(s.name)+'</div>'+
+      '<div class="season-sub">'+esc(s.note||'')+' Next: '+esc(s.next.name)+' '+(s.daysToNext<=1?'tomorrow':'in '+s.daysToNext+' days')+'.</div></div></div>'+
+      (tips.length ? '<div class="cel-sub-head">Seasonal reminders</div><ul class="season-tips">'+tips.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>' : '')+
+      '<p class="hint season-caveat">A broad pattern for the area, not a forecast: rainfall varies by region and year.</p></div>';
+  }
+
+  // ---- Notifications: what's coming up on the calendar ----
+  function calendarNoticeItems(){
+    if(!currentUser || !Cal) return [];
+    var t = farmToday(), cfg = calCfg(), out = [];
+    colleaguesBirthdayToday().forEach(function(p){ out.push({ emoji:'🎂', text:'Today is '+p.name+'\'s birthday', sub:'Send them your wishes', action:'bday-wish:'+p.uid }); });
+    if(myBirthdayToday()) out.push({ emoji:'🎉', text:'Happy birthday from Kenokip Farm!', sub:'Replay your celebration', action:'bday-replay' });
+    upcomingBirthdays(2).filter(function(p){ return !p.mine && p.days===1; }).forEach(function(p){ out.push({ emoji:'🎈', text:'Tomorrow is '+p.name+'\'s birthday', sub:mdLabel(p.md), action:'nav:calendar' }); });
+    var lead = cfg.holidayLeadDays===undefined ? 1 : Math.max(0, +cfg.holidayLeadDays||0);
+    occasionsToday().filter(function(h){ return h.kind!=='observance'; }).forEach(function(h){ out.push({ emoji:OCC_EMOJI[h.theme]||'📅', text:h.name+' today', sub:kindLabel(h), action:'nav:calendar' }); });
+    if(lead>0) Cal.occasionsBetween(Cal.addDays(t,1), Cal.addDays(t, lead), cfg).filter(function(h){ return h.kind!=='observance'; }).forEach(function(h){
+      var d = Cal.diffDays(t, h.date);
+      out.push({ emoji:OCC_EMOJI[h.theme]||'📅', text:h.name+(d===1?' tomorrow':' in '+d+' days'), sub:kindLabel(h)+(h.estimated?' · expected date':''), action:'nav:calendar' });
+    });
+    farmEventsList().forEach(function(ev){
+      var days = parseInt(ev.remindDays, 10); if(!(days>=0)) return;
+      var d = Cal.diffDays(t, ev.date);
+      if(d>=0 && d<=days) out.push({ emoji:'📅', text:ev.title+(d===0?' today':d===1?' tomorrow':' in '+d+' days'), sub:farmEventCatLabel(ev.category), action:'nav:calendar' });
+    });
+    var s = seasonNow();
+    if(s && s.daysToNext<=3) out.push({ emoji:SEASON_EMOJI[s.next.type]||'🌤️', text:s.next.name+' starts '+(s.daysToNext<=1?'tomorrow':'in '+s.daysToNext+' days'), sub:'Time to prepare', action:'nav:calendar' });
+    return out;
+  }
+  function calendarNoticeHtml(){
+    var items = calendarNoticeItems(); if(!items.length) return '';
+    return '<div class="notice-alerts notice-cal"><div class="notice-alerts-head">Calendar <span class="status info">'+items.length+'</span></div><ul class="cal-notices">'+items.map(function(it){
+      return '<li><button type="button" class="cal-notice" data-action="'+it.action+'"><span aria-hidden="true">'+it.emoji+'</span><span><b>'+esc(it.text)+'</b><em>'+esc(it.sub||'')+'</em></span></button></li>';
+    }).join('')+'</ul></div>';
+  }
+
+  // ---- Farm events (saved on the farm record, managed by the owner and co-administrators) ----
+  var FARM_EVENT_CATS = [['farm','Farm event','emerald'],['business','Business date','gold'],['staff','Staff event','indigo'],['vet','Veterinary visit','coral'],['other','Other','silver']];
+  function farmEventCatLabel(c){ var x = FARM_EVENT_CATS.find(function(k){ return k[0]===c; }); return x ? x[1] : 'Farm event'; }
+  function farmEventsList(){ return (Array.isArray(state.farmEvents) ? state.farmEvents : []).filter(function(e){ return e && e.date && e.title && !e.deleted; }); }
+  function canManageCalendar(){ return isAdminLevel() && !readOnly; }
+  function farmEventModalHTML(id){
+    var ev = id ? farmEventsList().find(function(e){ return e.id===id; }) : null;
+    ev = ev || { date: ui.calDay || farmToday(), category:'farm', remindDays:'1' };
+    return '<div class="modal-head"><h3>'+(id?'Edit farm event':'Add farm event')+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      '<form data-form="farm-event"><input type="hidden" name="id" value="'+esc(id||'')+'">'+
+      '<div class="field-row"><label>What is it?</label><input class="field" name="title" maxlength="80" required value="'+esc(ev.title||'')+'" placeholder="e.g. Vaccination day, Farm open day"></div>'+
+      '<div class="cal-2col"><div class="field-row"><label>Date</label><input class="field" type="date" name="date" required value="'+esc(ev.date||'')+'"></div>'+
+      '<div class="field-row"><label>Ends (optional)</label><input class="field" type="date" name="endDate" value="'+esc(ev.endDate||'')+'"></div></div>'+
+      '<div class="cal-2col"><div class="field-row"><label>Time (optional)</label><input class="field" type="time" name="time" value="'+esc(ev.time||'')+'"></div>'+
+      '<div class="field-row"><label>Type</label><select class="field" name="category">'+FARM_EVENT_CATS.map(function(c){ return '<option value="'+c[0]+'"'+(ev.category===c[0]?' selected':'')+'>'+c[1]+'</option>'; }).join('')+'</select></div></div>'+
+      '<div class="field-row"><label>Remind the team</label><select class="field" name="remindDays">'+[['','No reminder'],['0','On the day'],['1','1 day before'],['3','3 days before'],['7','A week before']].map(function(o){ return '<option value="'+o[0]+'"'+(String(ev.remindDays===undefined?'':ev.remindDays)===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+      '<div class="field-row"><label>Notes (optional)</label><textarea class="field" name="notes" maxlength="400" rows="2">'+esc(ev.notes||'')+'</textarea></div>'+
+      '<p class="hint">Everyone on the team sees farm events. Animal health, breeding and holidays are added to the calendar automatically, so there is no need to enter them here.</p>'+
+      '<div class="modal-foot">'+(id?'<button type="button" class="btn ghost danger" data-action="farm-event-delete:'+esc(id)+'">Delete</button>':'')+
+        '<button type="button" class="btn ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn primary">Save</button></div></form>';
+  }
+
+  // ---- The Calendar page ----
+  var CAL_CATS = [
+    ['holiday','Public holidays','emerald'], ['company','Farm celebrations','gold'], ['awareness','Awareness days','teal'],
+    ['birthday','Birthdays','pink'], ['event','Farm events','indigo'], ['health','Animal health','coral'],
+    ['breeding','Breeding & births','violet'], ['staff','Leave','blue'], ['season','Seasons','leaf']
+  ];
+  function calCatTone(c){ var x = CAL_CATS.find(function(k){ return k[0]===c; }); return x ? x[2] : 'silver'; }
+  function calendarEntries(fromIso, toIso){
+    var out = [], t = farmToday(), cfg = calCfg();
+    if(!Cal) return out;
+    Cal.occasionsBetween(fromIso, toIso, cfg).forEach(function(h){
+      out.push({ date:h.date, cat: h.kind==='public'?'holiday':h.kind==='company'?'company':'awareness', emoji:OCC_EMOJI[h.theme]||'📅',
+        title:h.name, sub: kindLabel(h)+(h.estimated?' · expected date, confirmed nearer the time':'')+(h.confirmed?' · confirmed':''), note:h.message });
+    });
+    Cal.seasonStartsBetween(fromIso, toIso, cfg.seasons).forEach(function(x){
+      out.push({ date:x.date, cat:'season', emoji:SEASON_EMOJI[x.season.type]||'🌤️', title:x.season.name+' begins', sub:'Broad seasonal pattern', note:x.season.note });
+    });
+    // Birthdays: only people who shared theirs, today's announced ones and your own.
+    var seen = {};
+    function addBday(p, mdv){
+      for(var y=+fromIso.slice(0,4); y<=+toIso.slice(0,4); y++){
+        var iso = (mdv==='02-29' && !Cal.isLeap(y)) ? y+'-02-28' : y+'-'+mdv;
+        if(iso>=fromIso && iso<=toIso && !seen[p.uid+iso]){ seen[p.uid+iso] = 1;
+          var mine = currentUser && p.uid===currentUser.uid;
+          out.push({ date:iso, cat:'birthday', emoji:'🎂', title: mine ? 'Your birthday' : p.name+'\'s birthday', sub: p.department||'Birthday', action: (iso===t && !mine) ? 'bday-wish:'+p.uid : '' });
+        }
+      }
+    }
+    (celeb.teamBirthdays||[]).forEach(function(p){ addBday(p, p.md); });
+    if(celeb.day===t) (celeb.todayBirthdays||[]).forEach(function(p){ addBday(p, t.slice(5)); });
+    if(celeb.me.md && currentUser) addBday({ uid:currentUser.uid, name:'You' }, celeb.me.md);
+    farmEventsList().forEach(function(ev){
+      var end = ev.endDate && ev.endDate>ev.date ? ev.endDate : ev.date;
+      for(var d=ev.date; d<=end && d<=toIso; d=Cal.addDays(d,1)){
+        if(d<fromIso) continue;
+        out.push({ date:d, cat:'event', emoji:'📅', title:ev.title, sub: farmEventCatLabel(ev.category)+(ev.time?' · '+ev.time:'')+(end!==ev.date?' · until '+fmtDate(parseISO(end),{day:'numeric', month:'short'}):''), note:ev.notes||'', action: canManageCalendar() ? 'farm-event-edit:'+ev.id : '' });
+      }
+    });
+    if(sectionAllowed('health')){
+      try{ upcomingHealthReminders().forEach(function(r){
+        if(r.nextDueDate>=fromIso && r.nextDueDate<=toIso) out.push({ date:r.nextDueDate, cat:'health', emoji:'💉', title:r.title, sub:healthTypeLabel(r.type)+' · '+healthTargetLabel(r), action:'nav:health' });
+      }); }catch(e){}
+    }
+    if(sectionAllowed('breeding') || sectionAllowedAnySector('livestock')){
+      try{ breedingUpcoming(3650, true).forEach(function(b){
+        if(b.date>=fromIso && b.date<=toIso) out.push({ date:b.date, cat:'breeding', emoji:'🐣', title:b.title, sub:b.sub, action:'nav:breeding' });
+      }); }catch(e){}
+    }
+    // Approved leave: your own, or your team's if you lead people.
+    try{
+      (hr && hr.leave || []).forEach(function(l){
+        if(l.status!=='approved' || l.end<fromIso || l.start>toIso) return;
+        if(!(isTeamLeadUI() || (currentUser && l.uid===currentUser.uid))) return;
+        for(var d=l.start; d<=l.end; d=Cal.addDays(d,1)) if(d>=fromIso && d<=toIso) out.push({ date:d, cat:'staff', emoji:'🧳', title:(currentUser && l.uid===currentUser.uid ? 'Your leave' : staffNameByUid(l.uid)+' on leave'), sub:leaveTypeLabel(l.type), action:'nav:leave' });
+      });
+    }catch(e){}
+    var hidden = ui.calHidden || {};
+    return out.filter(function(e){ return !hidden[e.cat]; }).sort(function(a,b){ return a.date<b.date?-1:a.date>b.date?1:0; });
+  }
+  function calMonthStart(iso){ return iso.slice(0,7)+'-01'; }
+  function calendarPanel(){
+    if(!Cal) return '<div class="card"><div class="empty">The calendar could not load on this device. Reload the app to try again.</div></div>';
+    var t = farmToday(), view = ui.calView || 'month', cursor = ui.calCursor || t;
+    var head, body;
+    var chips = '<div class="cal-filters" role="group" aria-label="Show on the calendar">'+CAL_CATS.map(function(c){
+      var off = (ui.calHidden||{})[c[0]];
+      return '<button type="button" class="cal-filter tone-'+c[2]+(off?' off':'')+'" data-action="cal-toggle:'+c[0]+'" aria-pressed="'+(!off)+'"><i aria-hidden="true"></i>'+c[1]+'</button>';
+    }).join('')+'</div>';
+    var views = '<div class="segmented" role="group" aria-label="Calendar view">'+[['month','Month'],['week','Week'],['list','Upcoming']].map(function(v){
+      return '<button type="button" class="'+(view===v[0]?'active':'')+'" data-action="cal-view:'+v[0]+'" aria-pressed="'+(view===v[0])+'">'+v[1]+'</button>'; }).join('')+'</div>';
+    function pill(e){ return '<span class="cal-pill tone-'+calCatTone(e.cat)+'" title="'+esc(e.title)+'"><span aria-hidden="true">'+e.emoji+'</span>'+esc(e.title)+'</span>'; }
+    if(view==='month'){
+      var ms = calMonthStart(cursor), first = parseISO(ms);
+      var lead = (Cal.weekday(ms)+6)%7, gridStart = Cal.addDays(ms, -lead);
+      var nextMs = calMonthStart(Cal.addDays(ms, 32)), gridEnd = Cal.addDays(gridStart, 41);
+      var entries = calendarEntries(gridStart, gridEnd), byDay = {};
+      entries.forEach(function(e){ (byDay[e.date] = byDay[e.date] || []).push(e); });
+      head = fmtDate(first, {month:'long', year:'numeric'});
+      var cells = '';
+      for(var i=0;i<42;i++){
+        var d = Cal.addDays(gridStart, i), list = byDay[d] || [], inMonth = d>=ms && d<nextMs;
+        if(i===35 && Cal.addDays(gridStart,35)>=nextMs) break;
+        cells += '<button type="button" class="cal-cell'+(inMonth?'':' out')+(d===t?' today':'')+(list.some(function(e){return e.cat==='holiday';})?' hol':'')+'" data-action="cal-day:'+d+'" aria-label="'+esc(fmtDate(parseISO(d),{weekday:'long', day:'numeric', month:'long'}))+(list.length?', '+list.length+' item'+(list.length>1?'s':''):'')+'">'+
+          '<span class="cal-num">'+(+d.slice(8))+'</span><span class="cal-pills">'+list.slice(0,3).map(pill).join('')+(list.length>3?'<span class="cal-more">+'+(list.length-3)+' more</span>':'')+'</span>'+
+          (list.length?'<span class="cal-dots" aria-hidden="true">'+list.slice(0,4).map(function(e){ return '<i class="tone-'+calCatTone(e.cat)+'"></i>'; }).join('')+'</span>':'')+'</button>';
+      }
+      body = '<div class="cal-grid" role="grid"><div class="cal-dow">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(function(x){ return '<span>'+x+'</span>'; }).join('')+'</div><div class="cal-cells">'+cells+'</div></div>';
+    } else if(view==='week'){
+      var ws = Cal.addDays(cursor, -((Cal.weekday(cursor)+6)%7)), we = Cal.addDays(ws, 6);
+      var wEntries = calendarEntries(ws, we);
+      head = fmtDate(parseISO(ws), {day:'numeric', month:'short'})+' – '+fmtDate(parseISO(we), {day:'numeric', month:'short', year:'numeric'});
+      body = '<div class="cal-week">';
+      for(var k=0;k<7;k++){
+        var wd = Cal.addDays(ws, k), wl = wEntries.filter(function(e){ return e.date===wd; });
+        body += '<div class="cal-wday'+(wd===t?' today':'')+'"><div class="cal-wday-head"><b>'+esc(fmtDate(parseISO(wd), {weekday:'long'}))+'</b><span>'+esc(fmtDate(parseISO(wd), {day:'numeric', month:'short'}))+'</span></div>'+
+          (wl.length ? '<ul class="cal-agenda">'+wl.map(calAgendaItem).join('')+'</ul>' : '<div class="hint cal-none">Nothing planned</div>')+'</div>';
+      }
+      body += '</div>';
+    } else {
+      var le = calendarEntries(t, Cal.addDays(t, 89)), groups = {}, order = [];
+      le.forEach(function(e){ if(!groups[e.date]){ groups[e.date] = []; order.push(e.date); } groups[e.date].push(e); });
+      head = 'Next 90 days';
+      body = order.length ? '<div class="cal-list">'+order.map(function(d){
+        var n = Cal.diffDays(t, d);
+        return '<div class="cal-list-day"><div class="cal-list-date"><b>'+(+d.slice(8))+'</b><span>'+esc(fmtDate(parseISO(d), {month:'short'}))+'</span><em>'+(n===0?'Today':n===1?'Tomorrow':esc(fmtDate(parseISO(d), {weekday:'short'})))+'</em></div>'+
+          '<ul class="cal-agenda">'+groups[d].map(calAgendaItem).join('')+'</ul></div>';
+      }).join('')+'</div>' : '<div class="empty">'+ICONS.empty+'<div>Nothing on the calendar for the next 90 days.</div></div>';
+    }
+    var nav = view==='list' ? '' : '<div class="cal-nav"><button type="button" class="icon-btn" data-action="cal-move:-1" aria-label="Previous">'+lineIcon('<path d="M15 18l-6-6 6-6"/>')+'</button>'+
+      '<button type="button" class="btn sm ghost" data-action="cal-today">Today</button>'+
+      '<button type="button" class="icon-btn" data-action="cal-move:1" aria-label="Next">'+lineIcon('<path d="M9 18l6-6-6-6"/>')+'</button></div>';
+    var s = seasonNow();
+    var summary = '<div class="cal-summary">'+
+      '<div class="cal-sum-item"><span aria-hidden="true">📆</span><div><b>'+esc(fmtDate(parseISO(t), {weekday:'long', day:'numeric', month:'long', year:'numeric'}))+'</b><span>'+esc(farmTZ().replace('_',' '))+' time</span></div></div>'+
+      (s ? '<div class="cal-sum-item"><span aria-hidden="true">'+(SEASON_EMOJI[s.type]||'🌤️')+'</span><div><b>'+esc(s.name)+'</b><span>Day '+s.day+' · '+esc(s.next.name)+' in '+s.daysToNext+' days</span></div></div>' : '')+
+      (function(){ var n = upcomingOccasions(120).filter(function(h){ return h.kind==='public'; })[0]; if(!n) return ''; var d = Cal.diffDays(t, n.date);
+        return '<div class="cal-sum-item"><span aria-hidden="true">'+(OCC_EMOJI[n.theme]||'📅')+'</span><div><b>Next public holiday: '+esc(n.name)+'</b><span>'+esc(fmtDate(parseISO(n.date), {weekday:'short', day:'numeric', month:'short'}))+' · in '+d+' day'+(d===1?'':'s')+(n.estimated?' · expected':'')+'</span></div></div>'; })()+
+    '</div>';
+    return summary+'<div class="card cal-card"><div class="cal-toolbar"><h3 class="cal-head">'+esc(head)+'</h3>'+nav+views+'</div>'+chips+body+
+      '<p class="hint cal-foot">Holidays don\'t mean the farm is closed — your manager sets working arrangements. Eid dates are expected dates until the government confirms them'+(isAdminLevel()?' (enter the confirmed date in Settings → Calendar &amp; celebrations)':'')+'. Birthdays show only for people who chose to share them.</p></div>';
+  }
+  function calAgendaItem(e){
+    var inner = '<span class="cal-ag-ico tone-'+calCatTone(e.cat)+'" aria-hidden="true">'+e.emoji+'</span><span class="cal-ag-text"><b>'+esc(e.title)+'</b><span>'+esc(e.sub||'')+'</span>'+(e.note?'<em>'+esc(e.note)+'</em>':'')+'</span>';
+    return '<li>'+(e.action ? '<button type="button" class="cal-ag" data-action="'+e.action+'">'+inner+'</button>' : '<div class="cal-ag">'+inner+'</div>')+'</li>';
+  }
+  function calDayModalHTML(iso){
+    var list = calendarEntries(iso, iso);
+    return '<div class="modal-head"><h3>'+esc(fmtDate(parseISO(iso), {weekday:'long', day:'numeric', month:'long', year:'numeric'}))+'</h3><button class="modal-close" data-action="close-modal">'+ICONS.close+'</button></div>'+
+      (list.length ? '<ul class="cal-agenda">'+list.map(calAgendaItem).join('')+'</ul>' : '<div class="empty" style="padding:18px">Nothing on this day.</div>')+
+      (canManageCalendar() ? '<div class="modal-foot"><button type="button" class="btn primary" data-action="farm-event-new:'+iso+'">'+ICONS.plus+'Add an event on this day</button></div>' : '');
+  }
+
+  // ---- Settings → Calendar & celebrations (owner and co-administrators) ----
+  var CAL_TIMEZONES = ['Africa/Nairobi','Africa/Kampala','Africa/Dar_es_Salaam','Africa/Kigali','Africa/Addis_Ababa','Africa/Lagos','Africa/Johannesburg','Africa/Cairo','Europe/London','Europe/Berlin','Asia/Dubai','Asia/Kolkata','America/New_York','America/Los_Angeles','UTC'];
+  function calendarSettingsCardHTML(){
+    if(!isAdminLevel() || !Cal) return '';
+    var c = calCfg(), y = +farmToday().slice(0,4), dis = c.disabledHolidays || [], obs = c.observances || {}, msgs = c.holidayMessages || {};
+    var tz = farmTZ(), country = c.country || 'KE';
+    var seasons = Cal.normSeasons(c.seasons);
+    var eid = c.eidDates || {};
+    function est(yy, key){ var h = Cal.holidaysForYear(yy, {}).find(function(x){ return x.key===key; }); return h ? fmtDate(parseISO(h.date), {day:'numeric', month:'short', year:'numeric'}) : '—'; }
+    function eidRow(yy){
+      return '<tr><td data-label="Year"><b>'+yy+'</b></td>'+['eidfitr','eidadha'].map(function(k){ return '<td data-label="'+(k==='eidfitr'?'Eid al-Fitr':'Eid al-Adha')+'"><input class="field" type="date" name="eid_'+yy+'_'+k+'" value="'+esc((eid[yy]||{})[k]||'')+'"><span class="hint">Expected: '+esc(est(yy,k))+'</span></td>'; }).join('')+'</tr>';
+    }
+    var custom = (c.customCelebrations||[]);
+    return '<div class="card" id="calendar-settings"><div class="card-title"><h3>Calendar &amp; celebrations</h3></div>'+
+      '<p class="hint">Holidays, seasons and birthdays across the app. Changes apply to the whole team.</p>'+
+      '<form data-form="calendar-settings">'+
+      '<div class="cal-2col"><div class="field-row"><label>Country (holiday calendar)</label><select class="field" name="country"><option value="KE"'+(country==='KE'?' selected':'')+'>Kenya</option><option value="OTHER"'+(country!=='KE'?' selected':'')+'>Another country (add your own holidays below)</option></select></div>'+
+      '<div class="field-row"><label>Farm time zone</label><select class="field" name="timezone">'+CAL_TIMEZONES.map(function(z){ return '<option'+(z===tz?' selected':'')+'>'+z+'</option>'; }).join('')+'</select></div></div>'+
+      '<fieldset class="cal-set"><legend>Look and feel</legend>'+
+        '<label class="check-row"><input type="checkbox" name="decorations"'+(c.decorations!==false?' checked':'')+'> Holiday and season decorations (subtle, on the dashboard and page headers)</label>'+
+        '<label class="check-row"><input type="checkbox" name="animations"'+(c.animations!==false?' checked':'')+'> Celebration animations such as birthday confetti (always off on devices set to reduce motion)</label>'+
+      '</fieldset>'+
+      '<fieldset class="cal-set"><legend>Public holidays</legend><div class="cal-checks">'+Cal.PUBLIC_HOLIDAYS.map(function(h){
+        return '<label class="check-row"><input type="checkbox" name="hol_'+h.key+'"'+(dis.indexOf(h.key)===-1?' checked':'')+'> '+esc(h.name)+'</label>'; }).join('')+'</div>'+
+        '<p class="hint">Showing a holiday never closes the farm; working arrangements stay yours to set.</p>'+
+        '<details><summary>Eid dates (confirmed by the government each year)</summary><table class="cal-eid"><thead><tr><th>Year</th><th>Eid al-Fitr</th><th>Eid al-Adha</th></tr></thead><tbody>'+eidRow(y)+eidRow(y+1)+'</tbody></table>'+
+          '<p class="hint">Until you enter a date, the app shows the expected date from the Umm al-Qura calendar, marked "expected". Leave a box empty to keep the estimate.</p></details>'+
+        '<details><summary>Holiday messages</summary>'+Cal.PUBLIC_HOLIDAYS.map(function(h){
+          return '<div class="field-row"><label>'+esc(h.name)+'</label><input class="field" name="msg_'+h.key+'" maxlength="160" value="'+esc(msgs[h.key]||'')+'" placeholder="Leave empty for the standard message"></div>'; }).join('')+'</details>'+
+      '</fieldset>'+
+      '<fieldset class="cal-set"><legend>Awareness and cultural days</legend><div class="cal-checks">'+Cal.OBSERVANCES.map(function(o){
+        return '<label class="check-row"><input type="checkbox" name="obs_'+o.key+'"'+(obs[o.key]!==false?' checked':'')+'> '+esc(o.name)+'</label>'; }).join('')+'</div></fieldset>'+
+      '<fieldset class="cal-set"><legend>Birthdays</legend>'+
+        '<div class="field-row"><label>Birthday message in the app ({name} becomes their first name)</label><textarea class="field" name="birthdayAppMessage" maxlength="300" rows="2" placeholder="Today we celebrate you. Thank you for being part of the Kenokip Farm journey…">'+esc(c.birthdayAppMessage||'')+'</textarea></div>'+
+        '<div class="field-row"><label>Birthday message sent to their Messages ({name} becomes their name)</label><textarea class="field" name="birthdayMessage" maxlength="400" rows="2" placeholder="🎉 Happy Birthday, {name}! Wishing you a wonderful day…">'+esc(c.birthdayMessage||'')+'</textarea></div>'+
+        '<div class="cal-2col"><div class="field-row"><label>Tell administrators ahead of a birthday</label><select class="field" name="birthdayLeadDays">'+[1,2,3,5,7,14].map(function(n){ return '<option value="'+n+'"'+((+c.birthdayLeadDays||7)===n?' selected':'')+'>'+(n===1?'1 day':n+' days')+' before</option>'; }).join('')+'</select></div>'+
+        '<div class="field-row"><label>&nbsp;</label><label class="check-row"><input type="checkbox" name="teamDayBefore"'+(c.teamDayBefore!==false?' checked':'')+'> Remind the team the day before (only for people who share their birthday)</label></div></div>'+
+        '<p class="hint">Each person chooses in Settings → Your account whether their birthday is shared, announced only on the day, or kept private. Birth years and ages are never shown to colleagues.</p>'+
+      '</fieldset>'+
+      '<fieldset class="cal-set"><legend>Notifications</legend>'+
+        '<div class="field-row"><label>Phone notification before a public holiday or farm celebration</label><select class="field" name="holidayLeadDays">'+[[0,'Off'],[1,'1 day before'],[2,'2 days before'],[3,'3 days before'],[7,'A week before']].map(function(o){ var cur = c.holidayLeadDays===undefined?1:+c.holidayLeadDays; return '<option value="'+o[0]+'"'+(cur===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'+
+        '<p class="hint">Farm event reminders follow the setting on each event. Anyone can turn calendar notifications off for themselves.</p>'+
+      '</fieldset>'+
+      '<fieldset class="cal-set"><legend>Seasons</legend><p class="hint">Broad local patterns, shown with general farm reminders. Adjust them to your area.</p>'+
+        '<div class="cal-seasons">'+seasons.map(function(s, i){
+          return '<div class="cal-season-row"><input class="field" name="season_'+i+'_name" maxlength="40" value="'+esc(s.name)+'" aria-label="Season name">'+
+            '<input class="field" name="season_'+i+'_start" maxlength="5" pattern="\\d{2}-\\d{2}" value="'+esc(s.start)+'" aria-label="Starts (MM-DD)" title="Starts on (month-day, e.g. 03-15)">'+
+            '<select class="field" name="season_'+i+'_type" aria-label="Kind">'+[['dry','Dry'],['rain','Rainy'],['cool','Cool']].map(function(o){ return '<option value="'+o[0]+'"'+(s.type===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'+
+            '<input class="field" name="season_'+i+'_note" maxlength="120" value="'+esc(s.note||'')+'" aria-label="Description">'+
+            '<input type="hidden" name="season_'+i+'_key" value="'+esc(s.key||('s'+i))+'"></div>';
+        }).join('')+'</div>'+
+        '<label class="check-row"><input type="checkbox" name="seasonsReset"> Go back to the standard four seasons</label>'+
+      '</fieldset>'+
+      '<fieldset class="cal-set"><legend>Farm celebrations</legend>'+
+        (custom.length ? '<ul class="cal-custom">'+custom.map(function(cc){
+          return '<li><b>'+esc(cc.name)+'</b><span>'+(cc.recurring===false ? esc(cc.date||'') : 'Every year on '+esc(mdLabel(cc.md)))+(cc.sinceYear?' · since '+esc(cc.sinceYear):'')+'</span><button type="button" class="btn sm ghost" data-action="cal-custom-del:'+esc(cc.id)+'">Remove</button></li>'; }).join('')+'</ul>' : '<p class="hint">None yet: add a farm anniversary, founding day, appreciation day or a business milestone.</p>')+
+        '<div class="cal-2col"><div class="field-row"><label>Name</label><input class="field" name="new_name" maxlength="60" placeholder="e.g. Farm anniversary"></div>'+
+        '<div class="field-row"><label>Date</label><input class="field" type="date" name="new_date"></div></div>'+
+        '<div class="cal-2col"><label class="check-row"><input type="checkbox" name="new_recurring" checked> Every year</label><div class="field-row"><label>Message (optional)</label><input class="field" name="new_message" maxlength="160"></div></div>'+
+      '</fieldset>'+
+      '<div class="modal-foot" style="justify-content:flex-start"><button type="submit" class="btn primary">Save calendar settings</button></div>'+
+      '</form></div>';
+  }
+  // ---- Settings → Your account → birthday preferences (everyone) ----
+  function birthdayPrefsHTML(){
+    if(!currentUser) return '';
+    var p = celeb.me.prefs;
+    function radio(name, val, label, cur){ return '<label class="check-row"><input type="radio" name="'+name+'" value="'+val+'"'+(cur===val?' checked':'')+'> '+label+'</label>'; }
+    return '<details class="bday-prefs"'+(ui.bdayPrefsOpen?' open':'')+'><summary>Birthday and calendar preferences</summary>'+
+      '<form data-form="birthday-prefs">'+
+      '<div class="field-row"><label>Who can see your birthday</label>'+
+        radio('visibility','team','The team: your day and month show in upcoming birthdays and on the calendar', p.visibility)+
+        radio('visibility','day','Announced on the day only (standard)', p.visibility)+
+        radio('visibility','private','Private: colleagues aren\'t told', p.visibility)+'</div>'+
+      '<div class="field-row"><label>On your birthday</label>'+
+        radio('greeting','celebrate','A full celebration with confetti', p.greeting)+
+        radio('greeting','quiet','A quiet birthday banner, no animation', p.greeting)+
+        radio('greeting','off','No birthday greeting', p.greeting)+'</div>'+
+      '<label class="check-row"><input type="checkbox" name="showPhoto"'+(p.showPhoto?' checked':'')+'> Show my photo in birthday announcements</label>'+
+      '<label class="check-row"><input type="checkbox" name="notifyCalendar"'+(p.notifyCalendar?' checked':'')+'> Phone notifications for holidays and farm events</label>'+
+      '<p class="hint">Your year of birth and age are never shown to colleagues.</p>'+
+      '<button type="submit" class="btn sm">Save preferences</button></form></details>';
+  }
   function dashHeroHTML(){
-    var info = greetingTimeInfo();
-    var who = currentUser ? (currentUser.name || roleLabel(currentUser)) : (guestMode ? 'Guest' : '');
+    var ctx = occasionContext();
     var todayLong = fmtDate(new Date(), {weekday:'long', day:'numeric', month:'long', year:'numeric'});
     var actions = [];
     if(!readOnly){
@@ -2481,10 +3116,12 @@
       if(sectionAllowed('health')) actions.push('<button class="btn" data-action="open-add-health">'+NAV_ICONS.health+'Health record</button>');
       if(sectionAllowed('feed')) actions.push('<button class="btn" data-action="open-add-feed">'+NAV_ICONS.feed+'Log feed</button>');
     }
-    return '<section class="dash-hero" id="overview-greeting" style="--hero-img:url(\''+FARM_PHOTOS.banners.farmhouse+'\')">'+
+    return '<section class="dash-hero'+occasionThemeClass(ctx)+'" id="overview-greeting" style="--hero-img:url(\''+FARM_PHOTOS.banners.farmhouse+'\')">'+occasionDecorHTML(ctx)+
       '<div class="dash-hero-main">'+brandLogoHtml('dash-hero-emblem', {alt:profileName()+' logo'})+
       '<div><div class="dash-date">'+NAV_ICONS.calendar.replace('<svg','<svg width="14" height="14"')+esc(todayLong)+'</div>'+
-        '<h2>'+info.greeting+(who?', '+esc(who):'')+'</h2><p>'+info.note+'</p>'+
+        '<h2>'+esc(ctx.primary.title)+'</h2><p>'+esc(ctx.primary.note)+'</p>'+
+        (ctx.primary.kind==='birthday' ? '<div class="dash-hero-actions"><button type="button" class="btn gold" data-action="bday-replay">🎉 Replay your celebration</button></div>' : '')+
+        occasionChipsHTML(ctx)+
         (actions.length ? '<div class="dash-hero-actions">'+actions.join('')+'</div>' : '')+'</div></div>'+
       '<div class="dash-clock" aria-hidden="true"><span class="dash-clock-day">'+esc(fmtDate(new Date(), {weekday:'short', day:'numeric', month:'short', year:'numeric'}))+'</span>'+
         '<span class="dash-clock-time num">'+esc(new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}))+'</span>'+
@@ -2909,7 +3546,7 @@
     if(!sectorMode()) return NAV_GROUPS;
     var bizAt = NAV_GROUPS.findIndex(function(g){ return g.heading==='Business & Finance'; });
     var shared = NAV_GROUPS.slice(bizAt);
-    var care = NAV_GROUPS.filter(function(g){ return ['health','breeding','production','stock-group'].indexOf(g.key)!==-1; });
+    var care = NAV_GROUPS.filter(function(g){ return ['health','breeding','production','calendar','stock-group'].indexOf(g.key)!==-1; });
     if(!ui.sector){
       return [Object.assign({}, NAV_GROUPS[0], {label:'Whole farm'}), {heading:'Livestock Operations'}]
         .concat(availableSectors().map(function(s){ return {key:'sector', label:sectorPlainLabel(s), icon:sectorNavIcon(s), action:'select-sector:'+s.key, always:true, sectorKey:s.key, chev:true}; }))
@@ -3067,14 +3704,14 @@
     return a.slice(0, 4);
   }
   function sectorHeroHtml(s){
-    var info = greetingTimeInfo(), who = currentUser ? (currentUser.name || roleLabel(currentUser)) : '';
+    var ctx = occasionContext();
     var todayLong = fmtDate(new Date(), {weekday:'long', day:'numeric', month:'long', year:'numeric'});
     var noun = {poultry:'poultry production', crops:'crops', cattle:'dairy herd'}[sectorEnt(s.key)] || sectorPlainLabel(s).toLowerCase();
     var acts = sectorQuickActions(s);
-    return '<section class="dash-hero sector-hero" style="--hero-img:url(\''+(s.image || FARM_PHOTOS.banners.farmhouse)+'\')">'+
+    return '<section class="dash-hero sector-hero'+occasionThemeClass(ctx)+'" style="--hero-img:url(\''+(s.image || FARM_PHOTOS.banners.farmhouse)+'\')">'+occasionDecorHTML(ctx)+
       '<div class="dash-hero-main"><span class="sector-hero-badge">'+s.icon+'</span>'+
       '<div><div class="dash-date">'+NAV_ICONS.calendar.replace('<svg','<svg width="14" height="14"')+esc(todayLong)+'</div>'+
-        '<h2>'+info.greeting+(who?', '+esc(who):'')+'</h2><p>Here\'s your '+esc(noun)+' overview.</p>'+
+        '<h2>'+esc(ctx.primary.title)+'</h2><p>'+(ctx.primary.kind==='time' || ctx.primary.kind==='season' ? 'Here\'s your '+esc(noun)+' overview.' : esc(ctx.primary.note))+'</p>'+occasionChipsHTML(ctx)+
         '<div class="sector-hero-chips"><button type="button" class="chip-btn" data-action="switch-sector">⇄ Switch sector</button><button type="button" class="chip-btn" data-action="sector-all">⌂ Whole farm</button>'+
         (currentUser ? '<button type="button" class="chip-btn" data-action="sector-customize">⚙ Customise</button>' : '')+'</div></div></div>'+
       (acts.length ? '<div class="dash-hero-actions">'+acts.join('')+'</div>' : '')+
@@ -3322,6 +3959,7 @@
       sensorOverviewTileHTML() +
       '<div class="kpi-grid">'+kpis.join('')+'</div>'+
       performance+
+      dashRowHTML([dashCelebrationsCardHTML(), dashSeasonCardHTML()])+
       dashRowHTML(row3)+
       '<div class="dash-row">'+dashAnimalsCardHTML(groups)+dashPopulationDonutHTML(groups)+'</div>'+
       dashRowHTML(row2)+
@@ -10061,6 +10699,7 @@
       '</div>'+
     '</div>'+
     appearanceCardHTML()+
+    calendarSettingsCardHTML()+
     '<div class="card">'+
       '<div class="card-title"><h3>Currencies</h3><span class="hint">Rates are set by you — there\'s no internet access to fetch live rates.</span></div>'+
       '<div class="table-wrap"><table><thead><tr><th>Code</th><th>Symbol</th><th class="num">Rate (per 1 KES)</th><th class="num">Decimals</th><th></th></tr></thead><tbody>'+currRows+'</tbody></table></div>'+
@@ -10264,6 +10903,7 @@
       case 'signoffs':
         return false;
       case 'directory':
+      case 'calendar':
         return !!currentUser;
       default:
         return sectionAllowedUngated(key);
@@ -10285,6 +10925,7 @@
     if(key==='signoffs') return isAdminLevel();
     if(key==='messages') return !!currentUser;
     if(key==='directory') return !!currentUser;
+    if(key==='calendar') return !!currentUser;
     // Employee features: any signed-in team member (each sees what their role allows).
     if(key==='attendance' || key==='leave' || key==='duties' || key==='performance') return !!currentUser;
     return true;
@@ -10357,6 +10998,7 @@
       '</div>'+
       '<div style="margin-bottom:14px"><button type="button" class="btn" data-action="open-set-own-dob">'+ICONS.cake+' '+(myDob?'Change your birthday':'Set your birthday')+'</button>'+
         (myDob ? ' <span class="hint">Currently: '+esc(fmtDate(new Date(myDob+'T00:00:00')))+'</span>' : ' <span class="hint">Kept private — see Team Directory for who else can see it.</span>')+
+        birthdayPrefsHTML()+
       '</div>'+
       (canSeeFinance() ? authAppSectionHTML() : '')+
       (isAdmin() ? payoutPinSectionHTML() : '')+
@@ -10623,6 +11265,19 @@
   // Sign-in screen, left side: a brand panel over a real farm photo — the
   // logo, the slogan, what the platform covers, and the founder. Nothing
   // here is a statistic, so nothing can be out of date or invented.
+  // A short note of the day's occasion or the season on the sign-in screen —
+  // nothing personal, since nobody is signed in yet.
+  function authOccasionText(){
+    if(!Cal) return '';
+    try{
+      var t = farmToday(), h = Cal.occasionsOn(t, calCfg()).filter(function(x){ return x.kind!=='observance'; })[0];
+      if(h) return ' · <span class="auth-occ">'+(OCC_EMOJI[h.theme]||'')+' '+esc(h.greeting)+'</span>';
+      var f = Cal.festiveTheme(t);
+      if(f==='christmas') return ' · <span class="auth-occ">🎄 Season\'s greetings</span>';
+      if(f==='newyear') return ' · <span class="auth-occ">🎆 Happy New Year</span>';
+      var s = seasonNow(); return s ? ' · <span class="auth-occ">'+(SEASON_EMOJI[s.type]||'')+' '+esc(s.name)+'</span>' : '';
+    }catch(e){ return ''; }
+  }
   function authGatePhotoPanelHtml(){
     var areas = [['poultry','Poultry'],['dairy','Dairy cattle'],['horses','Horses'],['goats','Goats & sheep'],['finance','Finance'],['team','Team']];
     return '<aside class="auth-photo-panel auth-brand-panel" aria-label="Kenokip Farm">'+
@@ -10632,7 +11287,7 @@
         '<div><strong>'+esc(profileName())+'</strong><span>Farm management platform</span></div>'+
       '</div>'+
       '<div class="auth-brand-mid">'+
-        '<p class="auth-brand-kicker">Kericho County · Kenya</p>'+
+        '<p class="auth-brand-kicker">Kericho County · Kenya'+authOccasionText()+'</p>'+
         '<h2 class="auth-brand-slogan">Empowering Innovation with <em>Golden Ideas.</em></h2>'+
         '<p class="auth-brand-text">Livestock, production, sales, money and people, kept in one secure place for the whole team.</p>'+
         '<ul class="auth-brand-areas">'+areas.map(function(a){ return '<li class="area-'+a[0]+'"><i aria-hidden="true"></i>'+esc(a[1])+'</li>'; }).join('')+'</ul>'+
@@ -11009,6 +11664,8 @@
     teamBirthdays = null;
     myDob = null;
     myDobLoaded = false;
+    celeb = { loaded:false, loading:false, day:null, todayBirthdays:[], teamBirthdays:[], me:{ md:null, prefs:{visibility:'day', greeting:'celebrate', showPhoto:true, notifyCalendar:true} } };
+    closeBirthdayCelebration(true);
     guestMode = false;
     readOnly = false;
     // Always land on Overview right after signing in — simple, predictable,
@@ -11030,6 +11687,7 @@
     if(canSeeFinance()){ financeGuardStatus = null; refreshFinanceGuardStatus(); }
     if(isAdmin()){ birthdayGuardStatus = null; refreshBirthdayGuardStatus(); }
     refreshMyDob();
+    refreshCelebrations();
     captureAccessLog();
     startIdleTimer();
     if(typeof Notification!=='undefined' && Notification.permission==='granted') registerForPush();
@@ -12908,6 +13566,7 @@
       '<div class="notices-tools">'+(isAdminLevel() && !readOnly ? '<button class="btn sm primary" data-action="open-announce">📣 Send announcement</button>' : '<span></span>')+
         '<button class="btn sm ghost" id="notices-markall" data-action="notices-read-all"'+(unreadNoticeCount()?'':' hidden')+'>Mark all read</button></div>'+
       farmAlertsNoticeHtml()+
+      calendarNoticeHtml()+
       noticesListHtml();
   }
   function announcementViewHtml(n){
@@ -14451,12 +15110,12 @@
     var msg = urgentAlertQueue[0];
     var isSignoff = msg.kind==='signoff-request';
     var isHatch = msg.kind==='hatch';
-    var isBirthday = msg.kind==='birthday-wish' || msg.kind==='birthday-announcement';
+    var isBirthday = msg.kind==='birthday-wish' || msg.kind==='birthday-announcement' || msg.kind==='birthday-greeting';
     var isKudos = msg.kind==='kudos';
     var celebrationClass = isHatch?' hatch':(isBirthday?' birthday':(isKudos?' kudos':''));
     var icon = isSignoff?ICONS.signature:isHatch?'🐣':isBirthday?'🎂':isKudos?'🎉':ICONS.warning;
     var lead = isSignoff?'Waiting on your signature — ':isHatch?'Chicks hatched! — '
-      :msg.kind==='birthday-wish'?'Happy Birthday! — ':msg.kind==='birthday-announcement'?'Birthday today — '
+      :msg.kind==='birthday-wish'?'Happy Birthday! — ':msg.kind==='birthday-greeting'?'Birthday wish — ':msg.kind==='birthday-announcement'?'Birthday today — '
       :isKudos?'Congratulations! — ':'Urgent message from ';
     el.hidden = false;
     el.innerHTML = '<div class="urgent-alert-box'+(isSignoff?' signoff':'')+celebrationClass+'">'+
@@ -14470,7 +15129,7 @@
   function triggerUrgentAlert(msg){
     urgentAlertQueue.push(msg);
     renderUrgentAlert();
-    if(msg.kind==='signoff-request' || msg.kind==='hatch' || msg.kind==='birthday-wish' || msg.kind==='birthday-announcement' || msg.kind==='kudos') playChickSound(); else playRoosterSound();
+    if(msg.kind==='signoff-request' || msg.kind==='hatch' || msg.kind==='birthday-wish' || msg.kind==='birthday-announcement' || msg.kind==='birthday-greeting' || msg.kind==='kudos') playChickSound(); else playRoosterSound();
     showBackgroundAlert(msg);
   }
   // Surfaces whatever urgent items were already waiting — a signature
@@ -14497,7 +15156,7 @@
     qualifying.forEach(function(m){ urgentAlertQueue.push(m); });
     renderUrgentAlert();
     // One sound for the whole batch, not one per pending item.
-    if(qualifying.some(function(m){ return m.kind==='signoff-request' || m.kind==='hatch' || m.kind==='birthday-wish' || m.kind==='birthday-announcement' || m.kind==='kudos'; })) playChickSound(); else playRoosterSound();
+    if(qualifying.some(function(m){ return m.kind==='signoff-request' || m.kind==='hatch' || m.kind==='birthday-wish' || m.kind==='birthday-announcement' || m.kind==='birthday-greeting' || m.kind==='kudos'; })) playChickSound(); else playRoosterSound();
     showBackgroundAlert(qualifying[0]);
   }
   // The soft, nothing-to-do egg notification — bottom-corner toast, hen
@@ -14528,7 +15187,7 @@
     if(typeof Notification==='undefined' || Notification.permission!=='granted') return;
     if(!document.hidden) return; // in-page banner + sound already cover the foreground case
     var title = msg.kind==='hatch' ? '🐣 Chicks hatched!' : msg.kind==='signoff-request' ? 'Waiting on your signature'
-      : msg.kind==='birthday-wish' ? '🎂 Happy Birthday!' : msg.kind==='birthday-announcement' ? '🎂 Birthday today'
+      : msg.kind==='birthday-wish' ? '🎂 Happy Birthday!' : msg.kind==='birthday-greeting' ? '🎂 Birthday wish from '+(msg.fromLabel||'a colleague') : msg.kind==='birthday-announcement' ? '🎂 Birthday today'
       : msg.kind==='kudos' ? '🎉 Congratulations!' : 'Urgent — '+(msg.fromLabel||'a team member');
     var opts = {
       body: (msg.body||'').slice(0,180),
@@ -14708,7 +15367,7 @@
     if(m.kind==='hatch') return '<span class="pill" style="background:hsl(44,80%,90%); color:hsl(38,70%,26%)">🐣 Chicks hatched</span>';
     if(m.kind==='egg-activity') return '<span class="pill" style="background:hsl(44,70%,90%); color:hsl(30,55%,28%)">🥚 Egg activity</span>';
     if(m.kind==='digest') return '<span class="pill" style="background:hsl(200,55%,92%); color:hsl(205,60%,30%)">📊 Weekly digest</span>';
-    if(m.kind==='birthday-wish' || m.kind==='birthday-announcement') return '<span class="pill" style="background:hsl(44,80%,90%); color:hsl(38,70%,26%)">🎂 Birthday</span>';
+    if(m.kind==='birthday-wish' || m.kind==='birthday-announcement' || m.kind==='birthday-greeting') return '<span class="pill" style="background:hsl(44,80%,90%); color:hsl(38,70%,26%)">🎂 Birthday</span>';
     if(m.kind==='kudos') return '<span class="pill" style="background:hsl(44,80%,90%); color:hsl(38,70%,26%)">🎉 Kudos'+(m.reward?' + reward':'')+'</span>';
     return '';
   }
@@ -16147,6 +16806,7 @@
     sector:{ topbar:function(){ return sectorTopbar(); }, panel:sectorPanel },
     overview:{ topbar:function(){ return topbarHTML(t('title.dashboard','Dashboard'),t('sub.overview','Your whole farm at a glance'), periodSegment('overview')+currencySelectHTML(), NAV_ICONS.dashboard); }, panel:overviewPanel },
     breeding:{ topbar:function(){ return topbarHTML(t('title.breeding','Breeding & Reproduction'),'Matings, pregnancies, hatching and births across the farm', (breedingSpecies().length ? addBtn('open-add-breeding','Record mating') : ''), NAV_ICONS.breeding); }, panel:breedingPanel },
+    calendar:{ topbar:function(){ return topbarHTML('Farm Calendar', 'Holidays, birthdays and farm events', canManageCalendar() ? addBtn('farm-event-new','Add event') : '', NAV_ICONS.calendar); }, panel:calendarPanel },
     production:{ topbar:function(){ return topbarHTML(t('title.production','Production'),'Eggs, milk and other yields, with trends', (sectionAllowed('eggs') ? addBtn('open-add-egg','Log eggs') : ''), NAV_ICONS.production); }, panel:productionPanel },
     suppliers:{ topbar:function(){ return topbarHTML('Suppliers &amp; Purchases','Who you buy from, what you bought and what you still owe', addBtn('open-add-supplier','Add supplier'), NAV_ICONS.cart); }, panel:suppliersPanel },
     inventory:{ topbar:function(){ return topbarHTML(t('title.inventory','Inventory'),'Medicines, vaccines, equipment and supplies', addBtn('open-add-inventory','Add item'), NAV_ICONS.inventory); }, panel:inventoryPanel },
@@ -17663,6 +18323,36 @@
       case 'nav-back': goBack(); break;
       case 'nav-home': goToSection(guestHomeSection()); break;
       case 'period': ui.periods[a1] = a2; render(); break;
+      case 'bday-replay': showBirthdayCelebration(false); break;
+      case 'bday-close': closeBirthdayCelebration(); break;
+      case 'bday-confetti': launchConfetti(); break;
+      case 'bday-wish':
+        if(readOnly) break;
+        openModal(birthdayWishModalHTML(a1)); break;
+      case 'cal-view': ui.calView = a1; render(); break;
+      case 'cal-today': ui.calCursor = farmToday(); render(); break;
+      case 'cal-move':
+        var cvw = ui.calView || 'month', cur0 = ui.calCursor || farmToday();
+        ui.calCursor = cvw==='week' ? Cal.addDays(cur0, 7*(+a1)) : Cal.addDays(cur0.slice(0,7)+'-15', 30*(+a1)).slice(0,7)+'-01';
+        render(); break;
+      case 'cal-toggle': ui.calHidden = ui.calHidden || {}; ui.calHidden[a1] = !ui.calHidden[a1]; render(); break;
+      case 'cal-day': ui.calDay = a1; openModal(calDayModalHTML(a1)); break;
+      case 'farm-event-new':
+        if(!canManageCalendar()) break;
+        if(a1) ui.calDay = a1;
+        openModal(farmEventModalHTML(null)); break;
+      case 'farm-event-edit':
+        if(!canManageCalendar()) break;
+        openModal(farmEventModalHTML(a1)); break;
+      case 'farm-event-delete':
+        if(!canManageCalendar()) break;
+        if(!confirm('Delete this farm event?')) break;
+        mutate(function(st){ st.farmEvents = (st.farmEvents||[]).filter(function(e){ return e.id!==a1; }); });
+        closeModal(); toast('Event deleted.'); break;
+      case 'cal-custom-del':
+        if(!isAdminLevel() || readOnly) break;
+        mutate(function(st){ st.settings.calendar = Object.assign({}, st.settings.calendar||{}); st.settings.calendar.customCelebrations = (st.settings.calendar.customCelebrations||[]).filter(function(c){ return c.id!==a1; }); });
+        toast('Celebration removed.'); break;
       case 'dash-perf': ui.perfDays = parseInt(a1,10) || 30; render(); break;
       case 'fin-chart': ui.finDays = parseInt(a1,10) || 30; render(); break;
       case 'dash-act-filter': ui.actFilter = a1 || 'all'; ui.actMore = false; render(); break;
@@ -20487,6 +21177,93 @@
       toast(mpAfter && moneyBalance(mpAfter)<=0 ? 'Paid in full.' : 'Payment recorded.');
       return;
     }
+    if(name==='birthday-wish'){
+      var bwTo = val('to'), bwOwn = String(val('message')||'').trim();
+      var bwPick = form.querySelector('input[name="preset"]:checked');
+      var bwMsg = bwOwn || WISH_PRESETS[bwPick ? +bwPick.value : 0];
+      var bwBtn = form.querySelector('button[type="submit"]'); if(bwBtn){ bwBtn.disabled = true; bwBtn.textContent = 'Sending…'; }
+      firebase.functions().httpsCallable('sendBirthdayWish')({ to: bwTo, message: bwMsg }).then(function(){
+        closeModal(); toast('Birthday wish sent. 🎉');
+      }).catch(function(err){
+        if(bwBtn){ bwBtn.disabled = false; bwBtn.textContent = 'Send wish 🎉'; }
+        toast((err && err.message) || 'Could not send the wish — try again.');
+      });
+      return;
+    }
+    if(name==='birthday-prefs'){
+      var bpData = { visibility: (form.querySelector('input[name="visibility"]:checked')||{}).value, greeting: (form.querySelector('input[name="greeting"]:checked')||{}).value,
+        showPhoto: !!(form.querySelector('input[name="showPhoto"]')||{}).checked, notifyCalendar: !!(form.querySelector('input[name="notifyCalendar"]')||{}).checked };
+      ui.bdayPrefsOpen = true;
+      firebase.functions().httpsCallable('setBirthdayPrefs')(bpData).then(function(res){
+        if(res.data && res.data.prefs) celeb.me.prefs = res.data.prefs;
+        try{ sessionStorage.removeItem(celebCacheKey()); }catch(e){}
+        toast('Preferences saved.'); refreshCelebrations(true); render();
+      }).catch(function(err){ toast((err && err.message) || 'Could not save — try again.'); });
+      return;
+    }
+    if(name==='farm-event'){
+      if(!canManageCalendar()) return;
+      var feId = val('id') || null, feTitle = String(val('title')||'').trim(), feDate = val('date');
+      if(!feTitle || !Cal.validISO(feDate||'')){ toast('Give the event a name and a date.'); return; }
+      var feEnd = val('endDate'); if(feEnd && (!Cal.validISO(feEnd) || feEnd<feDate)) feEnd = '';
+      mutate(function(st){
+        st.farmEvents = Array.isArray(st.farmEvents) ? st.farmEvents : [];
+        var ev = feId ? st.farmEvents.find(function(e){ return e.id===feId; }) : null;
+        if(!ev){ ev = { id: uid('ev'), createdAt: todayISO(), createdBy: currentUser ? currentUser.uid : null }; st.farmEvents.push(ev); }
+        ev.title = feTitle.slice(0,80); ev.date = feDate; ev.endDate = feEnd || '';
+        ev.time = String(val('time')||'').slice(0,5); ev.category = val('category') || 'farm';
+        ev.remindDays = val('remindDays')==='' ? '' : String(parseInt(val('remindDays'),10)||0);
+        ev.notes = String(val('notes')||'').trim().slice(0,400);
+      });
+      closeModal(); toast(feId ? 'Event saved.' : 'Event added to the calendar.');
+      return;
+    }
+    if(name==='calendar-settings'){
+      if(!isAdminLevel()) return;
+      var cs = Object.assign({}, calCfg());
+      var fval = function(n){ var el = form.querySelector('[name="'+n+'"]'); return el ? el.value : ''; };
+      var fchk = function(n){ var el = form.querySelector('[name="'+n+'"]'); return !!(el && el.checked); };
+      cs.country = fval('country')==='KE' ? 'KE' : 'OTHER';
+      cs.timezone = Cal.validTimeZone(fval('timezone')) ? fval('timezone') : 'Africa/Nairobi';
+      cs.decorations = fchk('decorations'); cs.animations = fchk('animations');
+      cs.disabledHolidays = Cal.PUBLIC_HOLIDAYS.filter(function(h){ return !fchk('hol_'+h.key); }).map(function(h){ return h.key; });
+      cs.observances = {}; Cal.OBSERVANCES.forEach(function(o){ cs.observances[o.key] = fchk('obs_'+o.key); });
+      cs.holidayMessages = {}; Cal.PUBLIC_HOLIDAYS.forEach(function(h){ var m = String(fval('msg_'+h.key)||'').trim(); if(m) cs.holidayMessages[h.key] = m.slice(0,160); });
+      var eidOut = Object.assign({}, cs.eidDates||{});
+      Array.prototype.forEach.call(form.querySelectorAll('input[name^="eid_"]'), function(el){
+        var parts = el.name.split('_'), yy = parts[1], k = parts[2];
+        eidOut[yy] = Object.assign({}, eidOut[yy]||{});
+        if(el.value && Cal.validISO(el.value) && el.value.slice(0,4)===yy) eidOut[yy][k] = el.value; else delete eidOut[yy][k];
+      });
+      cs.eidDates = eidOut;
+      cs.birthdayAppMessage = String(fval('birthdayAppMessage')||'').trim().slice(0,300);
+      cs.birthdayMessage = String(fval('birthdayMessage')||'').trim().slice(0,400);
+      cs.birthdayLeadDays = Math.min(30, Math.max(1, parseInt(fval('birthdayLeadDays'),10)||7));
+      cs.teamDayBefore = fchk('teamDayBefore');
+      cs.holidayLeadDays = Math.min(14, Math.max(0, parseInt(fval('holidayLeadDays'),10)||0));
+      if(fchk('seasonsReset')) delete cs.seasons;
+      else {
+        var ss = [];
+        for(var si=0; si<12; si++){
+          var nm = String(fval('season_'+si+'_name')||'').trim(), st0 = String(fval('season_'+si+'_start')||'').trim();
+          if(!form.querySelector('[name="season_'+si+'_name"]')) break;
+          if(!nm || !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(st0)) continue;
+          var base = Cal.DEFAULT_SEASONS.find(function(d){ return d.key===fval('season_'+si+'_key'); });
+          ss.push({ key: fval('season_'+si+'_key') || ('s'+si), name: nm.slice(0,40), start: st0, type: ['dry','rain','cool'].indexOf(fval('season_'+si+'_type'))!==-1 ? fval('season_'+si+'_type') : 'dry',
+            note: String(fval('season_'+si+'_note')||'').trim().slice(0,120), tips: base ? base.tips : [] });
+        }
+        if(ss.length) cs.seasons = ss;
+      }
+      var cn = String(fval('new_name')||'').trim(), cd = fval('new_date');
+      if(cn && Cal.validISO(cd||'')){
+        var rec = fchk('new_recurring');
+        cs.customCelebrations = (cs.customCelebrations||[]).concat([{ id: uid('cel'), name: cn.slice(0,60), recurring: rec, md: rec ? cd.slice(5) : '', date: rec ? '' : cd,
+          sinceYear: rec ? +cd.slice(0,4) : null, message: String(fval('new_message')||'').trim().slice(0,160) }]);
+      } else if(cn){ toast('Give the new celebration a date.'); return; }
+      mutate(function(st){ st.settings.calendar = cs; });
+      toast('Calendar settings saved.');
+      return;
+    }
     if(name==='supplier'){
       var spId = val('id') || null, spName = String(val('name')||'').trim();
       if(!spName){ toast('Give the supplier a name.'); return; }
@@ -21269,6 +22046,9 @@
   // app is just left open across that boundary, without needing a full
   // reload or touching the rest of the page.
   setInterval(function(){
+    // A new day on the farm (midnight in the farm's time zone): reload
+    // birthdays and redraw, so a birthday or holiday starts on time.
+    if(currentUser && celeb.loaded && Cal && celeb.day && celeb.day!==farmToday()){ refreshCelebrations(true); return; }
     if(ui.section==='overview'){
       var el = document.getElementById('overview-greeting');
       if(el) el.outerHTML = overviewGreetingHTML();
