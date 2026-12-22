@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v62';
+  var APP_VERSION = 'v63';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -1567,7 +1567,7 @@
       if(sec==='overview' && sectorMode() && !ui.sector) kicker = 'Whole farm';
     }
     return '<div class="tb-head">'+(icon?'<div class="pic-badge lg tb-badge tone-'+tone+'">'+icon+'</div>':'')+
-      '<div class="tb-text">'+(kicker && en ? '<div class="tb-kicker tone-'+tone+'">'+esc(kicker)+'</div>' : '')+'<h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+birthdayRibbonHTML()+holidayChipHTML()+bellHtml()+(right||'')+'</div>';
+      '<div class="tb-text">'+(kicker && en ? '<div class="tb-kicker tone-'+tone+'">'+esc(kicker)+'</div>' : '')+'<h2>'+title+'</h2><div class="topbar-sub">'+(sub||'')+'</div></div></div><div class="topbar-actions">'+birthdayRibbonHTML()+holidayChipHTML()+fxToggleHTML()+bellHtml()+(right||'')+'</div>';
   }
   function periodSegment(sectionKey){
     var cur = ui.periods[sectionKey];
@@ -2023,6 +2023,8 @@
     if(ui.section==='sensors') bindSensorCharts();
     var freshVideo = document.getElementById('farm-video');
     if(keepVideo && freshVideo && keepVideo !== freshVideo) freshVideo.replaceWith(keepVideo);
+    applyFx();
+    afterRenderMotion();
   }
   // One small themed illustration set per page, drawn from the app's own
   // existing PICS icon art (see var PICS above) rather than new assets —
@@ -3106,6 +3108,227 @@
       '<label class="check-row"><input type="checkbox" name="notifyCalendar"'+(p.notifyCalendar?' checked':'')+'> Phone notifications for holidays and farm events</label>'+
       '<p class="hint">Your year of birth and age are never shown to colleagues.</p>'+
       '<button type="submit" class="btn sm">Save preferences</button></form></details>';
+  }
+  /* ============================= MOTION & VISUAL EFFECTS ============================= */
+  // The moving parts of the app, in one place:
+  //  - js/fx.js draws the falling/floating particles on one click-through
+  //    canvas that lives on <body>, so it keeps running between pages.
+  //  - #fx-top (garland, bunting, header ornaments) and #fx-ribbon (the
+  //    birthday / holiday banner) sit outside the redrawn page too, and are
+  //    only rebuilt when the occasion or page group actually changes.
+  //  - Page transitions, card entrances and counting figures run only when
+  //    you open a different page, never on the background re-syncs.
+  // What shows comes from the calendar (occasionContext). Each person can
+  // turn effects down or off (Settings → Motion & effects); the owner can
+  // turn them off for everyone (Settings → Calendar & celebrations); a
+  // device that asks for reduced motion gets none of the movement.
+  var MOTION_KEY = 'kf-motion';
+  var MOTION_DEFAULT = { effects:true, intensity:'normal', celebrations:true, seasonal:true, pages:true };
+  function motionPrefs(){
+    var m = {};
+    try{ m = JSON.parse(localStorage.getItem(MOTION_KEY) || '{}') || {}; }catch(e){}
+    return Object.assign({}, MOTION_DEFAULT, m);
+  }
+  function saveMotionPrefs(m){ try{ localStorage.setItem(MOTION_KEY, JSON.stringify(m)); }catch(e){} }
+  function pageMotionOn(){ return motionPrefs().pages && !reducedMotion(); }
+  var FX_THEME_MODE = { national:'national', easter:'easter', eid:'eid', labour:'labour', newyear:'newyear', christmas:'christmas', green:'green', company:'company' };
+  // The single most important occasion decides the effect, so decorations
+  // never mix (a birthday on Madaraka Day shows birthday effects only).
+  function fxOccasion(ctx){
+    var m = motionPrefs();
+    if(calCfg().animations === false || !m.effects) return 'off';
+    var p = ctx.primary;
+    if(m.celebrations){
+      if(p.kind === 'birthday') return celeb.me.prefs.greeting === 'quiet' ? 'off' : 'birthday';
+      if((p.kind === 'holiday' || p.kind === 'company') && FX_THEME_MODE[p.theme]) return FX_THEME_MODE[p.theme];
+      if(p.kind === 'holiday' && p.theme === 'newyear') return 'newyear';
+      if(ctx.festive) return ctx.festive;
+    }
+    if(m.seasonal && ctx.season) return ctx.season.type;
+    return 'off';
+  }
+  // What the decorations (garland, hats, ribbon) show: follows the occasion
+  // even when movement is off, unless the owner turned decorations off.
+  function fxDecoration(ctx){
+    if(!calDecorations()) return '';
+    var p = ctx.primary;
+    if(p.kind === 'birthday') return 'birthday';
+    if(p.kind === 'holiday' || p.kind === 'company'){ if(p.theme === 'christmas' || p.theme === 'newyear') return p.theme; return p.kind === 'company' ? 'company' : (p.theme === 'national' ? 'national' : (p.theme || '')); }
+    return ctx.festive || '';
+  }
+  function fxGroup(){
+    var s = ui.section;
+    if(ui.sector) return (sectorEnt(ui.sector) || 'livestock').replace(/^livestock-/, '');
+    if(['flock','eggs','sensors'].indexOf(s) !== -1) return 'poultry';
+    if(s === 'overview') return 'home';
+    var g = PAGE_GROUP[s] || '';
+    if(/Finance|Business/.test(g)) return 'finance';
+    if(/People/.test(g)) return 'team';
+    if(/Livestock/.test(g)) return 'livestock';
+    if(/Farm Management/.test(g)) return 'farm';
+    return 'admin';
+  }
+  // --- garland / bunting across the top of every page ---
+  function fxGarlandHTML(deco){
+    var n = window.innerWidth < 700 ? 9 : 17, i, out = '';
+    if(deco === 'christmas' || deco === 'newyear'){
+      var cols = deco === 'christmas' ? ['r','g','y','w','g','r','y'] : ['y','w','y','y','w','y','g'];
+      out += '<svg class="fx-wire" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="'+(function(){ var d = 'M0 1', w = 100/(n-1); for(i=0;i<n-1;i++) d += ' Q'+(w*i+w/2).toFixed(2)+' 9 '+(w*(i+1)).toFixed(2)+' 1'; return d; })()+'"/></svg>';
+      for(i=0;i<n;i++){ out += '<i class="fx-bulb b-'+cols[i%cols.length]+'" style="left:'+(i*(100/(n-1))).toFixed(2)+'%;animation-delay:'+((i*0.37)%2.4).toFixed(2)+'s"></i>'; }
+      if(deco === 'christmas') out += '<span class="fx-sprig l" aria-hidden="true"></span><span class="fx-sprig r" aria-hidden="true"></span><span class="fx-bauble" aria-hidden="true"></span>';
+      return '<div class="fx-garland fx-g-'+deco+'" aria-hidden="true">'+out+'</div>';
+    }
+    if(deco === 'birthday' || deco === 'national' || deco === 'company' || deco === 'easter' || deco === 'eid' || deco === 'labour'){
+      var flags = { birthday:['gold','emerald','white','coral','gold','teal'], national:['black','red','white','green'], company:['gold','emerald','white'],
+        easter:['pink','mint','lemon','lilac'], eid:['gold','emerald','white'], labour:['gold','emerald','white'] }[deco];
+      var m = window.innerWidth < 700 ? 12 : 24;
+      for(i=0;i<m;i++) out += '<i class="fx-flag f-'+flags[i%flags.length]+'" style="left:'+((i+0.5)*(100/m)).toFixed(2)+'%;animation-delay:'+((i*0.23)%2).toFixed(2)+'s"></i>';
+      return '<div class="fx-bunting fx-b-'+deco+'" aria-hidden="true"><svg class="fx-wire" viewBox="0 0 100 10" preserveAspectRatio="none"><path d="M0 1 Q25 6 50 2 T100 1"/></svg>'+out+'</div>';
+    }
+    return '';
+  }
+  // --- ornaments that drift in the page header, themed by page group ---
+  var FX_SHAPES = {
+    feather:'<svg viewBox="0 0 24 48"><path d="M12 2c7 8 8 22 0 40-8-18-7-32 0-40z" fill="currentColor" opacity=".9"/><path d="M12 6v40" stroke="rgba(255,255,255,.7)" stroke-width="1"/></svg>',
+    coin:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.4"/></svg>',
+    diamond:'<svg viewBox="0 0 24 24"><path d="M12 1l9 11-9 11-9-11z" fill="currentColor"/></svg>',
+    drop:'<svg viewBox="0 0 24 32"><path d="M12 1C7 10 3 15 3 21a9 9 0 0018 0c0-6-4-11-9-20z" fill="currentColor"/></svg>',
+    leaf:'<svg viewBox="0 0 24 24"><path d="M3 21C3 9 11 3 21 3c0 10-6 18-18 18z" fill="currentColor"/><path d="M3 21L15 9" stroke="rgba(255,255,255,.6)" stroke-width="1.2"/></svg>',
+    shoe:'<svg viewBox="0 0 24 24"><path d="M5 20V11a7 7 0 0114 0v9h-3v-9a4 4 0 00-8 0v9z" fill="currentColor"/></svg>',
+    heart:'<svg viewBox="0 0 24 24"><path d="M12 21s-8-5.2-8-11a4.6 4.6 0 018-3 4.6 4.6 0 018 3c0 5.8-8 11-8 11z" fill="currentColor"/></svg>',
+    dot:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>',
+    star:'<svg viewBox="0 0 24 24"><path d="M12 1l2.6 8.4H23l-6.8 5 2.6 8.4L12 17.8l-6.8 5 2.6-8.4L1 9.4h8.4z" fill="currentColor"/></svg>',
+    spark:'<svg viewBox="0 0 24 24"><path d="M12 0l2.4 9.6L24 12l-9.6 2.4L12 24l-2.4-9.6L0 12l9.6-2.4z" fill="currentColor"/></svg>'
+  };
+  var FX_GROUP_SHAPES = {
+    finance:[['coin','#D4A537'],['diamond','#1F9D6E'],['coin','#F6CF5F'],['spark','#F6CF5F'],['diamond','#0E7A5A'],['coin','#E8B04A']],
+    poultry:[['feather','#E8B04A'],['feather','#F4E3B5'],['feather','#C98A3E'],['dot','#F6CF5F'],['feather','#E9C98B']],
+    dairy:[['drop','#4FA3D9'],['leaf','#3FBF94'],['drop','#9FD3F2'],['leaf','#7FD8BD'],['drop','#2E86C1']],
+    cattle:[['drop','#4FA3D9'],['leaf','#3FBF94'],['drop','#9FD3F2'],['leaf','#7FD8BD'],['drop','#2E86C1']],
+    horses:[['shoe','#9C6B3E'],['leaf','#B88A5A'],['shoe','#C9A27A'],['dot','#D9B98C'],['leaf','#7A5230']],
+    team:[['heart','#E9738A'],['dot','#4FA3D9'],['star','#F6CF5F'],['dot','#3FBF94'],['heart','#B98AE0'],['dot','#F29F57']],
+    farm:[['leaf','#3FBF94'],['leaf','#1F9D6E'],['dot','#F6CF5F'],['leaf','#7FD8BD'],['spark','#F6CF5F']],
+    livestock:[['leaf','#3FBF94'],['dot','#F6CF5F'],['leaf','#1F9D6E'],['spark','#E8B04A']],
+    home:[['spark','#F6CF5F'],['leaf','#3FBF94'],['spark','#FFFFFF'],['dot','#F6CF5F'],['leaf','#1F9D6E']],
+    admin:[['dot','#7FD8BD'],['spark','#F6CF5F'],['dot','#9FB3C8'],['diamond','#3FBF94']]
+  };
+  function fxHeadHTML(group){
+    var set = FX_GROUP_SHAPES[group] || FX_GROUP_SHAPES.livestock;
+    var pos = [[56,18,22],[66,58,16],[74,22,26],[82,62,14],[90,30,20],[61,74,12],[95,70,16]];
+    return '<div class="fx-head fx-h-'+group+'" aria-hidden="true">'+pos.slice(0, Math.max(set.length, 5)).map(function(p, i){
+      var s = set[i % set.length];
+      return '<span class="fx-orn" style="left:'+p[0]+'%;top:'+p[1]+'%;width:'+p[2]+'px;color:'+s[1]+';animation-delay:-'+(i*1.7).toFixed(1)+'s;animation-duration:'+(9+i*1.3).toFixed(1)+'s">'+FX_SHAPES[s[0]]+'</span>';
+    }).join('')+'<i class="fx-sheen"></i></div>';
+  }
+  // --- the banner across every page on a birthday or public holiday ---
+  var fxRibbonClosed = false;
+  function fxRibbonHTML(ctx){
+    if(fxRibbonClosed || !calDecorations()) return '';
+    var p = ctx.primary, txt, sub, act = '', cls;
+    if(p.kind === 'birthday'){
+      txt = 'Happy Birthday'+(currentUser && currentUser.name ? ', '+firstName(currentUser.name) : '')+'!';
+      sub = 'The whole Kenokip Farm team is celebrating you today.';
+      act = '<button type="button" class="fx-rb-btn" data-action="bday-replay">🎉 Replay</button>'; cls = 'birthday';
+    } else if(p.kind === 'holiday' && p.occasion && p.occasion.kind === 'public'){
+      txt = p.title; sub = p.occasion.name+(p.occasion.estimated ? ' (expected date)' : '')+' · '+p.note; cls = p.theme || 'holiday';
+    } else if(p.kind === 'company'){
+      txt = p.title; sub = p.note; cls = 'company';
+    } else if(p.theme === 'newyear' && farmToday().slice(5) === '12-31'){
+      txt = p.title; sub = p.note; cls = 'newyear';
+    } else return '';
+    return '<div class="fx-rb fx-rb-'+esc(cls)+'" role="status"><span class="fx-rb-emoji" aria-hidden="true">'+(p.emoji || '🎉')+'</span>'+
+      '<span class="fx-rb-text"><b>'+esc(txt)+'</b><span>'+esc(sub)+'</span></span>'+act+
+      '<button type="button" class="fx-rb-x" data-action="fx-ribbon-close" aria-label="Hide this banner">'+ICONS.close+'</button><i class="fx-rb-shine" aria-hidden="true"></i></div>';
+  }
+  // The topbar's sparkle button: switch the moving effects off or on for
+  // yourself, from any page.
+  function fxToggleHTML(){
+    if(calCfg().animations === false || reducedMotion()) return '';
+    var on = motionPrefs().effects;
+    return '<button type="button" class="icon-btn fx-toggle'+(on?' on':'')+'" data-action="fx-toggle" aria-pressed="'+on+'" title="'+(on?'Turn moving effects off':'Turn moving effects on')+'" aria-label="Moving effects">'+
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/><path d="M5 16l.6 1.4L7 18l-1.4.6L5 20l-.6-1.4L3 18l1.4-.6z"/></svg></button>';
+  }
+  // Called at the end of every render: cheap, and only touches the DOM when
+  // something it shows has changed.
+  var fxLast = { key:null, ribbon:null, mode:null };
+  function applyFx(){
+    if(!Cal) return;
+    var ctx;
+    try{ ctx = occasionContext(); }catch(e){ return; }
+    var m = motionPrefs(), mode = fxOccasion(ctx), deco = fxDecoration(ctx), group = fxGroup();
+    var html = document.documentElement;
+    if(html.getAttribute('data-fx') !== mode) html.setAttribute('data-fx', mode);
+    if(html.getAttribute('data-fx-deco') !== deco) html.setAttribute('data-fx-deco', deco);
+    html.classList.toggle('motion-off', !m.pages);
+    if(window.KFFx) window.KFFx.set(mode, m.intensity);
+    var top = document.getElementById('fx-top');
+    var key = deco+'|'+group+'|'+(window.innerWidth < 700 ? 's' : 'l')+'|'+(calDecorations()?1:0);
+    if(top && fxLast.key !== key){ fxLast.key = key; top.innerHTML = fxGarlandHTML(deco) + (calDecorations() ? fxHeadHTML(group) : ''); }
+    var tb = document.getElementById('topbar');
+    if(top && tb){ top.style.top = tb.offsetTop+'px'; top.style.height = tb.offsetHeight+'px'; }
+    var rib = document.getElementById('fx-ribbon');
+    if(rib){ var r = fxRibbonHTML(ctx); if(fxLast.ribbon !== r){ fxLast.ribbon = r; rib.innerHTML = r; rib.hidden = !r; } }
+  }
+  var fxResizeT = 0;
+  window.addEventListener('resize', function(){ clearTimeout(fxResizeT); fxResizeT = setTimeout(function(){ fxLast.key = null; applyFx(); }, 250); });
+
+  // --- page transitions, card entrances and counting figures ---
+  var fxLastSection = null, fxCounted = {};
+  function afterRenderMotion(){
+    var key = ui.section + '|' + (ui.sector || '');
+    var changed = key !== fxLastSection;
+    fxLastSection = key;
+    if(!changed || !pageMotionOn()) return;
+    ['panel','topbar'].forEach(function(id){
+      var el = document.getElementById(id); if(!el) return;
+      el.classList.remove('pg-enter'); void el.offsetWidth; el.classList.add('pg-enter');
+      clearTimeout(el._pgT); el._pgT = setTimeout(function(){ el.classList.remove('pg-enter'); }, 1100);
+    });
+    if(!fxCounted[key]){ fxCounted[key] = true; countUpFigures(document.getElementById('panel')); }
+  }
+  // Headline figures count up from zero to their real value the first time
+  // a page is opened in a session (never again on that page, and never on
+  // background updates). Only the digits move; the text it ends on is
+  // exactly what the page rendered.
+  function countUpFigures(root){
+    if(!root) return;
+    var els = Array.prototype.slice.call(root.querySelectorAll('.stats-hero .kpi-value, .stats-hero .stat-value')).slice(0, 8);
+    els.forEach(function(el){
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), node, m;
+      while((node = walker.nextNode())){ if((m = /\d[\d,]*(\.\d+)?/.exec(node.nodeValue))) break; }
+      if(!node || !m) return;
+      var raw = m[0], target = parseFloat(raw.replace(/,/g, '')); if(!(target > 0)) return;
+      var dec = (raw.split('.')[1] || '').length, comma = raw.indexOf(',') !== -1, finalText = node.nodeValue;
+      var pre = finalText.slice(0, m.index), post = finalText.slice(m.index + raw.length), t0 = 0, D = 800;
+      function fmt(v){ var s = v.toFixed(dec); if(comma){ var parts = s.split('.'); parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ','); s = parts.join('.'); } return s; }
+      function tick(t){
+        if(!t0) t0 = t;
+        if(!node.parentNode || !el.isConnected) return;
+        var k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3);
+        node.nodeValue = k < 1 ? pre + fmt(target * e) + post : finalText;
+        if(k < 1) requestAnimationFrame(tick);
+      }
+      node.nodeValue = pre + fmt(0) + post;
+      requestAnimationFrame(tick);
+    });
+  }
+
+  // --- Settings → Motion & effects (everyone, kept on this device) ---
+  function motionSettingsCardHTML(){
+    var m = motionPrefs(), farmOff = calCfg().animations === false, osReduce = reducedMotion();
+    function chk(name, label, hint){ return '<label class="check-row"><input type="checkbox" name="'+name+'"'+(m[name]?' checked':'')+'> <span>'+label+(hint?'<em class="hint"> — '+hint+'</em>':'')+'</span></label>'; }
+    return '<div class="card" id="motion-settings"><div class="card-title"><h3>Motion &amp; effects</h3><span class="hint">This device</span></div>'+
+      (farmOff ? '<p class="hint">Moving effects are turned off for the whole farm by an administrator (Calendar &amp; celebrations).</p>' : '')+
+      (osReduce ? '<p class="hint">This device asks apps to reduce motion, so moving effects and transitions stay off. Decorations still show.</p>' : '')+
+      '<form data-form="motion-settings" class="motion-form">'+
+        chk('effects', 'Moving effects', 'snow, sparkles, confetti and season effects across every page')+
+        '<div class="field-row"><label>How much movement</label><div class="segmented" role="radiogroup">'+[['subtle','Subtle'],['normal','Normal'],['lively','Lively']].map(function(o){
+          return '<label class="seg-radio"><input type="radio" name="intensity" value="'+o[0]+'"'+(m.intensity===o[0]?' checked':'')+'><span>'+o[1]+'</span></label>'; }).join('')+'</div></div>'+
+        chk('celebrations', 'Celebration effects', 'birthdays, holidays, Christmas and New Year')+
+        chk('seasonal', 'Season effects', 'rain, sunshine and cool-season effects')+
+        chk('pages', 'Page animations', 'page transitions, cards sliding in, counting figures')+
+        '<div class="modal-foot" style="justify-content:flex-start"><button type="submit" class="btn primary">Save</button><button type="button" class="btn ghost" data-action="fx-preview">Preview celebration</button></div>'+
+      '</form></div>';
   }
   function dashHeroHTML(){
     var ctx = occasionContext();
@@ -10699,6 +10922,7 @@
       '</div>'+
     '</div>'+
     appearanceCardHTML()+
+    motionSettingsCardHTML()+
     calendarSettingsCardHTML()+
     '<div class="card">'+
       '<div class="card-title"><h3>Currencies</h3><span class="hint">Rates are set by you — there\'s no internet access to fetch live rates.</span></div>'+
@@ -11282,6 +11506,7 @@
     var areas = [['poultry','Poultry'],['dairy','Dairy cattle'],['horses','Horses'],['goats','Goats & sheep'],['finance','Finance'],['team','Team']];
     return '<aside class="auth-photo-panel auth-brand-panel" aria-label="Kenokip Farm">'+
       '<div class="auth-brand-bg" aria-hidden="true">'+authPhotoHtml('heroHalf', '', '50% 45%', true)+'</div>'+
+      '<div class="auth-fx" aria-hidden="true">'+(function(){ var o = ''; for(var i=0;i<18;i++) o += '<i style="left:'+((i*37)%100)+'%;animation-delay:-'+((i*1.9)%13).toFixed(1)+'s;animation-duration:'+(9+(i*7)%8)+'s"></i>'; return o; })()+'<b class="auth-glow"></b></div>'+
       '<div class="auth-brand-top">'+
         '<img class="auth-brand-crest" src="'+esc(brandLogoSrc())+'" alt="" width="52" height="52">'+
         '<div><strong>'+esc(profileName())+'</strong><span>Farm management platform</span></div>'+
@@ -18324,6 +18549,11 @@
       case 'nav-home': goToSection(guestHomeSection()); break;
       case 'period': ui.periods[a1] = a2; render(); break;
       case 'bday-replay': showBirthdayCelebration(false); break;
+      case 'fx-toggle':
+        var fxm = motionPrefs(); fxm.effects = !fxm.effects; saveMotionPrefs(fxm);
+        toast(fxm.effects ? 'Moving effects on.' : 'Moving effects off. Turn them back on with the ✨ button.'); render(); break;
+      case 'fx-ribbon-close': fxRibbonClosed = true; applyFx(); break;
+      case 'fx-preview': if(window.KFFx) window.KFFx.burst(); break;
       case 'bday-close': closeBirthdayCelebration(); break;
       case 'bday-confetti': launchConfetti(); break;
       case 'bday-wish':
@@ -21175,6 +21405,13 @@
       closeModal();
       var mpAfter = (mpKind==='expense' ? state.expenses : state.incomes).find(function(i){ return i.id===mpId; });
       toast(mpAfter && moneyBalance(mpAfter)<=0 ? 'Paid in full.' : 'Payment recorded.');
+      return;
+    }
+    if(name==='motion-settings'){
+      var mm = motionPrefs();
+      ['effects','celebrations','seasonal','pages'].forEach(function(k){ var el = form.querySelector('[name="'+k+'"]'); mm[k] = !!(el && el.checked); });
+      var mi = form.querySelector('input[name="intensity"]:checked'); if(mi) mm.intensity = mi.value;
+      saveMotionPrefs(mm); toast('Motion settings saved.'); render();
       return;
     }
     if(name==='birthday-wish'){

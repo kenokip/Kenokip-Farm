@@ -3074,3 +3074,178 @@ button.cal-ag{ cursor:pointer; } button.cal-ag:hover{ background:color-mix(in sr
   .cal-eid td{ padding:3px 0; border:0; }
   .cal-eid td[data-label]:not([data-label="Year"])::before{ content:attr(data-label); display:block; font-size:12px; font-weight:600; color:var(--ink-3); margin-bottom:2px; }
 }
+
+/* =================== Motion & visual effects =================== */
+/* Particle canvas (js/fx.js): click-through, under dialogs, fading out
+   towards the bottom of the screen so records stay easy to read. */
+.fx-canvas{ position:fixed; inset:0; width:100vw; height:100vh; z-index:45; pointer-events:none;
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.8) 35%,rgba(0,0,0,.45) 70%,rgba(0,0,0,.3) 100%);
+  mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.8) 35%,rgba(0,0,0,.45) 70%,rgba(0,0,0,.3) 100%); }
+.fx-canvas[data-mode="rain"]{ opacity:.8; }
+
+/* Layer over the page header: garland/bunting and drifting ornaments. */
+.fx-top{ position:absolute; left:0; right:0; top:0; height:0; z-index:3; pointer-events:none; overflow:hidden; }
+.fx-garland, .fx-bunting{ position:absolute; left:0; right:0; top:0; height:40px; }
+.fx-wire{ position:absolute; left:0; right:0; top:2px; width:100%; height:16px; overflow:visible; }
+.fx-wire path{ fill:none; stroke:#2C5E3F; stroke-width:1.4; vector-effect:non-scaling-stroke; }
+.fx-g-newyear .fx-wire path, .fx-bunting .fx-wire path{ stroke:#C9A13B; }
+.fx-bulb{ position:absolute; top:8px; width:9px; height:14px; margin-left:-4.5px; border-radius:50% 50% 46% 46% / 42% 42% 58% 58%;
+  background:var(--bc); box-shadow:0 0 10px 3px var(--bg-glow); animation:fx-twinkle 2.4s ease-in-out infinite; }
+.fx-bulb::before{ content:""; position:absolute; left:2px; top:-3px; width:5px; height:4px; border-radius:1px; background:#3B4A3F; }
+.fx-bulb:nth-child(odd){ top:12px; }
+.fx-bulb.b-r{ --bc:#E5483B; --bg-glow:rgba(229,72,59,.55); } .fx-bulb.b-g{ --bc:#2DBE6C; --bg-glow:rgba(45,190,108,.55); }
+.fx-bulb.b-y{ --bc:#F6CF5F; --bg-glow:rgba(246,207,95,.6); } .fx-bulb.b-w{ --bc:#FFFFFF; --bg-glow:rgba(255,255,255,.6); }
+@keyframes fx-twinkle{ 0%,100%{ opacity:1; filter:brightness(1.15); } 50%{ opacity:.45; filter:brightness(.8); } }
+.fx-sprig{ position:absolute; top:-6px; width:84px; height:52px; background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 52'%3E%3Cg stroke='%231E6B3A' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 6l70 18'/%3E%3Cpath d='M14 9l-6 12M24 11l-5 13M34 14l-4 13M44 16l-3 13M54 19l-2 12M64 21l-1 11M14 9l4-10M24 11l5-10M34 14l6-9M44 16l6-8M54 19l7-7'/%3E%3C/g%3E%3Cg stroke='%2337A35B' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M19 10l-8 9M29 13l-7 10M39 15l-6 10M49 18l-4 10M59 20l-3 9'/%3E%3C/g%3E%3Ccircle cx='70' cy='34' r='7' fill='%23D9342B'/%3E%3Ccircle cx='67.5' cy='31.5' r='2' fill='%23fff' opacity='.7'/%3E%3Ccircle cx='58' cy='38' r='5' fill='%23E8B04A'/%3E%3C/svg%3E"); }
+.fx-sprig.l{ left:-6px; } .fx-sprig.r{ right:-6px; transform:scaleX(-1); }
+.fx-bauble{ position:absolute; right:22%; top:10px; width:16px; height:16px; border-radius:50%; background:radial-gradient(circle at 35% 35%,#fff 0 8%,#F6CF5F 20%,#B8860B 100%);
+  box-shadow:0 4px 10px -2px rgba(0,0,0,.35); transform-origin:50% -14px; animation:fx-swing 4s ease-in-out infinite; }
+.fx-bauble::before{ content:""; position:absolute; left:7.5px; top:-14px; width:1px; height:14px; background:#B8860B; }
+@keyframes fx-swing{ 0%,100%{ transform:rotate(-7deg); } 50%{ transform:rotate(7deg); } }
+.fx-flag{ position:absolute; top:6px; width:16px; height:20px; margin-left:-8px; clip-path:polygon(0 0,100% 0,50% 100%); transform-origin:50% 0; animation:fx-flutter 2.6s ease-in-out infinite;
+  background:var(--fc); box-shadow:inset 0 -6px 8px -6px rgba(0,0,0,.25); }
+.fx-flag:nth-child(even){ top:9px; }
+@keyframes fx-flutter{ 0%,100%{ transform:rotate(-6deg); } 50%{ transform:rotate(6deg); } }
+.f-gold{ --fc:linear-gradient(180deg,#F6CF5F,#D4A537); } .f-emerald{ --fc:linear-gradient(180deg,#2BB673,#0E7A5A); } .f-white{ --fc:#FFFFFF; }
+.f-coral{ --fc:linear-gradient(180deg,#F2A7A0,#E57F72); } .f-teal{ --fc:linear-gradient(180deg,#5ED1C3,#1F8F82); }
+.f-black{ --fc:#1A1A1A; } .f-red{ --fc:#BB0000; } .f-green{ --fc:#006600; }
+.f-pink{ --fc:#F7C6D9; } .f-mint{ --fc:#C9E4C5; } .f-lemon{ --fc:#FFF1B8; } .f-lilac{ --fc:#CDB8F2; }
+.fx-flag.f-white{ box-shadow:inset 0 0 0 1px rgba(0,0,0,.08); }
+html[data-fx-deco="christmas"] .topbar, html[data-fx-deco="newyear"] .topbar{ padding-top:38px; }
+html[data-fx-deco="birthday"] .topbar, html[data-fx-deco="national"] .topbar, html[data-fx-deco="company"] .topbar,
+html[data-fx-deco="easter"] .topbar, html[data-fx-deco="eid"] .topbar, html[data-fx-deco="labour"] .topbar{ padding-top:34px; }
+
+/* Drifting header ornaments, themed by the kind of page. */
+.fx-head{ position:absolute; inset:0; }
+.fx-orn{ position:absolute; display:block; opacity:.3; animation:fx-float 10s ease-in-out infinite; filter:drop-shadow(0 4px 6px rgba(0,0,0,.12)); }
+.fx-orn svg{ display:block; width:100%; height:auto; }
+@keyframes fx-float{ 0%,100%{ transform:translate(0,0) rotate(-8deg); } 33%{ transform:translate(8px,-10px) rotate(6deg); } 66%{ transform:translate(-6px,6px) rotate(-2deg); } }
+.fx-h-poultry .fx-orn{ animation-name:fx-feather; }
+@keyframes fx-feather{ 0%,100%{ transform:translate(0,-4px) rotate(-18deg); } 50%{ transform:translate(10px,8px) rotate(14deg); } }
+.fx-h-finance .fx-orn{ animation-name:fx-coin; }
+@keyframes fx-coin{ 0%,100%{ transform:translateY(0) rotateY(0deg); } 50%{ transform:translateY(-9px) rotateY(180deg); } }
+.fx-sheen{ position:absolute; top:0; bottom:0; left:-30%; width:22%; background:linear-gradient(100deg,transparent,rgba(255,255,255,.22),transparent);
+  transform:skewX(-18deg); animation:fx-sheen 9s ease-in-out infinite; }
+.fx-h-finance .fx-sheen{ background:linear-gradient(100deg,transparent,rgba(246,207,95,.28),transparent); }
+@keyframes fx-sheen{ 0%,62%{ left:-30%; } 100%{ left:130%; } }
+@media (max-width:760px){ .fx-orn{ opacity:.22; } .fx-orn:nth-child(n+5){ display:none; } }
+
+/* Banner across every page on a birthday or holiday. */
+.fx-ribbon{ position:relative; z-index:4; margin:12px 32px 0; }
+.fx-ribbon[hidden]{ display:none; }
+.fx-rb{ position:relative; overflow:hidden; display:flex; align-items:center; gap:12px; padding:10px 12px 10px 16px; border-radius:16px;
+  background:linear-gradient(110deg,#0B3D2E,#155A46 55%,#0E4F3E); color:#F7F1E3; box-shadow:0 12px 28px -18px rgba(0,0,0,.6), inset 0 0 0 1px rgba(246,207,95,.35);
+  animation:fx-drop .5s cubic-bezier(.2,.8,.2,1) both; }
+.fx-rb-birthday{ background:linear-gradient(110deg,#FBE7B0,#F6CF5F 45%,#E8B04A 75%,#F6DE8D); color:#3E2E06; box-shadow:0 12px 28px -14px rgba(184,134,11,.8), inset 0 0 0 1px rgba(255,255,255,.5); }
+.fx-rb-national{ background:linear-gradient(110deg,#111 0 6px,#BB0000 6px 10px,#fff 10px 12px,#006600 12px 18px,#0B3D2E 18px,#155A46); padding-left:30px; }
+.fx-rb-newyear, .fx-rb-company{ background:linear-gradient(110deg,#0B3D2E,#1B5E47 50%,#3A2F0B); }
+.fx-rb-emoji{ font-size:22px; animation:fx-bob 2.4s ease-in-out infinite; }
+@keyframes fx-bob{ 0%,100%{ transform:translateY(0) rotate(-6deg); } 50%{ transform:translateY(-3px) rotate(6deg); } }
+.fx-rb-text{ flex:1; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+.fx-rb-text b{ font-family:var(--font-display); font-weight:800; font-size:15px; letter-spacing:-.01em; }
+.fx-rb-text span{ font-size:13px; opacity:.85; }
+.fx-rb-btn{ flex:none; border:0; border-radius:999px; padding:7px 14px; font:inherit; font-size:12.5px; font-weight:800; cursor:pointer; background:#0B3D2E; color:#F6CF5F; box-shadow:0 6px 14px -8px rgba(0,0,0,.6); }
+.fx-rb-btn:hover{ filter:brightness(1.15); }
+.fx-rb-x{ flex:none; width:30px; height:30px; border:0; border-radius:50%; background:rgba(0,0,0,.12); color:inherit; cursor:pointer; display:grid; place-items:center; }
+.fx-rb-x svg{ width:14px; height:14px; }
+.fx-rb-shine{ position:absolute; inset:0 auto 0 -40%; width:30%; background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent); transform:skewX(-20deg); animation:fx-sheen 6s ease-in-out infinite; pointer-events:none; }
+@keyframes fx-drop{ from{ opacity:0; transform:translateY(-10px) scale(.98); } to{ opacity:1; transform:none; } }
+@media (max-width:760px){ .fx-ribbon{ margin:10px 12px 0; } .fx-rb-text span{ display:none; } .fx-rb{ padding:8px 8px 8px 12px; } .fx-rb-national{ padding-left:26px; } }
+
+/* Hats on the profile picture. */
+html[data-fx-deco="christmas"] .rail-avatar::after, html[data-fx-deco="birthday"] .rail-avatar::after{ content:""; position:absolute; left:-9px; top:-15px; width:30px; height:26px; pointer-events:none;
+  background:no-repeat center/contain; transform:rotate(-18deg); filter:drop-shadow(0 2px 2px rgba(0,0,0,.3)); }
+html[data-fx-deco="christmas"] .rail-avatar::after{ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 26'%3E%3Cpath d='M3 20C6 9 13 2 21 4c3 1 5 4 6 8l-4 1c-1-3-3-4-5-4-4 1-7 6-9 11z' fill='%23D9342B'/%3E%3Crect x='1' y='18' width='22' height='6' rx='3' fill='%23fff'/%3E%3Ccircle cx='26' cy='14' r='3.4' fill='%23fff'/%3E%3C/svg%3E"); }
+html[data-fx-deco="birthday"] .rail-avatar::after{ left:-4px; top:-19px; width:24px; height:26px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26'%3E%3Cpath d='M12 2L3 24h18z' fill='%23F6CF5F'/%3E%3Cpath d='M8 13l9 3M6 18l12 4M10 8l5 2' stroke='%230E7A5A' stroke-width='2'/%3E%3Ccircle cx='12' cy='3' r='2.6' fill='%23E57F72'/%3E%3C/svg%3E"); }
+
+/* Effects on/off button in the header. */
+.fx-toggle{ color:var(--ink-3); }
+.fx-toggle.on{ color:#B8860B; }
+.fx-toggle.on svg{ animation:fx-spark 3.6s ease-in-out infinite; }
+@keyframes fx-spark{ 0%,100%{ transform:scale(1) rotate(0); } 50%{ transform:scale(1.12) rotate(12deg); } }
+
+/* ---- Page transitions (only when opening a different page) ---- */
+@keyframes pg-up{ from{ opacity:0; transform:translateY(14px); } to{ opacity:1; transform:none; } }
+@keyframes pg-fade{ from{ opacity:0; } to{ opacity:1; } }
+@keyframes pg-pop{ 0%{ opacity:0; transform:scale(.6) rotate(-12deg); } 70%{ transform:scale(1.08) rotate(3deg); } 100%{ opacity:1; transform:none; } }
+@keyframes pg-line{ from{ width:0; } to{ width:18px; } }
+#topbar.pg-enter .tb-badge{ animation:pg-pop .5s cubic-bezier(.2,.8,.2,1) both; }
+#topbar.pg-enter .tb-kicker{ animation:pg-fade .35s ease both; }
+#topbar.pg-enter .tb-kicker::before{ animation:pg-line .5s .1s ease both; }
+#topbar.pg-enter h2{ animation:pg-up .4s .05s cubic-bezier(.2,.8,.2,1) both; }
+#topbar.pg-enter .topbar-sub{ animation:pg-up .4s .12s cubic-bezier(.2,.8,.2,1) both; }
+#topbar.pg-enter .topbar-actions > *{ animation:pg-up .35s cubic-bezier(.2,.8,.2,1) both; }
+#topbar.pg-enter .topbar-actions > *:nth-child(2){ animation-delay:.05s; } #topbar.pg-enter .topbar-actions > *:nth-child(3){ animation-delay:.1s; } #topbar.pg-enter .topbar-actions > *:nth-child(n+4){ animation-delay:.15s; }
+#panel.pg-enter > *{ animation:pg-up .42s cubic-bezier(.2,.8,.2,1) both; }
+#panel.pg-enter > *:nth-child(2){ animation-delay:.04s; } #panel.pg-enter > *:nth-child(3){ animation-delay:.08s; } #panel.pg-enter > *:nth-child(4){ animation-delay:.12s; }
+#panel.pg-enter > *:nth-child(5){ animation-delay:.16s; } #panel.pg-enter > *:nth-child(n+6){ animation-delay:.2s; }
+#panel.pg-enter .kpi-grid > *, #panel.pg-enter .grid.stats > *, #panel.pg-enter .dash-row > *{ animation:pg-up .45s cubic-bezier(.2,.8,.2,1) both; }
+#panel.pg-enter .kpi-grid > *:nth-child(2), #panel.pg-enter .grid.stats > *:nth-child(2), #panel.pg-enter .dash-row > *:nth-child(2){ animation-delay:.07s; }
+#panel.pg-enter .kpi-grid > *:nth-child(3), #panel.pg-enter .grid.stats > *:nth-child(3), #panel.pg-enter .dash-row > *:nth-child(3){ animation-delay:.14s; }
+#panel.pg-enter .kpi-grid > *:nth-child(n+4), #panel.pg-enter .grid.stats > *:nth-child(n+4){ animation-delay:.21s; }
+#panel.pg-enter tbody tr:nth-child(-n+14){ animation:pg-fade .4s ease both; }
+#panel.pg-enter tbody tr:nth-child(n+3):nth-child(-n+14){ animation-delay:.08s; } #panel.pg-enter tbody tr:nth-child(n+7):nth-child(-n+14){ animation-delay:.16s; }
+#panel.pg-enter .dir-card, #panel.pg-enter .dash-sector{ animation:pg-up .45s cubic-bezier(.2,.8,.2,1) both; }
+
+/* ---- Cards, dialogs and messages ---- */
+.kpi, .stat-tile, .dash-sector, .dir-card, .cel-today, .cal-cell, .card{ transition:transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
+.kpi:hover, .stat-tile:hover, .dir-card:hover{ transform:translateY(-3px); box-shadow:0 16px 30px -18px rgba(0,0,0,.35); }
+.dash-sector:hover{ transform:translateY(-4px); }
+.cel-today:hover{ transform:translateY(-2px); }
+.modal{ animation:fx-modal .28s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fx-modal{ from{ opacity:0; transform:translateY(12px) scale(.97); } to{ opacity:1; transform:none; } }
+.toast{ animation:fx-toast .3s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fx-toast{ from{ opacity:0; transform:translateY(14px) scale(.96); } to{ opacity:1; transform:none; } }
+.field:focus{ transition:box-shadow .2s ease, border-color .2s ease; }
+.field:invalid:not(:placeholder-shown):not(:focus){ animation:fx-shake .3s ease 1; }
+@keyframes fx-shake{ 0%,100%{ transform:none; } 25%{ transform:translateX(-3px); } 75%{ transform:translateX(3px); } }
+.status, .pill{ transition:background-color .3s ease, color .3s ease; }
+.nav-badge, .bell-dot, .notice-dot{ animation:fx-pulse 2.2s ease-in-out infinite; }
+@keyframes fx-pulse{ 0%,100%{ box-shadow:0 0 0 0 rgba(229,72,59,.45); } 50%{ box-shadow:0 0 0 6px rgba(229,72,59,0); } }
+
+/* ---- Sidebar ---- */
+.rail .nav-item{ transition:background-color .2s ease, color .2s ease, transform .2s ease; }
+.rail .nav-item .nav-ico{ transition:transform .28s cubic-bezier(.2,.8,.2,1), box-shadow .25s ease; }
+.rail .nav-item:hover{ transform:translateX(3px); }
+.rail .nav-item:hover .nav-ico{ transform:scale(1.1) rotate(-7deg); }
+.rail .nav-item.active{ overflow:hidden; }
+.rail .nav-item.active::after{ content:""; position:absolute; top:0; bottom:0; left:-40%; width:30%; background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);
+  transform:skewX(-20deg); animation:fx-sheen 5s ease-in-out infinite; pointer-events:none; }
+.rail .nav-item.active .nav-ico{ animation:fx-glow 2.8s ease-in-out infinite; }
+@keyframes fx-glow{ 0%,100%{ box-shadow:0 0 0 2px rgba(255,255,255,.9), 0 0 0 0 rgba(246,207,95,.0); } 50%{ box-shadow:0 0 0 2px rgba(255,255,255,.9), 0 0 14px 3px rgba(246,207,95,.55); } }
+.rail .nav-heading, .rail .nav-group-title{ transition:color .2s ease; }
+.rail-bday{ animation:fx-glowgold 2.6s ease-in-out infinite; }
+@keyframes fx-glowgold{ 0%,100%{ box-shadow:0 0 0 0 rgba(246,207,95,0); } 50%{ box-shadow:0 0 16px 2px rgba(246,207,95,.35); } }
+
+/* ---- Sign-in ---- */
+.auth-fx{ position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; }
+.auth-fx i{ position:absolute; bottom:-12px; width:6px; height:6px; border-radius:50%; background:#F6CF5F; box-shadow:0 0 10px 2px rgba(246,207,95,.6); opacity:0; animation:fx-rise 12s linear infinite; }
+.auth-fx i:nth-child(3n){ width:4px; height:4px; background:#fff; } .auth-fx i:nth-child(4n){ width:8px; height:8px; background:#7FE0B8; box-shadow:0 0 12px 2px rgba(127,224,184,.5); }
+@keyframes fx-rise{ 0%{ transform:translate(0,0); opacity:0; } 10%{ opacity:.9; } 90%{ opacity:.7; } 100%{ transform:translate(30px,-105vh); opacity:0; } }
+html[data-fx-deco="christmas"] .auth-fx i{ top:-12px; bottom:auto; background:#fff; box-shadow:0 0 6px rgba(255,255,255,.8); animation-name:fx-fall; }
+@keyframes fx-fall{ 0%{ transform:translate(0,0); opacity:0; } 10%{ opacity:.95; } 100%{ transform:translate(-30px,105vh); opacity:.3; } }
+.auth-glow{ position:absolute; width:60%; aspect-ratio:1; left:-10%; top:20%; border-radius:50%; background:radial-gradient(circle,rgba(246,207,95,.28),transparent 65%); animation:fx-drift 16s ease-in-out infinite; }
+@keyframes fx-drift{ 0%,100%{ transform:translate(0,0) scale(1); } 50%{ transform:translate(40%,-20%) scale(1.2); } }
+.auth-brand-panel > *:not(.auth-brand-bg):not(.auth-fx){ position:relative; z-index:2; }
+.auth-brand-slogan{ animation:pg-up .7s .15s cubic-bezier(.2,.8,.2,1) both; }
+.auth-brand-kicker{ animation:pg-fade .6s ease both; }
+.auth-brand-areas li{ animation:pg-up .5s cubic-bezier(.2,.8,.2,1) both; }
+.auth-brand-areas li:nth-child(2){ animation-delay:.06s; } .auth-brand-areas li:nth-child(3){ animation-delay:.12s; } .auth-brand-areas li:nth-child(4){ animation-delay:.18s; } .auth-brand-areas li:nth-child(n+5){ animation-delay:.24s; }
+.auth-form{ animation:pg-up .55s .1s cubic-bezier(.2,.8,.2,1) both; }
+.quickpin-key{ transition:transform .12s ease, box-shadow .2s ease, background-color .2s ease; }
+.quickpin-key:active{ transform:scale(.9); box-shadow:0 0 0 6px rgba(246,207,95,.25); }
+.quickpin-key:hover{ box-shadow:0 0 0 3px rgba(246,207,95,.25); }
+.quickpin-dot{ transition:transform .2s cubic-bezier(.2,.8,.2,1), background-color .2s ease; }
+.quickpin-dot.filled, .quickpin-dot.on{ transform:scale(1.25); }
+.quickpin-avatar-ring{ animation:fx-glow 3s ease-in-out infinite; }
+
+/* ---- Movement off: device setting, or the person's own choice ---- */
+html.motion-off #panel.pg-enter *, html.motion-off #topbar.pg-enter *{ animation:none !important; }
+html.motion-off .rail .nav-item:hover, html.motion-off .kpi:hover, html.motion-off .stat-tile:hover, html.motion-off .dir-card:hover, html.motion-off .dash-sector:hover{ transform:none; }
+@media (prefers-reduced-motion: reduce){
+  .fx-bulb, .fx-bauble, .fx-flag, .fx-orn, .fx-sheen, .fx-rb, .fx-rb-emoji, .fx-rb-shine, .fx-toggle svg, .nav-badge, .bell-dot, .notice-dot,
+  .rail .nav-item.active::after, .rail .nav-item.active .nav-ico, .rail-bday, .auth-fx, .auth-glow, .auth-brand-slogan, .auth-brand-kicker, .auth-brand-areas li, .auth-form,
+  .quickpin-avatar-ring, .modal, .toast, #panel.pg-enter *, #topbar.pg-enter *{ animation:none !important; }
+  .auth-fx{ display:none; }
+  .rail .nav-item:hover, .rail .nav-item:hover .nav-ico, .kpi:hover, .stat-tile:hover, .dir-card:hover, .dash-sector:hover, .cel-today:hover{ transform:none !important; }
+}
