@@ -4,7 +4,7 @@
   // Bump this alongside sw.js's CACHE_NAME on every deploy — shown in
   // Settings → About this app, purely so a person (or you, debugging a
   // support message) can confirm which build is actually running.
-  var APP_VERSION = 'v63';
+  var APP_VERSION = 'v64';
 
   /* ============================= ICONS ============================= */
   var ICONS = {
@@ -13725,10 +13725,10 @@
   }
   function contactInfoCardHtml(){
     var ci = cInfo();
-    var inp = function(name, v, label, type, ph){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(v||'')+'" placeholder="'+esc(ph||'')+'"></div>'; };
+    var inp = function(name, v, label, type, ph, hint){ return '<div class="field-row"><label>'+label+'</label><input class="field" type="'+(type||'text')+'" name="'+name+'" value="'+esc(v||'')+'" placeholder="'+esc(ph||'')+'">'+(hint?'<p class="hint" style="margin:4px 0 0">'+esc(hint)+'</p>':'')+'</div>'; };
     return '<div class="card"><div class="card-title"><h3>Edit details</h3><span class="hint">Shown to everyone on Contact us and Careers</span></div>'+
       '<form data-form="contact-info"><div class="field-grid">'+
-        inp('phone', ci.phone, 'Phone')+inp('whatsapp', ci.whatsapp, 'WhatsApp number')+inp('email', ci.email, 'Email', 'email', 'Shown publicly')+
+        inp('phone', ci.phone, 'Phone')+inp('whatsapp', ci.whatsapp, 'WhatsApp number')+inp('email', ci.email, 'Email', 'email', 'Shown publicly', 'Enquiry and job-application alerts are sent here, and customers\' replies come back here.')+
         inp('location', ci.location, 'Location')+inp('hours', ci.hours, 'Opening hours')+inp('mapUrl', ci.mapUrl, 'Google Maps link (optional)', 'url', 'https://maps.app.goo.gl/…')+
         '<div class="field-row" style="grid-column:1/-1"><label>Directions (optional)</label><input class="field" name="directions" maxlength="400" value="'+esc(ci.directions||'')+'" placeholder="e.g. 2 km from Marumbasi shopping centre, after the tea collection centre"></div>'+
         '<div class="field-row" style="grid-column:1/-1"><label>Careers page introduction</label><textarea class="field" name="careersIntro" rows="3" maxlength="600">'+esc(ci.careersIntro||'')+'</textarea></div>'+

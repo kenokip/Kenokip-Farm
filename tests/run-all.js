@@ -37,6 +37,7 @@ allOk = run('App Check switch (unit)', process.execPath, ['unit/appcheck.test.js
 allOk = run('Push token guard (unit)', process.execPath, ['unit/msgguard.test.js'], __dirname) && allOk;
 allOk = run('Backup scope (unit)', process.execPath, ['unit/backupscope.test.js'], __dirname) && allOk;
 allOk = run('Employee directory (unit)', process.execPath, ['unit/staffdir.test.js'], __dirname) && allOk;
+allOk = run('Contact email routing (unit)', process.execPath, ['unit/contactmail.test.js'], __dirname) && allOk;
 allOk = run('Staff ID badges (unit)', process.execPath, ['unit/badges.test.js'], __dirname) && allOk;
 allOk = run('Function regions (unit)', process.execPath, ['unit/region.test.js'], __dirname) && allOk;
 allOk = run('Calendar and holidays (unit)', process.execPath, ['unit/calendar.test.js'], __dirname) && allOk;
