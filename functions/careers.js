@@ -52,6 +52,21 @@ module.exports = function (admin, db, platform) {
     try { const s = await db.collection('meta').doc('payrollSettings').get(); const u = s.exists && s.data().appUrl; if (u) return u.replace(/\/?$/, '/') + '?go=' + section; } catch (e) {}
     return 'https://kenokipfarm.netlify.app/?go=' + section;
   }
+  // The farm's public contact email (Settings → Contact details,
+  // meta/contactInfo.email). Enquiry and application alerts go there, and
+  // it is the Reply-To on emails to customers and applicants. Cached for a
+  // minute; null when not set or not valid (callers then fall back to the
+  // sending mailbox, as before).
+  let contactEmailCache = null, contactEmailAt = 0;
+  async function farmContactEmail() {
+    if (Date.now() - contactEmailAt < 60 * 1000) return contactEmailCache;
+    let e = null;
+    try { const s = await db.collection('meta').doc('contactInfo').get(); const v = s.exists ? String(s.data().email || '').trim() : ''; if (v && validEmail(v)) e = v; } catch (er) {}
+    contactEmailCache = e; contactEmailAt = Date.now();
+    return e;
+  }
+  // Adds Reply-To: the farm contact email (if set) to a customer/applicant email.
+  async function withFarmReplyTo(tpl) { const r = await farmContactEmail(); return r ? Object.assign({}, tpl, { replyTo: r }) : tpl; }
   async function contactPhone() {
     try { const s = await db.collection('meta').doc('contactInfo').get(); return (s.exists && s.data().phone) || '0706 801820'; } catch (e) { return '0706 801820'; }
   }
@@ -151,8 +166,9 @@ module.exports = function (admin, db, platform) {
     await docRef.set(rec);
     await jobs.doc(jobSnap.id).set({ applications: admin.firestore.FieldValue.increment(1) }, { merge: true }).catch(function () {});
     const creds = mailCreds();
-    if (email) await mailer.send(creds, email, mailer.templates.applicationReceived({ name: name.split(' ')[0], position: job.title, ref }), 'application-received');
-    if (creds.user) await mailer.send(creds, creds.user, Object.assign(mailer.templates.newApplication({ name, position: job.title, ref, phone, email, hasCv: !!rec.cv, url: await appUrl('careers') }), { replyTo: email || undefined }), 'application-alert');
+    if (email) await mailer.send(creds, email, await withFarmReplyTo(mailer.templates.applicationReceived({ name: name.split(' ')[0], position: job.title, ref })), 'application-received');
+    const alertTo = (await farmContactEmail()) || creds.user;
+    if (alertTo) await mailer.send(creds, alertTo, Object.assign(mailer.templates.newApplication({ name, position: job.title, ref, phone, email, hasCv: !!rec.cv, url: await appUrl('careers') }), { replyTo: email || undefined }), 'application-alert');
     await tellManagers('📨 New application: ' + job.title, name + ' applied (' + ref + ').', 'careers');
     return { ok: true, ref };
   });
@@ -171,7 +187,7 @@ module.exports = function (admin, db, platform) {
     if (note) entry.note = note;
     let email = null;
     if (d.notify && a.email) {
-      email = await mailer.send(mailCreds(), a.email, mailer.templates.applicationStatus({ name: a.name.split(' ')[0], position: a.jobTitle, ref: a.ref, status: APP_STATUS_LABEL[status], message }), 'application-status');
+      email = await mailer.send(mailCreds(), a.email, await withFarmReplyTo(mailer.templates.applicationStatus({ name: a.name.split(' ')[0], position: a.jobTitle, ref: a.ref, status: APP_STATUS_LABEL[status], message })), 'application-status');
       entry.emailed = email.status; if (message) entry.message = message;
     }
     await ref.set({ status, history: (a.history || []).concat([entry]).slice(-50), updatedAtMs: Date.now(), rating: d.rating != null ? Math.max(0, Math.min(5, Math.round(Number(d.rating) || 0))) : (a.rating || 0) }, { merge: true });
@@ -219,8 +235,9 @@ module.exports = function (admin, db, platform) {
     const ref = await nextRef('message', 'KF-MSG-');
     await msgs.add({ ref, name, phone, email: email || null, category, subject, message, status: 'new', replies: [], submittedAtMs: Date.now(), uid: request.auth ? request.auth.uid : null });
     const creds = mailCreds();
-    if (creds.user) await mailer.send(creds, creds.user, Object.assign(mailer.templates.contactReceived({ name, contact: [phone, email].filter(Boolean).join(' · '), category: CONTACT_CATS[category], subject, message, ref, url: await appUrl('contact') }), { replyTo: email || undefined }), 'contact-alert');
-    if (email) await mailer.send(creds, email, mailer.templates.contactAck({ name: name.split(' ')[0], subject, ref, phone: await contactPhone() }), 'contact-ack');
+    const alertTo = (await farmContactEmail()) || creds.user;
+    if (alertTo) await mailer.send(creds, alertTo, Object.assign(mailer.templates.contactReceived({ name, contact: [phone, email].filter(Boolean).join(' · '), category: CONTACT_CATS[category], subject, message, ref, url: await appUrl('contact') }), { replyTo: email || undefined }), 'contact-alert');
+    if (email) await mailer.send(creds, email, await withFarmReplyTo(mailer.templates.contactAck({ name: name.split(' ')[0], subject, ref, phone: await contactPhone() })), 'contact-ack');
     await tellManagers('✉️ New message: ' + subject, name + ' — ' + message.slice(0, 120), 'contact');
     return { ok: true, ref };
   });
@@ -236,7 +253,7 @@ module.exports = function (admin, db, platform) {
     const message = text(d.message, 4000);
     if (message.length < 2) throw new HttpsError('invalid-argument', 'Write your reply.');
     const by = (await db.collection('users').doc(auth.uid).get()).data() || {};
-    const r = await mailer.send(mailCreds(), m.email, mailer.templates.contactReply({ name: m.name.split(' ')[0], subject: m.subject, message, original: m.message, ref: m.ref, by: (by.name ? by.name + ', ' : '') + 'Kenokip Farm' }), 'contact-reply');
+    const r = await mailer.send(mailCreds(), m.email, await withFarmReplyTo(mailer.templates.contactReply({ name: m.name.split(' ')[0], subject: m.subject, message, original: m.message, ref: m.ref, by: (by.name ? by.name + ', ' : '') + 'Kenokip Farm' })), 'contact-reply');
     if (r.status !== 'sent') throw new HttpsError('unavailable', r.error === 'not-configured' ? 'Email is not set up yet (Team → Email delivery).' : 'The email could not be sent: ' + (r.error || 'unknown error'));
     await ref.set({ status: 'replied', replies: (m.replies || []).concat([{ message, atMs: Date.now(), by: by.name || auth.token.email || 'Admin' }]).slice(-30), updatedAtMs: Date.now() }, { merge: true });
     await audit(auth, 'contact-replied', m.ref + ' · ' + m.name);
@@ -272,9 +289,10 @@ module.exports = function (admin, db, platform) {
     const rec = { phone: str(d.phone, 40), whatsapp: str(d.whatsapp, 40), email: email || null, location: str(d.location, 120), directions: text(d.directions, 400),
       hours: text(d.hours, 300), mapUrl: mapUrl || null, careersIntro: text(d.careersIntro, 600), updatedAtMs: Date.now(), updatedBy: auth.uid };
     await db.collection('meta').doc('contactInfo').set(rec, { merge: true });
+    contactEmailAt = 0; // pick up the new contact email at once
     await audit(auth, 'contact-info-updated', 'Contact details changed');
     return { ok: true };
   });
 
-  return { triggers: { saveJob, deleteJob, submitApplication, setApplicationStatus, getApplicationCv, deleteApplication, submitContact, replyContact, setContactStatus, saveContactInfo } };
+  return { triggers: { saveJob, deleteJob, submitApplication, setApplicationStatus, getApplicationCv, deleteApplication, submitContact, replyContact, setContactStatus, saveContactInfo }, _test: { farmContactEmail } };
 };
